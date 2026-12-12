@@ -13,7 +13,8 @@ final class RtMaterialOverridesTest {
     @Test
     void bundledIceCrystalRuleDimsItsEmission() throws Exception {
         // 26.4's ice crystal emits block light 4, but its pale texture makes the albedo heuristic about
-        // three times as bright as an amethyst cluster's (light 5). The bundled rule scales it back.
+        // 2.3x as bright as an amethyst cluster (light 5) even after light-level scaling. The bundled
+        // rule scales it back to about a large amethyst bud (light 4).
         String path = "/assets/caustica/caustica/materials/ice_crystal.json";
         try (var in = RtMaterialOverridesTest.class.getResourceAsStream(path)) {
             assertTrue(in != null, path);

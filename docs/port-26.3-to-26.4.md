@@ -57,7 +57,7 @@ roughness/metalness profile comes from the sound set plus a short list of smooth
 | New in 26.4 | Vanilla properties | Caustica |
 |---|---|---|
 | Brittle ice (4 crack stages) | translucent, `brittle_ice` sound | Glass profile; refracts at ice IOR (1.309): its sprites were added to `RtDielectrics` |
-| Ice crystal | cutout cross model, block light 4, `ice_crystal` sound | Glass profile; emissive automatically. The heuristic made it about 3x as bright as an amethyst cluster (light 5), close to an end rod, so `caustica/materials/ice_crystal.json` scales its emission by 0.3 (about a large amethyst bud) |
+| Ice crystal | cutout cross model, block light 4, `ice_crystal` sound | Glass profile; emissive automatically. Even after the per-quad light-level scaling (4/15), its pale texture made the albedo mask about 2.3x as bright as an amethyst cluster (light 5) and 3.5x a large amethyst bud (light 4), so `caustica/materials/ice_crystal.json` scales its emission by 0.3, which lands it at about a large amethyst bud |
 | Icicle | cutout, `icicle` sound | Glass profile |
 | Packed ice bricks (+ slab, stairs, wall), chiseled packed ice | solid, `packed_ice` sound | Glass profile, like packed ice |
 | Polished calcite | solid, `calcite` sound | Smooth profile, like the other polished stones |
@@ -67,6 +67,10 @@ roughness/metalness profile comes from the sound set plus a short list of smooth
 | Items: ice ball, frostbite spawn egg, music disc "Flurry", and the block items above | item models | Generic item path. Held block items use the block profile |
 | Entities: frostbite (zombie model + cutout outer layer), ice ball (`ThrownItemRenderer`) | standard entity render types | Generic entity capture. No new render type or pipeline |
 | Particle: `freezing` | quad particle | Generic particle capture |
+
+Two of these are untested tuning calls: the 0.3 ice crystal multiplier, and the glass profile on ice
+crystals and icicles, which are thin crossed quads. If those look like flat mirrors in game, remove
+`ICE_CRYSTAL` and `ICICLE` from `RtMaterials.GLASS_SOUNDS`.
 
 The ice regression this fixes: with the 26.4 sound sets, ice, packed ice, blue ice and frosted ice
 would have dropped from the glass profile (smoothness 0.90) to the default one (0.10). With the
