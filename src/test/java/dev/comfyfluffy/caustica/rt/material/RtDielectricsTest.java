@@ -10,7 +10,7 @@ final class RtDielectricsTest {
     @Test
     void iceFamilyRefractsAtIceIndex() {
         for (String sprite : new String[]{"block/ice", "block/packed_ice", "block/blue_ice",
-                "block/frosted_ice_0", "block/frosted_ice_3"}) {
+                "block/frosted_ice_0", "block/frosted_ice_3", "block/brittle_ice_0", "block/brittle_ice_3"}) {
             assertEquals(RtDielectrics.ICE_IOR,
                     RtDielectrics.iorForSprite(Identifier.parse("minecraft:" + sprite)), 1.0e-6f, sprite);
         }

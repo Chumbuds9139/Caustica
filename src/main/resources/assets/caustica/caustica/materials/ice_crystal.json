@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "match": {
+    "sprite": "minecraft:block/ice_crystal"
+  },
+  "emission": {
+    "strength": 0.3
+  }
+}

@@ -28,14 +28,19 @@ public final class RtDielectrics {
     /** Ice Ih, slightly below liquid water. */
     public static final float ICE_IOR = 1.309f;
 
-    private static final Map<String, Float> IOR_BY_SPRITE = Map.of(
-            "block/ice", ICE_IOR,
-            "block/packed_ice", ICE_IOR,
-            "block/blue_ice", ICE_IOR,
-            "block/frosted_ice_0", ICE_IOR,
-            "block/frosted_ice_1", ICE_IOR,
-            "block/frosted_ice_2", ICE_IOR,
-            "block/frosted_ice_3", ICE_IOR);
+    private static final Map<String, Float> IOR_BY_SPRITE = Map.ofEntries(
+            Map.entry("block/ice", ICE_IOR),
+            Map.entry("block/packed_ice", ICE_IOR),
+            Map.entry("block/blue_ice", ICE_IOR),
+            Map.entry("block/frosted_ice_0", ICE_IOR),
+            Map.entry("block/frosted_ice_1", ICE_IOR),
+            Map.entry("block/frosted_ice_2", ICE_IOR),
+            Map.entry("block/frosted_ice_3", ICE_IOR),
+            // 26.4's brittle ice: translucent like frosted ice, with four crack stages.
+            Map.entry("block/brittle_ice_0", ICE_IOR),
+            Map.entry("block/brittle_ice_1", ICE_IOR),
+            Map.entry("block/brittle_ice_2", ICE_IOR),
+            Map.entry("block/brittle_ice_3", ICE_IOR));
 
     /**
      * Built-in refractive index for a sprite, or soda-lime glass when the sprite is unrecognised. Only

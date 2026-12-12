@@ -11,6 +11,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class RtMaterialOverridesTest {
     @Test
+    void bundledIceCrystalRuleDimsItsEmission() throws Exception {
+        // 26.4's ice crystal emits block light 4, but its pale texture makes the albedo heuristic about
+        // three times as bright as an amethyst cluster's (light 5). The bundled rule scales it back.
+        String path = "/assets/caustica/caustica/materials/ice_crystal.json";
+        try (var in = RtMaterialOverridesTest.class.getResourceAsStream(path)) {
+            assertTrue(in != null, path);
+            var rule = RtMaterialOverrides.parse(JsonParser.parseString(
+                    new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject(),
+                    Identifier.parse("caustica:caustica/materials/ice_crystal.json"));
+            assertEquals(Identifier.parse("minecraft:block/ice_crystal"), rule.sprite());
+            assertEquals(0.3f, rule.emissionStrength());
+        }
+    }
+
+    @Test
     void parsesVersionedExtensibleMaterialProperties() {
         var rule = RtMaterialOverrides.parse(JsonParser.parseString("""
                 {"format":1,"match":{"block":"minecraft:blue_stained_glass",

@@ -34,7 +34,7 @@ published checksum file could not be fetched while porting, so compare it agains
 | `AbstractTexture` / `DynamicTexture`; `getTexture(id).getTextureView()` | `TextureHandle` (`textureView()`, `sampler()`); `TextureResources` + `ExternalTextureProvider` | The RT white texture is uploaded with `TextureResources.from2dImage` and registered as a provider |
 | `FluidRenderer.Output.getBuilder(layer)` | `Output.put(layer, x, y, z, BakedQuad, tint, brightness, light)` | `RtFluidMesher` never shared vanilla's output, so it now writes straight into its `VertexConsumer`; the emitted geometry is unchanged |
 | Source and flowing fluids (`WATER`/`FLOWING_WATER`), `Fluid.isSame` | One fluid per type with a `SOURCE` property; `isSame` removed | Identity comparison (`==`), equivalent now |
-| `SoundType` on block states | Data-driven `BlockSoundSet` keys (`BlockSoundSets.METAL`, …) | Metal/glass material classification compares keys; the key set is identical |
+| `SoundType` on block states | Data-driven `BlockSoundSet` keys (`BlockSoundSets.METAL`, …) | Metal/glass classification compares keys. Ice, packed ice, blue ice and frosted ice moved from the glass sound to their own sets, so the ice sets now also map to the glass profile (see below) |
 | `Mth.clamp` | removed | `Math.clamp` |
 | `Level.isDebug()`, debug-world block synthesis in `SectionCopy` | removed (the debug world's chunks hold real blocks) | The snapshot's debug branch is removed, as in vanilla |
 | Fabric `submitItem(…, MeshView, …)` | `submitItem(…, Mesh, …)` | Override signature updated |
@@ -46,6 +46,33 @@ swapchain sizing, Reflex markers) does not apply.
 Also behaviour-relevant: vanilla 26.4 clears the main colour/depth inside the world render instead of
 in `GameRenderer.render`. When Caustica cancels the vanilla world, the RT composite still overwrites the
 whole colour target and the main depth is cleared after the world as before.
+
+## New blocks, items and entities in 26.4
+
+Found by bootstrapping both versions' registries and diffing them. Caustica's materials are mostly
+derived, not listed per block: the render layer (solid, cutout, translucent) comes from the baked
+quads, emission comes from any block state with block light (albedo-luminance mask), and the
+roughness/metalness profile comes from the sound set plus a short list of smooth blocks.
+
+| New in 26.4 | Vanilla properties | Caustica |
+|---|---|---|
+| Brittle ice (4 crack stages) | translucent, `brittle_ice` sound | Glass profile; refracts at ice IOR (1.309): its sprites were added to `RtDielectrics` |
+| Ice crystal | cutout cross model, block light 4, `ice_crystal` sound | Glass profile; emissive automatically. The heuristic made it about 3x as bright as an amethyst cluster (light 5), close to an end rod, so `caustica/materials/ice_crystal.json` scales its emission by 0.3 (about a large amethyst bud) |
+| Icicle | cutout, `icicle` sound | Glass profile |
+| Packed ice bricks (+ slab, stairs, wall), chiseled packed ice | solid, `packed_ice` sound | Glass profile, like packed ice |
+| Polished calcite | solid, `calcite` sound | Smooth profile, like the other polished stones |
+| Calcite pillar/slab/stairs/wall, polished calcite slab/stairs/wall, polished calcite bricks (+ slab, stairs, wall) | solid, `calcite` sound | Default. Like the existing polished stones, only the full polished block is in the smooth list |
+| Snow bricks (+ slab, stairs, wall) | solid, `snow` sound | Default, like the snow block |
+| Chiseled soulshale | solid, no light | Default |
+| Items: ice ball, frostbite spawn egg, music disc "Flurry", and the block items above | item models | Generic item path. Held block items use the block profile |
+| Entities: frostbite (zombie model + cutout outer layer), ice ball (`ThrownItemRenderer`) | standard entity render types | Generic entity capture. No new render type or pipeline |
+| Particle: `freezing` | quad particle | Generic particle capture |
+
+The ice regression this fixes: with the 26.4 sound sets, ice, packed ice, blue ice and frosted ice
+would have dropped from the glass profile (smoothness 0.90) to the default one (0.10). With the
+registries of both versions bootstrapped, every one of the 1,286 blocks that exists in both now
+resolves to the same profile as on 26.3. No block entities were added, and no existing block's light
+level changed.
 
 ## Verification
 

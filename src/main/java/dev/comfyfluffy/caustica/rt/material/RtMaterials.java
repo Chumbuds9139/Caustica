@@ -55,12 +55,29 @@ public final class RtMaterials {
     /** Default entity roughness (linear; s = 0.11). */
     public static final float ENTITY_ROUGH = 0.64f;
 
-    private static final Set<Block> SMOOTH = Set.of(
-            Blocks.QUARTZ_BLOCK, Blocks.SMOOTH_QUARTZ, Blocks.QUARTZ_BRICKS, Blocks.QUARTZ_PILLAR,
-            Blocks.SMOOTH_STONE, Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN,
-            Blocks.POLISHED_GRANITE, Blocks.POLISHED_DIORITE, Blocks.POLISHED_ANDESITE,
-            Blocks.POLISHED_DEEPSLATE, Blocks.POLISHED_BLACKSTONE,
-            Blocks.PRISMARINE, Blocks.PRISMARINE_BRICKS, Blocks.DARK_PRISMARINE);
+    // Holder class, so classifying a sound set (and the unit test that does it) never initialises Blocks.
+    private static final class Smooth {
+        static final Set<Block> BLOCKS = Set.of(
+                Blocks.QUARTZ_BLOCK, Blocks.SMOOTH_QUARTZ, Blocks.QUARTZ_BRICKS, Blocks.QUARTZ_PILLAR,
+                Blocks.SMOOTH_STONE, Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN,
+                Blocks.POLISHED_GRANITE, Blocks.POLISHED_DIORITE, Blocks.POLISHED_ANDESITE,
+                Blocks.POLISHED_DEEPSLATE, Blocks.POLISHED_BLACKSTONE, Blocks.POLISHED_CALCITE,
+                Blocks.PRISMARINE, Blocks.PRISMARINE_BRICKS, Blocks.DARK_PRISMARINE);
+    }
+
+    private static final Set<ResourceKey<BlockSoundSet>> METAL_SOUNDS = Set.of(
+            BlockSoundSets.METAL, BlockSoundSets.COPPER, BlockSoundSets.NETHERITE_BLOCK,
+            BlockSoundSets.ANVIL, BlockSoundSets.CHAIN);
+
+    /**
+     * Glass, plus the ice family. Up to 26.3 every ice block used the glass sound and so got this profile;
+     * 26.4 gives each ice block its own sound set, and adds brittle ice, ice crystals, icicles and the
+     * packed ice bricks (which use the packed ice set).
+     */
+    private static final Set<ResourceKey<BlockSoundSet>> GLASS_SOUNDS = Set.of(
+            BlockSoundSets.GLASS, BlockSoundSets.ICE, BlockSoundSets.PACKED_ICE, BlockSoundSets.BLUE_ICE,
+            BlockSoundSets.FROSTED_ICE, BlockSoundSets.BRITTLE_ICE, BlockSoundSets.ICE_CRYSTAL,
+            BlockSoundSets.ICICLE);
 
     /** Linear roughness (GGX alpha) for this block's surface. */
     public static float roughness(BlockState state) {
@@ -71,21 +88,22 @@ public final class RtMaterials {
     public static Profile profile(BlockState state) {
         if (state == null) return Profile.DEFAULT;
         // 26.4 made block sounds data-driven: a state names its sound set by key, which is enough here.
-        ResourceKey<BlockSoundSet> sound = state.getSounds().orElse(null);
-        if (isMetal(sound)) return Profile.METAL;
-        if (BlockSoundSets.GLASS.equals(sound)) return Profile.GLASS;
-        if (SMOOTH.contains(state.getBlock())) return Profile.SMOOTH;
+        Profile bySound = profileForSound(state.getSounds().orElse(null));
+        if (bySound != Profile.DEFAULT) return bySound;
+        if (Smooth.BLOCKS.contains(state.getBlock())) return Profile.SMOOTH;
+        return Profile.DEFAULT;
+    }
+
+    /** METAL or GLASS for the sound sets that imply them, DEFAULT otherwise (including null). */
+    static Profile profileForSound(ResourceKey<BlockSoundSet> sound) {
+        if (sound == null) return Profile.DEFAULT;
+        if (METAL_SOUNDS.contains(sound)) return Profile.METAL;
+        if (GLASS_SOUNDS.contains(sound)) return Profile.GLASS;
         return Profile.DEFAULT;
     }
 
     /** Metalness (1 = conductor: F0 tinted by albedo, no diffuse; 0 = dielectric). */
     public static float metalness(BlockState state) {
         return profile(state).metalness();
-    }
-
-    private static boolean isMetal(ResourceKey<BlockSoundSet> sound) {
-        return BlockSoundSets.METAL.equals(sound) || BlockSoundSets.COPPER.equals(sound)
-                || BlockSoundSets.NETHERITE_BLOCK.equals(sound) || BlockSoundSets.ANVIL.equals(sound)
-                || BlockSoundSets.CHAIN.equals(sound);
     }
 }
