@@ -32,18 +32,19 @@ public abstract class MinecraftVoxyBackendMixin {
     @WrapOperation(
             method = "<init>",
             at = @At(value = "INVOKE",
-                    target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createDevice(Lcom/mojang/renderpearl/api/device/GpuDebugOptions;)Lcom/mojang/renderpearl/api/device/GpuDevice;"),
+                    target = "Lcom/mojang/renderpearl/api/device/GpuBackend;createDevice(Ljava/lang/String;ILcom/mojang/renderpearl/api/device/GpuDebugOptions;)Lcom/mojang/renderpearl/api/device/GpuDevice;"),
             require = 0)
-    private static GpuDevice caustica$keepVulkanWithVoxy(GpuBackend backend, GpuDebugOptions debugOptions,
+    private static GpuDevice caustica$keepVulkanWithVoxy(GpuBackend backend, String applicationName,
+                                                         int applicationVersion, GpuDebugOptions debugOptions,
                                                          Operation<GpuDevice> original)
             throws BackendCreationException {
         if (backend instanceof VulkanBackend && VoxyCompat.vulkanBridgeRequested()) {
             // A genuine Vulkan failure still throws BackendCreationException from here and Minecraft
             // falls back exactly as it would have; the flag is only set once the device really exists.
-            GpuDevice device = backend.createDevice(debugOptions);
+            GpuDevice device = backend.createDevice(applicationName, applicationVersion, debugOptions);
             VoxyCompat.markVulkanDeviceActive();
             return device;
         }
-        return original.call(backend, debugOptions);
+        return original.call(backend, applicationName, applicationVersion, debugOptions);
     }
 }

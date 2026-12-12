@@ -12,7 +12,8 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.Identifier;
 
@@ -158,7 +159,7 @@ public final class RtEntityTextures {
         }
         GpuTextureView view = null;
         try {
-            view = Minecraft.getInstance().getTextureManager().getTexture(atlasLocation).getTextureView();
+            view = Minecraft.getInstance().getTextureManager().getTexture(atlasLocation).textureView();
         } catch (Throwable t) {
             if (!loggedFailure) {
                 loggedFailure = true;
@@ -236,10 +237,13 @@ public final class RtEntityTextures {
     public int whiteSlot() {
         if (!whiteRegistered) {
             whiteRegistered = true; // one attempt; on failure slotForAtlas caches the slot-0 fallback
-            NativeImage image = new NativeImage(1, 1, false);
-            image.setPixel(0, 0, 0xFFFFFFFF);
-            Minecraft.getInstance().getTextureManager()
-                    .register(WHITE_LOCATION, new DynamicTexture(() -> "caustica RT white", image));
+            // 26.4 has no DynamicTexture: an uploaded texture is registered through a provider that
+            // hands the TextureManager the finished GPU texture. from2dImage only copies the pixels.
+            try (NativeImage image = new NativeImage(1, 1, false)) {
+                image.setPixel(0, 0, 0xFFFFFFFF);
+                Minecraft.getInstance().getTextureManager().registerProvider(WHITE_LOCATION,
+                        new ExternalTextureProvider(TextureResources.from2dImage(() -> "caustica RT white", image)));
+            }
         }
         return slotForAtlas(WHITE_LOCATION);
     }

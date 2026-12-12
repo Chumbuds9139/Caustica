@@ -1466,7 +1466,7 @@ public final class RtComposite {
     private static long celestialsAtlasView() {
         try {
             GpuTextureView view = Minecraft.getInstance().getAtlasManager()
-                    .getAtlasOrThrow(AtlasIds.CELESTIALS).getTextureView();
+                    .getAtlasOrThrow(AtlasIds.CELESTIALS).getTexture().textureView();
             return vkImageView(view);
         } catch (Exception e) {
             return 0L;
@@ -2664,7 +2664,7 @@ public final class RtComposite {
                 if (progresses == null || progresses.isEmpty()) {
                     continue;
                 }
-                int stage = Mth.clamp(progresses.last().getProgress(), 0, 9);
+                int stage = Math.clamp(progresses.last().getProgress(), 0, 9);
                 BlockPos pos = BlockPos.of(entry.getLongKey());
                 int slot = RtEntityTextures.INSTANCE.slotFor(ModelBakery.DESTROY_TYPES.get(stage));
                 result[count++] = new BreakEntry(new Int4(
@@ -3571,7 +3571,7 @@ public final class RtComposite {
 
     private static long blockAlbedoAtlasView() {
         GpuTextureView view = Minecraft.getInstance().getTextureManager()
-                .getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+                .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
         return vkImageView(view);
     }
 

@@ -770,7 +770,7 @@ final class VoxyNativeBridge {
             boolean solidFootprint = solidFootprint(state);
             if (!fluid.isEmpty() && !solidFootprint) {
                 // Identity first, tag second: tags are bound late (and not at all for some modded fluids).
-                if (fluid.getType().isSame(Fluids.LAVA) || fluid.typeHolder().is(FluidTags.LAVA)) {
+                if (fluid.getType() == Fluids.LAVA || fluid.typeHolder().is(FluidTags.LAVA)) {
                     kind[id] = VoxyLodMesher.KIND_OPAQUE;
                     material[id] = VoxyLodMesher.MATERIAL_LAVA;
                     rgb[id] = 0xD4610F;

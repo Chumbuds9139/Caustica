@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
@@ -1346,7 +1346,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     @Override
     public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                            int overlayCoords, int outlineColor, int[] tintLayers, ItemQuads quads,
-                           MeshView mesh, ItemStackRenderState.FoilType foilType) {
+                           Mesh mesh, ItemStackRenderState.FoilType foilType) {
         if (capture == null) {
             return;
         }
