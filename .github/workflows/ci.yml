@@ -148,6 +148,32 @@ jobs:
           repository: NVIDIA/DLSS
           ref: ${{ env.DLSS_SDK_REF }}
           path: ${{ env.DLSS_SDK_PATH }}
+      # setup-vulkan-sdk@v1.2.1 runs `unzip -d DIR FILE` in Git Bash, and the windows-2022 image of
+      # 2026-12 no longer ships unzip there. Provide a minimal one backed by Windows' own tar.exe
+      # (bsdtar reads zip). Does nothing when the image has unzip again.
+      - name: Provide unzip for setup-vulkan-sdk
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then exit 0; fi
+          shim="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim"
+          cat > "$shim/unzip" <<'EOF'
+          #!/bin/bash
+          set -e
+          dest=.
+          zip=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift 2 ;;
+              -*) shift ;;
+              *) [ -n "$zip" ] || zip="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          exec /c/Windows/System32/tar.exe -xf "$zip" -C "$dest"
+          EOF
+          chmod +x "$shim/unzip"
+          echo "$shim" >> "$GITHUB_PATH"
       - name: Setup Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
         with:
