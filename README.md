@@ -84,8 +84,14 @@ pipelines, post-processing or the Vulkan backend may conflict. UI-only mods are 
 | **Voxy** 0.2.20 (unmodified) | Voxy vetoes the Vulkan backend and only ships an OpenGL renderer. Caustica keeps Vulkan, leaves that renderer off, and ray traces the LOD voxels Voxy still ingests and stores. |
 | **Entity Culling** | Not compatible: remove it. With it installed, mobs twitch and their heads spin (seen with squids and llamas); removing it fixes this. |
 
-The versions above were tested on Minecraft 26.3. Their 26.4 builds (Sodium 0.9.4, Distant Horizons
-3.4.1) have not been tested with Caustica yet, and Voxy has no 26.4 build so far.
+The versions above were tested on Minecraft 26.3. Sodium 0.9.4, its 26.4 build, has not been tested
+with Caustica yet, and Voxy has no 26.4 build so far.
+
+**Distant Horizons 3.4.x does not work with Caustica yet** (on 26.3 or 26.4; 3.4.1 is the only DH
+build for 26.4). DH 3.4 changed the LOD upload method Caustica hooks: it adds a third buffer list and
+a 24-byte vertex format, which is what DH's Vulkan (Blaze) renderer uses. The hook no longer matches,
+so expect a Mixin error, likely a crash once DH builds its first LODs. Keep DH 3.3.x on 26.3, and leave
+DH out on 26.4 for now.
 
 Details, limits and the relevant config keys are in
 [docs/compat-sodium-voxy-dh.md](docs/compat-sodium-voxy-dh.md).

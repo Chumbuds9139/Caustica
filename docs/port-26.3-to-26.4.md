@@ -66,7 +66,34 @@ Done without a GPU, in a Linux container:
 - Fabric API 0.169.3's `LevelRenderer.render` HEAD hook still only calls `LevelRenderContextImpl.prepare`,
   so running it before Caustica's cancel is harmless.
 
+The sweep skips mixins whose target is in another mod: `DistantHorizonsLodBufferMixin`,
+`VoxyClientMixin` and `VoxyConfigMixin`. Voxy has no 26.4 build. Distant Horizons was checked by hand
+against DH 3.4.1-26.4, see below. Caustica has no mixins or reflection into Sodium (it only uses Sodium's
+config API, compiled against 0.9.4) or Xaero's Minimap.
+
 Not covered, because it needs a ray-tracing GPU and a real client: whether the Mixins apply at runtime,
 whether the hooks run at the right moment, everything visual, DLSS/FSR/XeSS/NRD and frame generation,
-and compatibility with the 26.4 builds of Sodium, Distant Horizons and Xaero's Minimap (Voxy has no
-26.4 build yet).
+and compatibility with the 26.4 builds of Sodium and Xaero's Minimap (Voxy has no 26.4 build yet).
+
+## Distant Horizons 3.4: known break, not fixed here
+
+DH 3.4.1 is the only DH build for 26.4. DH 3.4.0 and 3.4.1 for 26.3 have the same changes, so this
+also affects the 26.3 release with DH 3.4.
+
+- `LodBufferContainer.tryMakeAndUploadBuffersAsync` is now
+  `(long, IClientLevelWrapper, ArrayList opaque, ArrayList transparent, ArrayList withoutSsao,
+  EDhApiTerrainVertexFormat)`. `DistantHorizonsLodBufferMixin`'s handler still takes the old four
+  arguments. Mixin rejects an `@Inject` handler whose argument count differs (`require = 0` does not
+  cover that, and the config is `required`), so expect an error, likely a crash, once DH loads the
+  class to build its first LODs. Not confirmed in game.
+- The Blaze (Vulkan) render definition returns `POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET`:
+  24 bytes per vertex, the old 16 bytes plus sub-block offset, flags, UV and a packed normal. In that
+  format DH also moves vertices (`vertexY - 1` plus `subY` for dropped tops) and emits block-model
+  quads. Caustica's LOD capture assumes 16 bytes per vertex.
+- Model quads without ambient occlusion go to the new third list (`withoutSsao`).
+- `core.render.RenderParams` is now `core.render.RenderParam` (same fields), which
+  `DistantHorizonsCompat` looks up by name.
+
+Supporting DH 3.4 means decoding the 24-byte format (or converting it) and capturing the third list,
+and needs testing on a GPU. Adding the two missing handler parameters alone would turn the error into
+wrong geometry.
