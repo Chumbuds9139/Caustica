@@ -48,7 +48,7 @@ import java.util.Set;
 @Mixin(VulkanBackend.class)
 public abstract class VulkanBackendMixin {
 	private static final String OUTER_CREATE_DEVICE =
-			"createDevice(Lcom/mojang/renderpearl/api/device/GpuDebugOptions;)Lcom/mojang/renderpearl/api/device/GpuDevice;";
+			"createDevice(Ljava/lang/String;ILcom/mojang/renderpearl/api/device/GpuDebugOptions;)Lcom/mojang/renderpearl/api/device/GpuDevice;";
 	private static final String INNER_CREATE_DEVICE =
 			"createDevice(Lcom/mojang/renderpearl/backend/vulkan/init/FeatureSet;Lcom/mojang/renderpearl/backend/vulkan/VulkanPhysicalDevice;)Lorg/lwjgl/vulkan/VkDevice;";
 
@@ -176,7 +176,7 @@ public abstract class VulkanBackendMixin {
 	@Inject(
 			method = OUTER_CREATE_DEVICE,
 			at = @At(value = "INVOKE", target = "Lcom/mojang/renderpearl/backend/vulkan/VulkanBackend;createVma(Lorg/lwjgl/vulkan/VkDevice;)J"))
-	private void caustica$probeRayTracing(GpuDebugOptions debugOptions,
+	private void caustica$probeRayTracing(String applicationName, int applicationVersion, GpuDebugOptions debugOptions,
 			CallbackInfoReturnable<GpuDevice> cir, @Local VkDevice device) {
 		VulkanDiagnostics.probe(device);
 		RtDeviceBringup.probe(device);

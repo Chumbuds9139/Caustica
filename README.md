@@ -1,4 +1,4 @@
-# Caustica — Minecraft 26.3
+# Caustica — Minecraft 26.4
 
 Hardware-ray-traced renderer for Minecraft's Vulkan backend. It replaces the vanilla world view
 with path tracing and the vendor upscaling/denoising stack (DLSS Ray Reconstruction, DLSS Frame
@@ -41,8 +41,8 @@ Generation, FSR 3, XeSS, SVGF) while keeping Minecraft's UI and gameplay intact.
 
 ## Installation
 
-1. Install Fabric Loader **0.19.5** for Minecraft **26.3**.
-2. Install **Fabric API 0.161.0+26.3**.
+1. Install Fabric Loader **0.20.1** for Minecraft **26.4**.
+2. Install **Fabric API 0.169.3+26.4**.
 3. Put one Caustica JAR in your Minecraft `mods` folder:
    - `-windows-lite`: Windows, without Intel XeSS. Pick this one unless you use XeSS.
    - the full JAR: Windows and Linux, with XeSS.
@@ -52,8 +52,8 @@ Generation, FSR 3, XeSS, SVGF) while keeping Minecraft's UI and gameplay intact.
 ## Building
 
 Requires **JDK 25** and the SPIR-V shader toolchain (`glslangValidator`, `slangc`, `spirv-val`) —
-either from the Vulkan SDK (`VULKAN_SDK`) or on `PATH`. Gradle **9.7.0**, Loom **1.18.2**
-(no-remap mode: 26.3 ships official names), Loader **0.19.5** and Fabric API **0.161.0+26.3** are
+either from the Vulkan SDK (`VULKAN_SDK`) or on `PATH`. Gradle **9.8.2**, Loom **1.19.7**
+(no-remap mode: 26.4 ships official names), Loader **0.20.1** and Fabric API **0.169.3+26.4** are
 pinned in `gradle.properties`.
 
 ```sh
@@ -83,6 +83,9 @@ pipelines, post-processing or the Vulkan backend may conflict. UI-only mods are 
 | **Distant Horizons** 3.3.x | DH's LOD meshes are captured and ray traced beyond the loaded chunks. Caustica drives DH's upload queue itself while the vanilla world pass is replaced. |
 | **Voxy** 0.2.20 (unmodified) | Voxy vetoes the Vulkan backend and only ships an OpenGL renderer. Caustica keeps Vulkan, leaves that renderer off, and ray traces the LOD voxels Voxy still ingests and stores. |
 | **Entity Culling** | Not compatible: remove it. With it installed, mobs twitch and their heads spin (seen with squids and llamas); removing it fixes this. |
+
+The versions above were tested on Minecraft 26.3. Their 26.4 builds (Sodium 0.9.4, Distant Horizons
+3.4.1) have not been tested with Caustica yet, and Voxy has no 26.4 build so far.
 
 Details, limits and the relevant config keys are in
 [docs/compat-sodium-voxy-dh.md](docs/compat-sodium-voxy-dh.md).

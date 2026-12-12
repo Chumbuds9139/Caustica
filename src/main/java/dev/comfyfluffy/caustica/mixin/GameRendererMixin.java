@@ -42,9 +42,13 @@ public abstract class GameRendererMixin {
 	/** Vanilla's fixed viewmodel FOV, per {@code Camera.calculateHudFov()}. */
 	private static final float CAUSTICA$VANILLA_HAND_FOV = 70.0f;
 
-	/** The 5-arg color+depth render-pass overload the hand / screen-effect passes are built with. */
+	/**
+	 * The attachment-list render-pass overload the hand / screen-effect passes are built with in 26.4:
+	 * {@code (label, RenderPassLayouts.COLOR_DEPTH, color, depth)}, where {@code depth} lands in the
+	 * varargs array (argument 3). The color view is argument 2.
+	 */
 	private static final String CREATE_COLOR_DEPTH_PASS =
-			"Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/renderpearl/api/commands/RenderPass;";
+			"Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/renderpearl/api/textures/GpuTextureView;[Lcom/mojang/renderpearl/api/textures/GpuTextureView;)Lcom/mojang/renderpearl/api/commands/RenderPass;";
 
 	@Shadow
 	@Final
@@ -95,11 +99,11 @@ public abstract class GameRendererMixin {
 
 	// Redirect the held-item/hand render into the combined UI overlay. SDR and HDR then feed DLSS-FG the same
 	// shape: hudless excludes the screen-fixed hand, while pUI carries hand + screen effects + GUI overlays.
-	// (26.3 has no render-system output overrides, so the pass's own color/depth view arguments are swapped
+	// (There are no render-system output overrides, so the pass's own color/depth view arguments are swapped
 	// for the overlay's; no pairing call is needed, so nothing can leak if the hand render throws.)
 	@ModifyArg(method = "renderItemInHand",
 			at = @At(value = "INVOKE", target = CREATE_COLOR_DEPTH_PASS),
-			index = 1)
+			index = 2)
 	private GpuTextureView caustica$redirectHandColorToOverlay(GpuTextureView colorTextureView) {
 		return RtUiOverlay.redirectColor(colorTextureView);
 	}
@@ -107,8 +111,8 @@ public abstract class GameRendererMixin {
 	@ModifyArg(method = "renderItemInHand",
 			at = @At(value = "INVOKE", target = CREATE_COLOR_DEPTH_PASS),
 			index = 3)
-	private GpuTextureView caustica$redirectHandDepthToOverlay(GpuTextureView depthTextureView) {
-		return RtUiOverlay.redirectDepth(depthTextureView);
+	private GpuTextureView[] caustica$redirectHandDepthToOverlay(GpuTextureView[] additionalViews) {
+		return caustica$redirectDepthAttachment(additionalViews);
 	}
 
 	// Redirect the screen-effect flush (fire, underwater, view-blocking-block overlays submitted by
@@ -119,7 +123,7 @@ public abstract class GameRendererMixin {
 	// overlay via the GuiRenderer redirect.
 	@ModifyArg(method = "render3dHud",
 			at = @At(value = "INVOKE", target = CREATE_COLOR_DEPTH_PASS),
-			index = 1)
+			index = 2)
 	private GpuTextureView caustica$redirectScreenEffectsColorToOverlay(GpuTextureView colorTextureView) {
 		return RtUiOverlay.redirectColor(colorTextureView);
 	}
@@ -127,8 +131,18 @@ public abstract class GameRendererMixin {
 	@ModifyArg(method = "render3dHud",
 			at = @At(value = "INVOKE", target = CREATE_COLOR_DEPTH_PASS),
 			index = 3)
-	private GpuTextureView caustica$redirectScreenEffectsDepthToOverlay(GpuTextureView depthTextureView) {
-		return RtUiOverlay.redirectDepth(depthTextureView);
+	private GpuTextureView[] caustica$redirectScreenEffectsDepthToOverlay(GpuTextureView[] additionalViews) {
+		return caustica$redirectDepthAttachment(additionalViews);
+	}
+
+	/** The COLOR_DEPTH layout's second attachment is the depth view; a copy keeps vanilla's array intact. */
+	private static GpuTextureView[] caustica$redirectDepthAttachment(GpuTextureView[] additionalViews) {
+		if (additionalViews.length == 0) {
+			return additionalViews;
+		}
+		GpuTextureView[] redirected = additionalViews.clone();
+		redirected[0] = RtUiOverlay.redirectDepth(additionalViews[0]);
+		return redirected;
 	}
 
 	// Safety net only: the primary end-of-window is caustica$endWorldScaleBeforeHand

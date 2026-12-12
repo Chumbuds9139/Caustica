@@ -7,7 +7,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
-import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -601,8 +600,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return 0;
         }
         if (renderType != null) {
-            Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-            RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+            RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
             if (pipeline.getShaderDefines().flags().contains("NO_OVERLAY")
                     || pipeline.getShaderDefines().values().containsKey("NO_OVERLAY")) {
                 return 0;
@@ -626,8 +624,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (renderType.hasBlending()) {
             return RtAccel.ENTITY_BUCKET_ANY_HIT;
         }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
         // Vanilla's cutout pipelines carry the exact ALPHA_CUTOUT shader define. This is more robust
         // than matching pipeline names and also works for mod-provided RenderPipelines.
         if (pipeline.getShaderDefines().values().containsKey("ALPHA_CUTOUT")
@@ -650,17 +647,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (renderType == null) {
             return null;
         }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        return ((RenderSetupAccessor) setup).caustica$pipeline().getPrimitiveTopology();
+        return ((RenderTypeAccessor) renderType).caustica$nonOitPipeline().getPrimitiveTopology();
     }
 
     private static boolean isBannerPattern(RenderType renderType) {
         if (renderType == null) {
             return false;
         }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        return "minecraft:pipeline/banner_pattern".equals(pipeline.getLocation().toString());
+        RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
+        // 26.4 builds entity pipelines from variants, named "pipeline/entity_<variant>".
+        return "minecraft:pipeline/entity_banner_pattern".equals(pipeline.getLocation().toString());
     }
 
     /** Vanilla enchantment/foil glint pipelines include "glint" in their resource path: the standalone
@@ -670,8 +666,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (renderType == null) {
             return false;
         }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
         String location = pipeline.getLocation().toString();
         return location.contains("glint");
     }
@@ -687,8 +682,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return false;
         }
         try {
-            Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-            RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+            RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
             return pipeline.getLocation().toString().contains("end_portal");
         } catch (Throwable t) {
             return false;
@@ -726,8 +720,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return false;
         }
         try {
-            Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-            RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+            RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
             String loc = pipeline.getLocation().toString().toLowerCase();
             return loc.contains("water_mask") || loc.contains("watermask") || loc.contains("watermask") || loc.contains("boat_water") || RenderTypes.waterMask().equals(renderType);
         } catch (Throwable t) {

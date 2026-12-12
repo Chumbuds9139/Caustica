@@ -109,7 +109,7 @@ public final class RtEntityTextures {
     private boolean loggedFailure;
     private boolean loggedMaterialFailure;
     private boolean loggedRetirement;
-    // 1x1 solid-white DynamicTexture for untextured geometry (leash/line ribbons); see whiteSlot().
+    // 1x1 solid-white texture for untextured geometry (leash/line ribbons); see whiteSlot().
     private static final String GLINT_SAMPLER = "GlintSampler";
     private static final Identifier WHITE_LOCATION = Identifier.fromNamespaceAndPath("caustica", "rt_white");
     private boolean whiteRegistered;
