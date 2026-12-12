@@ -1,0 +1,68 @@
+# Porting Caustica from Minecraft 26.3 to 26.4
+
+Minecraft 26.4 (released 2026-12-08, Java 25, official names) breaks the 26.3 build in three places: the
+toolchain, the RenderPearl render API, and a handful of gameplay classes the renderer reads. This
+document records what changed, how each item is handled, and what was and was not verified.
+
+## Versions
+
+| | 26.3 | 26.4 |
+|---|---|---|
+| Minecraft | 26.3 | **26.4** (`"minecraft": "26.4"` in `fabric.mod.json`; 26.4.1 is at rc) |
+| Fabric Loader | 0.19.5 | **0.20.1** (Fabric API 0.169.x needs ≥ 0.20.0) |
+| Fabric API | 0.161.0+26.3 | **0.169.3+26.4** |
+| Loom | 1.18.2 | **1.19.7** (1.18.2 cannot parse the 26.4 version manifest) |
+| Gradle | 9.7.0 | **9.8.2** (Loom 1.19 needs ≥ 9.8.0) |
+| Sodium API | 0.9.3+mc26.3 | **0.9.4+mc26.4** |
+| Mappings | none | none (still no-remap) |
+
+The wrapper's `distributionSha256Sum` was computed from the downloaded `gradle-9.8.2-bin.zip`; the
+published checksum file could not be fetched while porting, so compare it against
+`https://services.gradle.org/distributions/gradle-9.8.2-bin.zip.sha256` once.
+
+## API changes and how each is handled
+
+| 26.3 | 26.4 | Handling |
+|---|---|---|
+| `renderpearl.api.pipeline.RenderPipeline`, `api.vertex.VertexFormat` | `com.mojang.blaze3d.pipeline.RenderPipeline`, `blaze3d.vertex.VertexFormat` | Re-package |
+| `RenderPipelines` constants (`CUTOUT_TERRAIN`, `pipeline/banner_pattern`, …) | `renderer.pipeline.RenderPipelines` builds pipelines from variant records; entity pipelines are named `pipeline/entity_<variant>` | The banner check matches `pipeline/entity_banner_pattern`; glint/end-portal/water-mask names still match |
+| `RenderSetup.pipeline` | `RenderSetup.pipelineProvider` (one pipeline per OIT stage) | The entity collector reads `RenderType.nonOitPipeline`, the same pipeline 26.3 stored |
+| `ColorTargetState(blend, format, mask)`; `createRenderPass(label, view, …)` | Formats live in a `RenderPassLayout`; passes take a layout; `getCompiledPipeline(pipeline, subpass)` | UI overlay composite uses `RenderPassLayouts.COLOR_ONLY` and `core/screentriangle` (`screenquad` is gone) |
+| `createRenderPass(label, color, clear, depth, clearDepth)` in the hand / screen-effect passes | `createRenderPass(label, COLOR_DEPTH, color, depth...)` | `GameRendererMixin` redirects argument 2 (colour) and the depth inside the varargs array |
+| `LevelRenderer.render(…, terrainFog, fogColor, shouldRenderSky, consistentDepth)` | `render(…, fogBuffer, consistentDepth)` | `LevelRendererMixin` handler re-targeted (still `order = 2000`) |
+| `VulkanBackend.createDevice(GpuDebugOptions)`, `VulkanInstance(int, boolean, boolean)` | `createDevice(String, int, GpuDebugOptions)`, `VulkanInstance(String, int, int, boolean, boolean)` | `VulkanBackendMixin`, `VulkanInstanceMixin`, `MinecraftVoxyBackendMixin` re-targeted |
+| `AbstractTexture` / `DynamicTexture`; `getTexture(id).getTextureView()` | `TextureHandle` (`textureView()`, `sampler()`); `TextureResources` + `ExternalTextureProvider` | The RT white texture is uploaded with `TextureResources.from2dImage` and registered as a provider |
+| `FluidRenderer.Output.getBuilder(layer)` | `Output.put(layer, x, y, z, BakedQuad, tint, brightness, light)` | `RtFluidMesher` never shared vanilla's output, so it now writes straight into its `VertexConsumer`; the emitted geometry is unchanged |
+| Source and flowing fluids (`WATER`/`FLOWING_WATER`), `Fluid.isSame` | One fluid per type with a `SOURCE` property; `isSame` removed | Identity comparison (`==`), equivalent now |
+| `SoundType` on block states | Data-driven `BlockSoundSet` keys (`BlockSoundSets.METAL`, …) | Metal/glass material classification compares keys; the key set is identical |
+| `Mth.clamp` | removed | `Math.clamp` |
+| `Level.isDebug()`, debug-world block synthesis in `SectionCopy` | removed (the debug world's chunks hold real blocks) | The snapshot's debug branch is removed, as in vanilla |
+| Fabric `submitItem(…, MeshView, …)` | `submitItem(…, Mesh, …)` | Override signature updated |
+
+New in 26.4 and worth knowing: an experimental **"Prefer DXGI present"** video option. When it is on,
+Minecraft presents through a `D3D12GpuSurface`, so `VulkanGpuSurfaceMixin` (HDR swapchain, DLSS-FG
+swapchain sizing, Reflex markers) does not apply.
+
+Also behaviour-relevant: vanilla 26.4 clears the main colour/depth inside the world render instead of
+in `GameRenderer.render`. When Caustica cancels the vanilla world, the RT composite still overwrites the
+whole colour target and the main depth is cleared after the world as before.
+
+## Verification
+
+Done without a GPU, in a Linux container:
+
+- `compileJava` against the resolved 26.4 client and Fabric API 0.169.3.
+- Unit tests: 285 tests, all passing.
+- `verifyMinecraftAbi` against `docs/minecraft-26.4-abi.tsv` (169 member signatures plus the terrain and
+  entity hook call-site contracts), `-p buildSrc test`, `build check verifyModJar`.
+- A static Mixin sweep against the 26.4 bytecode: every injector's method selector, every
+  `INVOKE`/`FIELD`/`NEW` target inside the selected methods, `@Inject` handler parameter lists,
+  `@Accessor`, `@Invoker` and `@Shadow` members. It reported 0 problems on the 26.3 mixins against 26.3
+  (no false positives) and 0 on the ported mixins against 26.4.
+- Fabric API 0.169.3's `LevelRenderer.render` HEAD hook still only calls `LevelRenderContextImpl.prepare`,
+  so running it before Caustica's cancel is harmless.
+
+Not covered, because it needs a ray-tracing GPU and a real client: whether the Mixins apply at runtime,
+whether the hooks run at the right moment, everything visual, DLSS/FSR/XeSS/NRD and frame generation,
+and compatibility with the 26.4 builds of Sodium, Distant Horizons and Xaero's Minimap (Voxy has no
+26.4 build yet).
