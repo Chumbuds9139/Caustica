@@ -58,7 +58,11 @@ Done without a GPU, in a Linux container:
 - A static Mixin sweep against the 26.4 bytecode: every injector's method selector, every
   `INVOKE`/`FIELD`/`NEW` target inside the selected methods, `@Inject` handler parameter lists,
   `@Accessor`, `@Invoker` and `@Shadow` members. It reported 0 problems on the 26.3 mixins against 26.3
-  (no false positives) and 0 on the ported mixins against 26.4.
+  (no false positives) and 0 on the ported mixins against 26.4. The other injectors (`@ModifyArg(s)`,
+  `@WrapOperation`, `@Redirect`, `@ModifyExpressionValue`, `@ModifyReturnValue`) and the `@Local`
+  captures were checked by hand against the 26.4 descriptors, static-ness and local variables.
+- The full CI run (Windows and Linux shims, bundled JAR) passes. The Windows job needed an `unzip`
+  shim: the 2026-12 windows-2022 image dropped unzip, which `setup-vulkan-sdk` uses.
 - Fabric API 0.169.3's `LevelRenderer.render` HEAD hook still only calls `LevelRenderContextImpl.prepare`,
   so running it before Caustica's cancel is harmless.
 
