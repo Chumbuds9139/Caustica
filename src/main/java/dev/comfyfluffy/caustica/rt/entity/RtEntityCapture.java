@@ -57,6 +57,9 @@ public final class RtEntityCapture implements VertexConsumer {
     // half a rank above its base: the glint split out of a combined armour+glint render type must stay
     // below the next armour layer vanilla stacks one whole rank up (leather's undyed overlay).
     float currentOrder;
+    // Per-primitive self-emission for quads arriving through addVertex (0 = lit normally). Set around a
+    // single submission by the collector, e.g. the full-bright beacon beam, and cleared right after it.
+    float currentEmission;
     // Portal classification for the current submission (world_common.slang TERRAIN_PRIM_PORTAL_*
     // values, 0 = none). Stamped into the prim's flags lane so world.rchit can shade held or
     // block-entity portal geometry (EndPortalRenderer's quad, endermen holding portal blocks) with
@@ -359,7 +362,7 @@ public final class RtEntityCapture implements VertexConsumer {
     }
 
     private void emitQuad() {
-        appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, 0f);
+        appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, currentEmission);
     }
 
     /**

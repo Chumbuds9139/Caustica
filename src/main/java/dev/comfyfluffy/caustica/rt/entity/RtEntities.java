@@ -1523,9 +1523,14 @@ public final class RtEntities {
                                    BlockEntity be, float partial, long now, int rbx, int rby, int rbz) {
         capture.reset();
         try {
-            BlockEntityRenderState state = beDispatcher.tryExtractRenderState(be, partial, null, false);
+            // The flag must equal the renderer's shouldRenderOffScreen() or vanilla returns null. Vanilla
+            // splits block entities into per-section and "global" (beacons, end gateways, whose beams reach
+            // far outside their section) lists; this path has no such split, so pass it through.
+            var renderer = beDispatcher.getRenderer(be);
+            boolean globallyRendered = renderer != null && renderer.shouldRenderOffScreen();
+            BlockEntityRenderState state = beDispatcher.tryExtractRenderState(be, partial, null, globallyRendered);
             if (state == null) {
-                return; // off-screen-only (beacon/end-gateway), distance-culled, or no renderer
+                return; // distance-culled or no renderer
             }
             collector.begin(capture, false);
             // Identity pose ⇒ block-local mesh; world placement is the per-frame instance transform in emitBe.

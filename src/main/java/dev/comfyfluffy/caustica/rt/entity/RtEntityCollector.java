@@ -95,6 +95,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     // Vanilla renders the entity flame with LightTexture.FULL_BRIGHT; the RT equivalent is a strong
     // per-prim self-emission (radiance = albedo * emission * the dynamic light scale).
     private static final float FLAME_EMISSION = 1.5f;
+    // Vanilla draws beacon (and end gateway) beams unlit at full brightness: block light 15.
+    private static final float BEACON_BEAM_EMISSION = 1.0f;
     // The entity fire overlay uses the block atlas's animated fire_0 sprite.
     private static final Identifier FIRE_SPRITE = Identifier.withDefaultNamespace("block/fire_0");
     // Portal sprites that may reach the entity path (block entities, held/displayed blocks).
@@ -185,6 +187,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             this.flameSubmittedThisEntity = false;
             this.lastArmorTexSlot = 0;
             this.discardedSubmissions = 0;
+            capture.currentEmission = 0.0f;
         }
     }
 
@@ -689,7 +692,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         try {
             Object setup = ((RenderTypeAccessor) renderType).caustica$state();
             RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-            return pipeline.getLocation().toString().contains("end_portal");
+            // The end gateway's cube uses the same starfield shader under its own pipeline name.
+            String location = pipeline.getLocation().toString();
+            return location.contains("end_portal") || location.contains("end_gateway");
         } catch (Throwable t) {
             return false;
         }
@@ -1527,16 +1532,36 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (!lines && isEndPortal(renderType)) {
             tagPortalSubmission(capture, TERRAIN_PRIM_PORTAL_END);
         }
+        // Beacon and end gateway beams are full-bright in vanilla; without self-emission the beam would
+        // only show where something else lights it.
+        capture.currentEmission = !lines && isBeaconBeam(renderType) ? BEACON_BEAM_EMISSION : 0.0f;
 
-        if (lines) {
-            lineVertexConsumer.begin();
-            customGeometryRenderer.render(poseStack.last(), lineVertexConsumer);
-            lineVertexConsumer.finish();
-        } else {
-            customQuadVertexConsumer.begin();
-            customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
-            customQuadVertexConsumer.finish();
-            capture.requireCompleteQuads("custom geometry " + renderType);
+        try {
+            if (lines) {
+                lineVertexConsumer.begin();
+                customGeometryRenderer.render(poseStack.last(), lineVertexConsumer);
+                lineVertexConsumer.finish();
+            } else {
+                customQuadVertexConsumer.begin();
+                customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
+                customQuadVertexConsumer.finish();
+                capture.requireCompleteQuads("custom geometry " + renderType);
+            }
+        } finally {
+            capture.currentEmission = 0.0f;
+        }
+    }
+
+    private static boolean isBeaconBeam(RenderType renderType) {
+        if (renderType == null) {
+            return false;
+        }
+        try {
+            Object setup = ((RenderTypeAccessor) renderType).caustica$state();
+            RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+            return pipeline.getLocation().toString().contains("beacon_beam");
+        } catch (Throwable t) {
+            return false;
         }
     }
 
