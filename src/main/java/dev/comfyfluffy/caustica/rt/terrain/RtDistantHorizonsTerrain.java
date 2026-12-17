@@ -543,9 +543,10 @@ public final class RtDistantHorizonsTerrain {
 
     private static void appendDhSlices(DistantHorizonsCompat.LodMesh mesh, byte[] bytes,
                                        boolean transparentPass, List<DhSlice> out) {
-        // DH 3.4 can draw a cut-out overlay on the exact corners of another quad; merge such pairs before
-        // slicing so both halves of a pair can never land in different BLAS batches.
-        bytes = DhQuadLayout.collapseCoincidentCutouts(bytes);
+        // DH 3.4 draws cut-out overlays and both faces of zero-thickness model planes on shared corners.
+        // Resolve those sets before slicing, so the quads of one set never land in different BLAS batches.
+        // Glass keeps both faces of a plane: it is a thin interface, not a wall.
+        bytes = DhQuadLayout.cleanCoincidentCutouts(bytes, !transparentPass);
         int maxLocal = mesh.width() + 1;
         int recordsPerSlice = MAX_BUILD_QUADS;
         int byteStride = DhQuadLayout.QUAD_BYTES;
@@ -666,7 +667,7 @@ public final class RtDistantHorizonsTerrain {
      */
     static DecodedPass decodePassForTest(DistantHorizonsCompat.LodMesh mesh, byte[] bytes, boolean transparentPass,
                                          int originX, int originZ) {
-        bytes = DhQuadLayout.collapseCoincidentCutouts(bytes);
+        bytes = DhQuadLayout.cleanCoincidentCutouts(bytes, !transparentPass);
         QuadCounts counts = countDhQuads(bytes, transparentPass, mesh.width() + 1);
         PackedMeshBuilder packed = new PackedMeshBuilder(counts.solid + counts.emissive, counts.glass, counts.water);
         decodeDhBuffer(bytes, transparentPass, mesh, originX, originZ, packed,

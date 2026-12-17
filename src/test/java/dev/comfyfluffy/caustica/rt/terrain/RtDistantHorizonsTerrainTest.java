@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static dev.comfyfluffy.caustica.compat.DhVertexWriter.NORTH;
 import static dev.comfyfluffy.caustica.compat.DhVertexWriter.SOUTH;
 import static dev.comfyfluffy.caustica.compat.DhVertexWriter.UP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -98,6 +99,18 @@ final class RtDistantHorizonsTerrainTest {
                 .boxQuad(SOUTH, 5, 70, 9, 1, 1, 0xFF806040, DIRT, 15, 0, 11, 0, true)
                 .boxQuad(SOUTH, 5, 70, 9, 1, 1, 0xFF40A020, DIRT, 15, 0, 12, 0, true), 24, false);
         assertEquals(1, pass.solid(), "coincident opaque quads would flicker between each other in one BLAS");
+    }
+
+    @Test
+    void zeroThicknessPlanesStayOutOfOpaqueLods() {
+        int[] front = {0, 0, 64, 0, 256, 64, 256, 256, 64, 256, 0, 64};
+        int[] back = {256, 256, 64, 0, 256, 64, 0, 0, 64, 256, 0, 64};
+        DhVertexWriter writer = new DhVertexWriter(3, true, false)
+                .modelQuad(3, 64, 3, front, 0, 0, 0, NORTH, 0xFF2E7D32, DIRT, 15, 0, 7, false, (short) 0)
+                .modelQuad(3, 64, 3, back, 0, 0, 0, SOUTH, 0xFF2E7D32, DIRT, 15, 0, 7, false, (short) 0)
+                .modelQuad(10, 70, 12, SLAB_TOP, 0, 0, 0, UP, 0xFF808080, STONE, 15, 0, 5, false, (short) 0);
+        assertEquals(1, decode(writer, 24, false).solid(), "seagrass would stand in its cell as an opaque wall");
+        assertEquals(3, decode(writer, 24, true).glass(), "a translucent plane keeps both faces");
     }
 
     @Test

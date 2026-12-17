@@ -233,15 +233,27 @@ public final class DhQuadLayout {
     }
 
     /**
-     * Merge cut-out quads that cover exactly the same corners. DH 3.4's default "grass top block" mode draws
-     * the top block of every grass side twice, the dirt-coloured side and a green overlay at identical
-     * positions, and lets its texture atlas cut the overlay out. The ray-traced proxy has no atlas: two
-     * opaque coincident quads in one BLAS make the closest hit flicker between them, so keep one and give it
-     * the average colour of the set. Quads facing opposite ways have reversed corner order and stay apart.
+     * Tidy up cut-out quads that share all four corners, before they become ray-traced geometry. The proxy
+     * has no texture atlas, so every quad is opaque, and coincident opaque quads in one BLAS make the closest
+     * hit flicker between them.
      *
-     * @return {@code quads} itself when nothing was merged
+     * <ul>
+     *   <li>Quads facing the same way merge into the first, which takes the set's average colour. DH 3.4's
+     *       default "grass top block" mode draws the top block of every grass side twice, the dirt-coloured
+     *       side and a green overlay that its atlas cuts out.</li>
+     *   <li>With {@code dropTwoSidedPlanes}, a set that also holds a quad facing the other way is dropped
+     *       entirely. That is how DH sends a zero-thickness plane of a block model (seagrass, chains,
+     *       campfire flames, lantern handles, pointed dripstone), whose shape comes only from cut-out texels:
+     *       as an opaque sheet it would wall off its cell. Solid shapes produce such a pair only where two
+     *       faces press together, which cannot be seen either.</li>
+     * </ul>
+     *
+     * Only quads with signed positions take part: DH sets that flag on block-model quads and cut-out faces,
+     * never on the merged box faces that make up most of a mesh.
+     *
+     * @return {@code quads} itself when nothing changed
      */
-    public static byte[] collapseCoincidentCutouts(byte[] quads) {
+    public static byte[] cleanCoincidentCutouts(byte[] quads, boolean dropTwoSidedPlanes) {
         int count = quads.length / QUAD_BYTES;
         int flagged = 0;
         for (int quad = 0; quad < count; quad++) {
@@ -253,52 +265,78 @@ public final class DhQuadLayout {
         int[] slots = new int[capacity];
         long[] hashes = new long[capacity];
         Arrays.fill(slots, -1);
-        int[] survivor = null;
-        int merged = 0;
+        // Per quad: the first quad with its corners (itself for that one), whether it faces the other way,
+        // and, for a set's first quad, the first quad facing the other way.
+        int[] setOf = null;
+        boolean[] reversed = null;
+        int[] firstReversed = null;
+        boolean merges = false;
+        boolean twoSidedSets = false;
         for (int quad = 0; quad < count; quad++) {
             int q = quad * QUAD_BYTES;
             if ((quads[q + 7] & FLAG_SIGNED) == 0) continue;
-            long hash = geometryHash(quads, q);
+            long hash = cornerSetHash(quads, q);
             int slot = (int) (hash ^ (hash >>> 32)) & (capacity - 1);
-            int match = -1;
+            int first = -1;
             while (slots[slot] != -1) {
-                if (hashes[slot] == hash && sameGeometry(quads, slots[slot] * QUAD_BYTES, q)) {
-                    match = slots[slot];
+                if (hashes[slot] == hash && sameCorners(quads, slots[slot] * QUAD_BYTES, q)) {
+                    first = slots[slot];
                     break;
                 }
                 slot = (slot + 1) & (capacity - 1);
             }
-            if (match < 0) {
+            if (first < 0) {
                 slots[slot] = quad;
                 hashes[slot] = hash;
                 continue;
             }
-            if (survivor == null) {
-                survivor = new int[count];
-                Arrays.fill(survivor, -1);
+            if (setOf == null) {
+                setOf = new int[count];
+                Arrays.fill(setOf, -1);
+                reversed = new boolean[count];
+                firstReversed = new int[count];
+                Arrays.fill(firstReversed, -1);
             }
-            survivor[quad] = match;
-            merged++;
+            setOf[quad] = first;
+            if (facesSameWay(quads, first * QUAD_BYTES, q)) {
+                merges = true;
+            } else {
+                reversed[quad] = true;
+                twoSidedSets = true;
+                if (firstReversed[first] < 0) {
+                    firstReversed[first] = quad;
+                } else {
+                    merges = true;
+                }
+            }
         }
-        if (survivor == null) return quads;
+        if (!merges && !(dropTwoSidedPlanes && twoSidedSets)) return quads;
 
-        // Sum colour per surviving quad over itself and everything merged into it.
+        // The quad each one merges into: the first of its set facing its way.
+        int[] keeper = new int[count];
         int[] sums = new int[count * 5];
+        int kept = 0;
         for (int quad = 0; quad < count; quad++) {
-            int target = survivor[quad];
-            if (target < 0) continue;
-            int t = target * 5;
-            if (sums[t + 4] == 0) addColour(sums, t, quads, target * QUAD_BYTES);
-            addColour(sums, t, quads, quad * QUAD_BYTES);
+            int first = setOf[quad] < 0 ? quad : setOf[quad];
+            boolean twoSided = firstReversed[first] >= 0;
+            if (dropTwoSidedPlanes && twoSided) {
+                keeper[quad] = -1;
+                continue;
+            }
+            int target = reversed[quad] ? firstReversed[first] : first;
+            keeper[quad] = target;
+            addColour(sums, target * 5, quads, quad * QUAD_BYTES);
+            if (target == quad) kept++;
         }
-        byte[] out = new byte[(count - merged) * QUAD_BYTES];
+
+        byte[] out = new byte[kept * QUAD_BYTES];
         int offset = 0;
         for (int quad = 0; quad < count; quad++) {
-            if (survivor[quad] >= 0) continue;
+            if (keeper[quad] != quad) continue;
             System.arraycopy(quads, quad * QUAD_BYTES, out, offset, QUAD_BYTES);
             int s = quad * 5;
             int n = sums[s + 4];
-            if (n > 0) {
+            if (n > 1) {
                 for (int v = 0; v < 4; v++) {
                     int p = offset + v * VERTEX_BYTES;
                     for (int channel = 0; channel < 4; channel++) {
@@ -316,27 +354,75 @@ public final class DhQuadLayout {
         sums[s + 4]++;
     }
 
-    /** Position bytes of one vertex: x, y, z and the three sub-block offsets. */
-    private static boolean sameGeometry(byte[] bytes, int a, int b) {
+    /** A corner in 1/256 of a block, on one axis. Only used for quads with signed positions. */
+    private static int corner256(byte[] bytes, int vertex, int axis) {
+        int whole = (short) ((bytes[vertex + axis * 2] & 0xFF) | ((bytes[vertex + axis * 2 + 1] & 0xFF) << 8));
+        return whole * 256 + (bytes[vertex + 13 + axis] & 0xFF);
+    }
+
+    /** The same for any order of the four corners. */
+    private static long cornerSetHash(byte[] bytes, int q) {
+        long sum = 0;
+        long xor = 0;
         for (int v = 0; v < 4; v++) {
-            int pa = a + v * VERTEX_BYTES;
-            int pb = b + v * VERTEX_BYTES;
-            if (!Arrays.equals(bytes, pa, pa + 6, bytes, pb, pb + 6)
-                    || !Arrays.equals(bytes, pa + 13, pa + 16, bytes, pb + 13, pb + 16)
-                    || ((bytes[pa + 7] ^ bytes[pb + 7]) & FLAG_SIGNED) != 0) {
-                return false;
+            int p = q + v * VERTEX_BYTES;
+            long h = corner256(bytes, p, 0) * 0x9E3779B97F4A7C15L
+                    + corner256(bytes, p, 1) * 0xC2B2AE3D27D4EB4FL
+                    + corner256(bytes, p, 2) * 0x165667B19E3779F9L;
+            h ^= h >>> 29;
+            h *= 0xBF58476D1CE4E5B9L;
+            h ^= h >>> 32;
+            sum += h;
+            xor ^= h;
+        }
+        return sum * 0x94D049BB133111EBL ^ xor;
+    }
+
+    /** Whether the two quads have the same four corners, in any order. */
+    private static boolean sameCorners(byte[] bytes, int a, int b) {
+        return cornersWithin(bytes, a, b) && cornersWithin(bytes, b, a);
+    }
+
+    private static boolean cornersWithin(byte[] bytes, int a, int b) {
+        for (int va = 0; va < 4; va++) {
+            int pa = a + va * VERTEX_BYTES;
+            boolean found = false;
+            for (int vb = 0; vb < 4 && !found; vb++) {
+                int pb = b + vb * VERTEX_BYTES;
+                found = corner256(bytes, pa, 0) == corner256(bytes, pb, 0)
+                        && corner256(bytes, pa, 1) == corner256(bytes, pb, 1)
+                        && corner256(bytes, pa, 2) == corner256(bytes, pb, 2);
             }
+            if (!found) return false;
         }
         return true;
     }
 
-    private static long geometryHash(byte[] bytes, int q) {
-        long hash = 0xCBF29CE484222325L;
-        for (int v = 0; v < 4; v++) {
-            int p = q + v * VERTEX_BYTES;
-            for (int i = 0; i < 6; i++) hash = (hash ^ (bytes[p + i] & 0xFF)) * 0x100000001B3L;
-            for (int i = 13; i < 16; i++) hash = (hash ^ (bytes[p + i] & 0xFF)) * 0x100000001B3L;
+    /**
+     * Whether two quads on the same corners wind the same way. Their diagonal cross products are parallel,
+     * so the sign along the first quad's largest axis decides; a degenerate first quad counts as the same.
+     */
+    private static boolean facesSameWay(byte[] bytes, int a, int b) {
+        long[] na = diagonalNormal(bytes, a);
+        long[] nb = diagonalNormal(bytes, b);
+        int axis = 0;
+        for (int i = 1; i < 3; i++) {
+            if (Math.abs(na[i]) > Math.abs(na[axis])) axis = i;
         }
-        return hash;
+        return na[axis] == 0 || Long.signum(na[axis]) == Long.signum(nb[axis]);
+    }
+
+    private static long[] diagonalNormal(byte[] bytes, int q) {
+        int p0 = q;
+        int p1 = q + VERTEX_BYTES;
+        int p2 = q + 2 * VERTEX_BYTES;
+        int p3 = q + 3 * VERTEX_BYTES;
+        long ax = corner256(bytes, p2, 0) - corner256(bytes, p0, 0);
+        long ay = corner256(bytes, p2, 1) - corner256(bytes, p0, 1);
+        long az = corner256(bytes, p2, 2) - corner256(bytes, p0, 2);
+        long bx = corner256(bytes, p3, 0) - corner256(bytes, p1, 0);
+        long by = corner256(bytes, p3, 1) - corner256(bytes, p1, 1);
+        long bz = corner256(bytes, p3, 2) - corner256(bytes, p1, 2);
+        return new long[]{ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx};
     }
 }

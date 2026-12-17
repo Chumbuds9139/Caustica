@@ -138,8 +138,14 @@ What changed in DH 3.4 and how Caustica handles it:
   than a sixteenth of a block from it) is skipped in the other two lists; in vanilla that is only pale
   moss carpet's hanging sides.
 - DH draws the grass overlay on a grass block's side as a second quad on the same corners. Coincident
-  cut-out quads are merged into one with the average colour, because two opaque quads in one plane
-  flicker against each other in a BLAS.
+  cut-out quads facing the same way are merged into one with the average colour, because two opaque
+  quads in one plane flicker against each other in a BLAS.
+- Models that keep ambient occlusion on can still hold zero-thickness planes, whose two faces arrive as
+  two quads on the same corners winding opposite ways: seagrass, chains, campfire flames, lantern
+  handles, pointed dripstone, candle wicks and more. In the opaque pass such a set is dropped, since an
+  opaque sheet would wall off its cell. Solid shapes produce such a pair only where two faces press
+  together, which cannot be seen either. One-sided planes, such as a shelf front or a mushroom block's
+  faces, stay, and the glass pass keeps both faces.
 - `core.render.RenderParams` is now `core.render.RenderParam`, with the same fields.
   `DistantHorizonsCompat` takes the type from the `ClientApi.RENDER_PARAMS` field, whose name did not
   change.
@@ -154,7 +160,8 @@ Verified without a GPU:
   (its Minecraft dependency relaxed for the test). In each, the upload method calls
   the matching handler, the other handler binds to nothing, and no Mixin warning or error mentions
   Caustica. The upload-method check accepts both, and the vertex size read from DH 3.4.1's real format
-  enum is 16 and 24.
+  enum is 16 and 24. Every DH class, field and method `DistantHorizonsCompat` reflects on resolved in
+  both, with the types it relies on.
 - Unit tests write vertices the way DH does (a transcription of DH's `putVertex`, `putQuad` and
   `putModelQuad`) and check positions, flags, light, the grass overlay merge and the decoded proxy.
 - On 16-byte input the decoder writes the same proxy as before, apart from emitter brightness and the

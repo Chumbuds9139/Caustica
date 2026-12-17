@@ -213,7 +213,7 @@ final class DhQuadLayoutTest {
                 .boxQuad(UP, 0, 71, 0, 4, 4, 0xFF808080, STONE, 15, 0, 0, 0, false)
                 .boxQuad(SOUTH, 5, 70, 9, 1, 1, 0xFF40A020, DIRT, 15, 0, 12, 0, true)
                 .boxQuad(NORTH, 5, 70, 9, 1, 1, 0xFF40A020, DIRT, 15, 0, 12, 0, true);
-        byte[] out = DhQuadLayout.collapseCoincidentCutouts(normalize(writer, 24));
+        byte[] out = DhQuadLayout.cleanCoincidentCutouts(normalize(writer, 24), false);
         assertEquals(3 * 64, out.length, "one of the coincident pair is gone");
         for (int v = 0; v < 4; v++) {
             int p = vertex(0, v);
@@ -223,12 +223,37 @@ final class DhQuadLayoutTest {
         }
         assertEquals(0x80, out[vertex(1, 0) + 8] & 0xFF, "other quads keep their order and colour");
         assertEquals(0x40, out[vertex(2, 0) + 8] & 0xFF,
-                "the opposite face on the same plane has reversed corners and stays");
+                "the face pressed against it from the other side stays while two-sided sets are kept");
+
+        byte[] opaque = DhQuadLayout.cleanCoincidentCutouts(normalize(writer, 24), true);
+        assertEquals(64, opaque.length, "faces pressed together go when two-sided sets are dropped");
+        assertEquals(0x80, opaque[vertex(0, 0) + 8] & 0xFF);
 
         byte[] plain = normalize(new DhVertexWriter(2, true, false)
                 .boxQuad(UP, 0, 71, 0, 4, 4, 0xFF808080, STONE, 15, 0, 0, 0, false)
                 .boxQuad(UP, 0, 71, 0, 4, 4, 0xFF909090, STONE, 15, 0, 0, 0, false), 24);
-        assertSame(plain, DhQuadLayout.collapseCoincidentCutouts(plain),
+        assertSame(plain, DhQuadLayout.cleanCoincidentCutouts(plain, true),
                 "only cut-out quads are merged, and an untouched mesh is not copied");
+    }
+
+    @Test
+    void bothFacesOfAModelPlaneLeaveTheOpaquePass() {
+        // Seagrass: a zero-thickness plane whose two faces share corners and wind opposite ways. The back
+        // face lists the corners reversed and from another start, as a baked model may.
+        int[] front = {0, 0, 64, 0, 256, 64, 256, 256, 64, 256, 0, 64};
+        int[] back = {256, 256, 64, 0, 256, 64, 0, 0, 64, 256, 0, 64};
+        // A shelf front: one face only.
+        int[] shelf = {0, 0, 208, 0, 256, 208, 256, 256, 208, 256, 0, 208};
+        byte[] quads = normalize(new DhVertexWriter(4, true, false)
+                .modelQuad(3, 64, 3, front, 0, 0, 0, NORTH, 0xFF2E7D32, DIRT, 15, 0, 7, false, (short) 0)
+                .boxQuad(UP, 0, 63, 0, 8, 8, 0xFF808080, STONE, 15, 0, 0, 0, false)
+                .modelQuad(3, 64, 3, back, 0, 0, 0, SOUTH, 0xFF2E7D32, DIRT, 15, 0, 7, false, (short) 0)
+                .modelQuad(6, 64, 6, shelf, 0, 0, 0, NORTH, 0xFF8B5A2B, STONE, 15, 0, 8, false, (short) 0), 24);
+        byte[] opaque = DhQuadLayout.cleanCoincidentCutouts(quads, true);
+        assertEquals(2 * 64, opaque.length, "both faces of the plane go");
+        assertEquals(0, DhQuadLayout.flags(opaque, vertex(0, 0)), "the stone floor stays first");
+        assertEquals(6, DhQuadLayout.wholeX(opaque, vertex(1, 0)), "the one-sided shelf front stays");
+        assertSame(quads, DhQuadLayout.cleanCoincidentCutouts(quads, false),
+                "without dropping, opposite faces neither merge nor force a copy");
     }
 }
