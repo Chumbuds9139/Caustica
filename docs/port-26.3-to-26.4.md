@@ -83,7 +83,7 @@ level changed.
 Done without a GPU, in a Linux container:
 
 - `compileJava` against the resolved 26.4 client and Fabric API 0.169.3.
-- Unit tests: 285 tests, all passing.
+- Unit tests: 307 tests, all passing (285 before the Distant Horizons 3.4 work).
 - `verifyMinecraftAbi` against `docs/minecraft-26.4-abi.tsv` (169 member signatures plus the terrain and
   entity hook call-site contracts), `-p buildSrc test`, `build check verifyModJar`.
 - A static Mixin sweep against the 26.4 bytecode: every injector's method selector, every
@@ -153,6 +153,16 @@ What changed in DH 3.4 and how Caustica handles it:
   but Caustica read bytes 13 and 14 (normal index and texture tile) as light. Distant DH emitters now
   take their brightness from block light, the brightest of the quad's four vertices, as Voxy's LODs do.
   Distant lava and glowstone are brighter than before.
+
+Dropping two-sided planes is an untested tuning call, like the ice crystal multiplier above. DH rounds
+model corners to 1/256 of a block, so the 0.002 to 0.01 pixel thin shells of azalea bushes, big dripleaf
+leaves and the scaffolding top also count as planes. (Powder snow and mangrove roots have such shells too,
+but DH draws full blocks as boxes, not models.) In the nearest ring this removes seagrass, chains, pointed
+dripstone, spore blossoms, azalea bushes, big dripleaf, scaffolding tops, campfire flames and lantern
+handles. Colliding ones such as chains and dripstone may still show as boxes in DH's coarser rings, which
+draw no models. If the gaps look worse than opaque sheets, pass `false` instead of `!transparentPass` to
+`DhQuadLayout.cleanCoincidentCutouts` in `RtDistantHorizonsTerrain.appendDhSlices` and
+`decodePassForTest`.
 
 Verified without a GPU:
 

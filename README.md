@@ -89,11 +89,11 @@ The versions above were tested on Minecraft 26.3, apart from Distant Horizons 3.
 
 Distant Horizons 3.4 (3.4.1 is the only DH build for 26.4) is supported but has not been tried in game
 yet. With 3.4, water and lava surfaces sit near their real height instead of at the top of the block,
-and the nearest LOD ring keeps block shapes such as slabs, stairs and fences. Grass, flowers, crops,
-torches, rails, ladders, vines and seagrass, and thin flat parts such as chains and campfire flames, are
-left out of the ray-traced LODs: DH cuts their shapes out of its textures, which the ray tracer does not
-use. If a later DH release changes the hooked method again, Caustica logs a warning and runs without
-DH's LODs instead of crashing.
+and the nearest LOD ring keeps block shapes such as slabs, stairs and fences. In that ring, grass,
+flowers, crops, torches, rails, ladders, vines, seagrass, chains, pointed dripstone and thin parts such as
+campfire flames are left out: DH cuts their shapes out of its textures, which the ray tracer does not use.
+If a later DH release changes the hooked method again, Caustica logs a warning and runs without DH's LODs
+instead of crashing.
 
 Details, limits and the relevant config keys are in
 [docs/compat-sodium-voxy-dh.md](docs/compat-sodium-voxy-dh.md).
