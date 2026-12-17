@@ -104,7 +104,9 @@ Done without a GPU, in a Linux container:
   apply the mixins exactly as at game start (with `defaultRequire: 1`, an injector that matches nothing
   fails the load). All 29 mixins that target Minecraft applied, and the 27 transformed classes, exported
   with `-Dmixin.debug.export`, carry Caustica's members. The two Voxy mixins were not loaded: Voxy has no
-  26.4 build.
+  26.4 build. With Sodium 0.9.4+mc26.4 and Xaero's Minimap 26.6.4 installed as well, all 29 still
+  applied, alongside both mods' own: 10 of the target classes also carry Sodium's mixins (`LevelRenderer`,
+  `GameRenderer`, `Minecraft`, `RenderSystem`, ...) and 8 carry Xaero's.
 
 The sweep skips mixins whose target is in another mod: `DistantHorizonsLodBufferMixin`,
 `VoxyClientMixin` and `VoxyConfigMixin`. Voxy has no 26.4 build. Distant Horizons was checked by hand
@@ -112,8 +114,9 @@ against DH 3.4.1-26.4, see below. Caustica has no mixins or reflection into Sodi
 config API, compiled against 0.9.4) or Xaero's Minimap.
 
 Not covered, because it needs a ray-tracing GPU and a real client: whether the hooks run at the right
-moment, everything visual, DLSS/FSR/XeSS/NRD and frame generation, and compatibility with the 26.4
-builds of Sodium and Xaero's Minimap (Voxy has no 26.4 build yet).
+moment, everything visual, DLSS/FSR/XeSS/NRD and frame generation, and how the 26.4 builds of Sodium and
+Xaero's Minimap behave in game; only their mixins were checked against Caustica's (Voxy has no 26.4
+build yet).
 
 ## Distant Horizons 3.4
 
