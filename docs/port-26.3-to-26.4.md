@@ -99,10 +99,11 @@ Done without a GPU, in a Linux container:
   shim: the 2026-12 windows-2022 image dropped unzip, which `setup-vulkan-sdk` uses.
 - Fabric API 0.169.3's `LevelRenderer.render` HEAD hook still only calls `LevelRenderContextImpl.prepare`,
   so running it before Caustica's cancel is harmless.
-- Every mixin of the required config applied at runtime. A test mod run by Fabric Loader 0.20.1 loaded
-  each mixin's target class through the game class loader without initialising it, which makes Mixin
-  apply the mixins exactly as at game start (with `defaultRequire: 1`, an injector that matches nothing
-  fails the load). All 29 mixins that target Minecraft applied, and the 27 transformed classes, exported
+- Every mixin of the required config applied at runtime (`./gradlew verifyMixinsApply`, now a CI step).
+  A check mod run by Fabric Loader 0.20.1 loads each mixin's target class through the game class loader
+  without initialising it, which makes Mixin apply the mixins exactly as at game start (with
+  `defaultRequire: 1`, an injector that matches nothing fails the load; renaming one injector's target
+  method made the task fail). All 29 mixins that target Minecraft applied, and the 27 transformed classes, exported
   with `-Dmixin.debug.export`, carry Caustica's members. The two Voxy mixins were not loaded: Voxy has no
   26.4 build. With Sodium 0.9.4+mc26.4 and Xaero's Minimap 26.6.4 installed as well, all 29 still
   applied, alongside both mods' own: 10 of the target classes also carry Sodium's mixins (`LevelRenderer`,

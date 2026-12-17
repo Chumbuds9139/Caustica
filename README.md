@@ -60,6 +60,7 @@ pinned in `gradle.properties`.
 ./gradlew --no-daemon build            # JAR + SPIR-V shaders
 ./gradlew --no-daemon -p buildSrc test # ABI verifier and hook-contract tests
 ./gradlew --no-daemon check verifyMinecraftAbi verifyModJar
+./gradlew --no-daemon verifyMixinsApply # apply every mixin through Fabric Loader, no game start
 ./gradlew runClient --args="--graphicsBackend VULKAN"
 ```
 

@@ -720,5 +720,30 @@ tasks.register("verifyModJar") {
 	}
 }
 
+// Applies every required mixin through Fabric Loader's own launcher, as at game start, then exits from a
+// preLaunch entrypoint before the game (or any GPU code) runs. Catches injectors that no longer match after
+// a Minecraft update, which compiling and the ABI contract cannot see. The check mod is never shipped.
+sourceSets {
+	mixinCheck {
+		compileClasspath += sourceSets.main.runtimeClasspath
+	}
+}
+def mixinCheckJar = tasks.register("mixinCheckJar", Jar) {
+	from sourceSets.mixinCheck.output
+	archiveFileName = "caustica-mixin-check.jar"
+	destinationDirectory = layout.buildDirectory.dir("mixin-check")
+}
+tasks.register("verifyMixinsApply", JavaExec) {
+	group = "verification"
+	description = "Applies every required Caustica mixin through Fabric Loader without starting the game; does not load Vulkan."
+	classpath = sourceSets.main.runtimeClasspath + files(mixinCheckJar)
+	mainClass = "net.fabricmc.loader.impl.launch.knot.KnotClient"
+	def runDir = layout.buildDirectory.dir("mixin-check/run")
+	workingDir = runDir
+	jvmArgs "--enable-native-access=ALL-UNNAMED", "-Dfabric.development=true",
+			"-Dfabric.defaultModDistributionNamespace=official", "-Dfabric.defaultMixinRemapType=static"
+	doFirst { runDir.get().asFile.mkdirs() }
+}
+
 check { dependsOn tasks.named("verifyMinecraftAbi"), tasks.named("verifyModJar") }
 tasks.named("runClient") { dependsOn tasks.named("verifyMinecraftAbi") }
