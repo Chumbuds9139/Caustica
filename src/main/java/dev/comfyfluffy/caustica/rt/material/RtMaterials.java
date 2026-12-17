@@ -56,13 +56,25 @@ public final class RtMaterials {
     public static final float ENTITY_ROUGH = 0.64f;
 
     // Holder class, so classifying a sound set (and the unit test that does it) never initialises Blocks.
+    // Slabs, stairs and walls share their full block's surface, so a polished floor and its steps match.
     private static final class Smooth {
         static final Set<Block> BLOCKS = Set.of(
-                Blocks.QUARTZ_BLOCK, Blocks.SMOOTH_QUARTZ, Blocks.QUARTZ_BRICKS, Blocks.QUARTZ_PILLAR,
-                Blocks.SMOOTH_STONE, Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN,
-                Blocks.POLISHED_GRANITE, Blocks.POLISHED_DIORITE, Blocks.POLISHED_ANDESITE,
-                Blocks.POLISHED_DEEPSLATE, Blocks.POLISHED_BLACKSTONE, Blocks.POLISHED_CALCITE,
-                Blocks.PRISMARINE, Blocks.PRISMARINE_BRICKS, Blocks.DARK_PRISMARINE);
+                Blocks.QUARTZ_BLOCK, Blocks.QUARTZ_SLAB, Blocks.QUARTZ_STAIRS,
+                Blocks.SMOOTH_QUARTZ, Blocks.SMOOTH_QUARTZ_SLAB, Blocks.SMOOTH_QUARTZ_STAIRS,
+                Blocks.QUARTZ_BRICKS, Blocks.QUARTZ_PILLAR,
+                Blocks.SMOOTH_STONE, Blocks.SMOOTH_STONE_SLAB, Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN,
+                Blocks.POLISHED_GRANITE, Blocks.POLISHED_GRANITE_SLAB, Blocks.POLISHED_GRANITE_STAIRS,
+                Blocks.POLISHED_DIORITE, Blocks.POLISHED_DIORITE_SLAB, Blocks.POLISHED_DIORITE_STAIRS,
+                Blocks.POLISHED_ANDESITE, Blocks.POLISHED_ANDESITE_SLAB, Blocks.POLISHED_ANDESITE_STAIRS,
+                Blocks.POLISHED_DEEPSLATE, Blocks.POLISHED_DEEPSLATE_SLAB, Blocks.POLISHED_DEEPSLATE_STAIRS,
+                Blocks.POLISHED_DEEPSLATE_WALL,
+                Blocks.POLISHED_BLACKSTONE, Blocks.POLISHED_BLACKSTONE_SLAB, Blocks.POLISHED_BLACKSTONE_STAIRS,
+                Blocks.POLISHED_BLACKSTONE_WALL,
+                Blocks.POLISHED_CALCITE, Blocks.POLISHED_CALCITE_SLAB, Blocks.POLISHED_CALCITE_STAIRS,
+                Blocks.POLISHED_CALCITE_WALL,
+                Blocks.PRISMARINE, Blocks.PRISMARINE_SLAB, Blocks.PRISMARINE_STAIRS, Blocks.PRISMARINE_WALL,
+                Blocks.PRISMARINE_BRICKS, Blocks.PRISMARINE_BRICK_SLAB, Blocks.PRISMARINE_BRICK_STAIRS,
+                Blocks.DARK_PRISMARINE, Blocks.DARK_PRISMARINE_SLAB, Blocks.DARK_PRISMARINE_STAIRS);
     }
 
     private static final Set<ResourceKey<BlockSoundSet>> METAL_SOUNDS = Set.of(

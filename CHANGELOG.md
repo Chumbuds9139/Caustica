@@ -22,6 +22,9 @@
 - **Light sources in Distant Horizons LODs are brighter.** Distant lava, glowstone and other emitters now
   take their brightness from DH's block light, like Voxy's LODs do. Before, Caustica read the wrong
   bytes for it.
+- **Polished slabs, stairs and walls are as glossy as their blocks.** Those of quartz, smooth stone, the
+  polished stones (granite, diorite, andesite, deepslate, blackstone, calcite) and prismarine now get the
+  full block's smooth surface, so a polished floor and its steps match.
 
 ### Fixes
 

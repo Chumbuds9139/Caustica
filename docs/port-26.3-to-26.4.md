@@ -60,8 +60,8 @@ roughness/metalness profile comes from the sound set plus a short list of smooth
 | Ice crystal | cutout cross model, block light 4, `ice_crystal` sound | Glass profile; emissive automatically. Even after the per-quad light-level scaling (4/15), its pale texture made the albedo mask about 2.3x as bright as an amethyst cluster (light 5) and 3.5x a large amethyst bud (light 4), so `caustica/materials/ice_crystal.json` scales its emission by 0.3, which lands it at about a large amethyst bud |
 | Icicle | cutout, `icicle` sound | Glass profile |
 | Packed ice bricks (+ slab, stairs, wall), chiseled packed ice | solid, `packed_ice` sound | Glass profile, like packed ice |
-| Polished calcite | solid, `calcite` sound | Smooth profile, like the other polished stones |
-| Calcite pillar/slab/stairs/wall, polished calcite slab/stairs/wall, polished calcite bricks (+ slab, stairs, wall) | solid, `calcite` sound | Default. Like the existing polished stones, only the full polished block is in the smooth list |
+| Polished calcite (+ slab, stairs, wall) | solid, `calcite` sound | Smooth profile, like the other polished stones |
+| Calcite pillar/slab/stairs/wall, polished calcite bricks (+ slab, stairs, wall) | solid, `calcite` sound | Default, like calcite and polished blackstone bricks |
 | Snow bricks (+ slab, stairs, wall) | solid, `snow` sound | Default, like the snow block |
 | Chiseled soulshale | solid, no light | Default |
 | Items: ice ball, frostbite spawn egg, music disc "Flurry", and the block items above | item models | Generic item path. Held block items use the block profile |
@@ -74,9 +74,11 @@ crystals and icicles, which are thin crossed quads. If those look like flat mirr
 
 The ice regression this fixes: with the 26.4 sound sets, ice, packed ice, blue ice and frosted ice
 would have dropped from the glass profile (smoothness 0.90) to the default one (0.10). With the
-registries of both versions bootstrapped, every one of the 1,286 blocks that exists in both now
-resolves to the same profile as on 26.3. No block entities were added, and no existing block's light
-level changed.
+registries of both versions bootstrapped, every one of the 1,286 blocks that exists in both resolved to
+the same profile as on 26.3. Since then, one deliberate change: the slabs, stairs and walls of the smooth
+blocks (quartz, smooth stone, the polished stones, prismarine) take their full block's smooth profile
+instead of the default one, so a polished floor and its steps match. No block entities were added, and
+no existing block's light level changed.
 
 ## Verification
 
