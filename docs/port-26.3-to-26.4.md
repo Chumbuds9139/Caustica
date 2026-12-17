@@ -77,7 +77,8 @@ would have dropped from the glass profile (smoothness 0.90) to the default one (
 registries of both versions bootstrapped, every one of the 1,286 blocks that exists in both resolved to
 the same profile as on 26.3. Since then, one deliberate change: the slabs, stairs and walls of the smooth
 blocks (quartz, smooth stone, the polished stones, prismarine) take their full block's smooth profile
-instead of the default one, so a polished floor and its steps match. No block entities were added, and
+instead of the default one, so a polished floor and its steps match. That is an untested look too: if
+they look wrong, remove the slab, stair and wall entries from `RtMaterials.Smooth.BLOCKS`. No block entities were added, and
 no existing block's light level changed.
 
 ## Verification

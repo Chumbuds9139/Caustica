@@ -37,10 +37,7 @@ public final class MixinApplyCheck implements PreLaunchEntrypoint {
         try {
             String json = new String(read(loader, CONFIG), StandardCharsets.UTF_8);
             String pkg = group(json, "\"package\"\\s*:\\s*\"([^\"]+)\"");
-            Matcher name = Pattern.compile("\"([^\"]+)\"")
-                    .matcher(group(json, "\"client\"\\s*:\\s*\\[([^\\]]*)\\]"));
-            while (name.find()) {
-                String mixin = name.group(1);
+            for (String mixin : mixinNames(json)) {
                 ClassNode node = new ClassNode();
                 new ClassReader(read(loader, (pkg + "." + mixin).replace('.', '/') + ".class"))
                         .accept(node, ClassReader.SKIP_CODE);
@@ -66,6 +63,10 @@ public final class MixinApplyCheck implements PreLaunchEntrypoint {
                     }
                 }
             }
+            if (applied == 0) {
+                failures++;
+                out.append("FAIL nothing was applied: the check no longer reaches the mixins\n");
+            }
         } catch (Throwable t) {
             failures++;
             StringWriter trace = new StringWriter();
@@ -77,6 +78,18 @@ public final class MixinApplyCheck implements PreLaunchEntrypoint {
         System.out.flush();
         // halt, not exit: nothing of the game should run after the check.
         Runtime.getRuntime().halt(failures == 0 ? 0 : 1);
+    }
+
+    /** The common ({@code mixins}) and {@code client} lists; this check runs a client. */
+    private static List<String> mixinNames(String json) {
+        List<String> names = new ArrayList<>();
+        for (String key : new String[] {"mixins", "client"}) {
+            Matcher list = Pattern.compile("\"" + key + "\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+            if (!list.find()) continue;
+            Matcher name = Pattern.compile("\"([^\"]+)\"").matcher(list.group(1));
+            while (name.find()) names.add(name.group(1));
+        }
+        return names;
     }
 
     private static boolean isMinecraft(String className) {
