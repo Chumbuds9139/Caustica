@@ -69,7 +69,7 @@ final class FarBlockEntitySearch<T> {
         }
         int radius = Math.max(0, renderChunks) + MARGIN_CHUNKS;
         if (searchColumn < 0) {
-            if (radius == foundRadius && frame - foundFrame < SEARCH_FRAMES
+            if (radius == foundRadius && frame >= foundFrame && frame - foundFrame < SEARCH_FRAMES
                     && insideSquare(playerCx, playerCz, foundX, foundZ, MOVE_CHUNKS - 1)) {
                 return found;
             }

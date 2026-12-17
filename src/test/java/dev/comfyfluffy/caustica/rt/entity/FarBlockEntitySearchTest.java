@@ -132,6 +132,16 @@ class FarBlockEntitySearchTest {
     }
 
     @Test
+    void aFrameCounterThatWentBackStartsANewSearch() {
+        World world = new World();
+        FarBlockEntitySearch<String> search = new FarBlockEntitySearch<>();
+        long frame = finishSearch(search, world, 1000, 0, 0);
+
+        search.advance(world, frame - 100, 0, 0, RENDER_CHUNKS, world);
+        assertEquals(2, world.searches, "otherwise no timed search would run for 100 frames");
+    }
+
+    @Test
     void anotherWorldDropsTheOldResultAtOnce() {
         World overworld = new World();
         overworld.put(3, 3, "overworld beacon");

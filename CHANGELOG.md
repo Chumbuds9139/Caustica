@@ -28,8 +28,8 @@
 - **Beacon beams and end gateways show in the ray-traced world.** Neither was drawn before, because both
   render off screen in vanilla. Beams glow at full brightness, as in vanilla, and end gateways show the
   end portal's starfield.
-  - Both also show past the 8 chunks around you where other block entities stop: beacon beams out to
-    your render distance and end gateways out to 256 blocks, as in vanilla.
+  - They show as far out as in vanilla: beacon beams out to your render distance, end gateways out to
+    256 blocks. Before, they stopped 8 chunks away.
 
 ## 0.4.3 — 2026-11-27
 
