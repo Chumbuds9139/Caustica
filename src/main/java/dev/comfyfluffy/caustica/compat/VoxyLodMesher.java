@@ -4,7 +4,8 @@ import java.util.Arrays;
 
 /**
  * Turns a vertical stack of Voxy world sections into the 64-byte LOD quads the ray-tracing LOD proxy
- * already consumes for Distant Horizons ({@link DistantHorizonsCompat.LodMesh}).
+ * already consumes for Distant Horizons ({@link DistantHorizonsCompat.LodMesh}, laid out as
+ * {@link DhQuadLayout} describes).
  *
  * <p>Voxy stores every level of detail as 32×32×32 sections of packed ids; one voxel of level {@code L}
  * covers {@code 2^L} blocks. Its own renderer draws those sections with OpenGL, which is unavailable on
@@ -463,15 +464,16 @@ public final class VoxyLodMesher {
             putU16(p, x);
             putU16(p + 2, y);
             putU16(p + 4, z);
-            bytes[p + 6] = 0;
+            int material = (key >>> 24) & 0xF;
+            // DhQuadLayout: block light in the high nibble of byte 6, no flags, no sub-block offset.
+            bytes[p + 6] = (byte) (materialLight(material) << 4);
             bytes[p + 7] = 0;
             bytes[p + 8] = (byte) (key >>> 16);
             bytes[p + 9] = (byte) (key >>> 8);
             bytes[p + 10] = (byte) key;
-            int material = (key >>> 24) & 0xF;
             bytes[p + 11] = materialAlpha(key);
             bytes[p + 12] = (byte) material;
-            bytes[p + 13] = materialLight(material);
+            bytes[p + 13] = 0;
             bytes[p + 14] = 0;
             bytes[p + 15] = 0;
         }
@@ -506,7 +508,7 @@ public final class VoxyLodMesher {
         return (key >>> 28) == KIND_TRANSLUCENT ? (byte) 110 : (byte) 255;
     }
 
-    private static byte materialLight(int material) {
-        return material == MATERIAL_LAVA || material == MATERIAL_ILLUMINATED ? (byte) 15 : (byte) 0;
+    private static int materialLight(int material) {
+        return material == MATERIAL_LAVA || material == MATERIAL_ILLUMINATED ? 15 : 0;
     }
 }

@@ -2,7 +2,7 @@
 
 What Caustica does when these mods are installed, what was verified, and what the limits are.
 Versions checked against: Sodium 0.9.2 / 0.9.3-beta.4, Voxy 0.2.20-beta, Distant Horizons 3.3.4, all
-for Minecraft 26.3.
+for Minecraft 26.3, and Distant Horizons 3.4.1 for Minecraft 26.4.
 
 None of the three is required. Nothing from them is bundled, and no class of theirs is referenced
 unless the mod is present.
@@ -103,6 +103,11 @@ Notes:
 DH's LOD vertex buffers are captured as they are built (`DistantHorizonsLodBufferMixin`) and turned
 into BLASes by `RtDistantHorizonsTerrain`.
 
+DH 3.3 uploads 16-byte vertices. DH 3.4 adds a third buffer list and a 24-byte format with sub-block
+offsets, which its Vulkan renderer uses. The mixin has one handler for each release's upload method, and
+`DhQuadLayout` converts both formats into one layout while capturing. What DH 3.4 changed and how each
+part is handled is in [port-26.3-to-26.4.md](port-26.3-to-26.4.md#distant-horizons-34).
+
 DH drains its render-thread task queue (buffer creation, upload, disposal) from a hook inside
 `LevelRenderer`'s frame graph. While the path tracer owns the image that frame graph is cancelled, so
 the queue was only serviced by DH's once-per-second fallback timer with a half-second budget: LOD
@@ -155,7 +160,8 @@ bridge was run against a real Voxy 0.2.20 `WorldEngine` (API resolution, voxel l
 classification, section reference counting, change notifications); and the whole mixin set was applied
 by Fabric's Knot loader with Sodium 0.9.3-beta.4, Voxy 0.2.20 and Distant Horizons 3.3.4 installed
 together, confirming every injection lands and that Caustica's `createDevice` wrapper sits outside
-Voxy's.
+Voxy's. On Minecraft 26.4, Fabric Loader 0.20.1 applied the mixin set with Distant Horizons 3.4.1, and
+DH's upload method calls the DH 3.4 handler.
 
 Not verified: anything that needs a running game on ray-tracing hardware — the image, frame pacing,
 memory use at large LOD distances, and behaviour with other mods installed alongside.

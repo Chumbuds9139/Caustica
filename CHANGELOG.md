@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Minecraft 26.4.** Caustica now runs on Minecraft 26.4, with Fabric Loader 0.20.1 and Fabric API
+  0.169.3. Details are in [docs/port-26.3-to-26.4.md](docs/port-26.3-to-26.4.md).
+  - The new blocks get ray-traced materials. Brittle ice refracts like ice. Icicles, ice crystals,
+    packed ice bricks and chiseled packed ice get ice's glassy surface. Ice crystals glow about as much
+    as a large amethyst bud. Polished calcite is smooth like the other polished stones.
+  - Leave 26.4's new experimental **Prefer DXGI present** video option off. With it on, Minecraft skips
+    the swapchain setup Caustica uses for HDR, frame generation and Reflex.
+- **Distant Horizons 3.4.** DH 3.4.x is now supported; before, it did not work with Caustica.
+  - Water and lava surfaces in the LODs sit near their real height instead of at the top of the block.
+  - The nearest LOD ring keeps the shapes of slabs, stairs, fences and other blocks.
+  - If a later DH release changes how it hands over its LODs, Caustica logs a warning and keeps running
+    without them instead of crashing.
+
+### Changes
+
+- **Light sources in Distant Horizons LODs are brighter.** Distant lava, glowstone and other emitters now
+  take their brightness from DH's block light, like Voxy's LODs do. Before, Caustica read the wrong
+  bytes for it.
+
+### Fixes
+
+- **Beacon beams and end gateways show in the ray-traced world.** Neither was drawn before, because both
+  render off screen in vanilla. Beams glow at full brightness, as in vanilla, and end gateways show the
+  end portal's starfield.
+
 ## 0.4.3 — 2026-11-27
 
 ### New
