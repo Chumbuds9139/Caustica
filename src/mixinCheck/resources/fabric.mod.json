@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "caustica_mixin_check",
+  "version": "1.0.0",
+  "name": "Caustica mixin check",
+  "description": "Build-time check only, never shipped: applies Caustica's mixins through Fabric Loader, then exits.",
+  "environment": "client",
+  "entrypoints": {
+    "preLaunch": ["dev.comfyfluffy.caustica.mixincheck.MixinApplyCheck"]
+  }
+}
