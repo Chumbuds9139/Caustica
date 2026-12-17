@@ -5,6 +5,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -18,7 +19,19 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Lightweight, API-independent Distant Horizons hybrid-rendering gate. */
 public final class DistantHorizonsCompat {
     private static final boolean LOADED = FabricLoader.getInstance().isModLoaded("distanthorizons");
-    private static final byte[] EMPTY_QUADS = new byte[0];
+    private static final String LOD_BUFFER_CONTAINER =
+            "com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer";
+    private static final String UPLOAD_METHOD = "tryMakeAndUploadBuffersAsync";
+    private static final String LEVEL_WRAPPER =
+            "Lcom/seibel/distanthorizons/core/wrapperInterfaces/world/IClientLevelWrapper;";
+    /** DH 3.3's LOD upload: section position, level, opaque and transparent buffers. */
+    public static final String UPLOAD_SELECTOR_DH33 = UPLOAD_METHOD + "(J" + LEVEL_WRAPPER
+            + "Ljava/util/ArrayList;Ljava/util/ArrayList;)Ljava/util/concurrent/CompletableFuture;";
+    /** DH 3.4 adds the quads drawn without ambient occlusion and the vertex format of all three lists. */
+    public static final String UPLOAD_SELECTOR_DH34 = UPLOAD_METHOD + "(J" + LEVEL_WRAPPER
+            + "Ljava/util/ArrayList;Ljava/util/ArrayList;Ljava/util/ArrayList;"
+            + "Lcom/seibel/distanthorizons/api/enums/rendering/EDhApiTerrainVertexFormat;)"
+            + "Ljava/util/concurrent/CompletableFuture;";
     private static final ConcurrentHashMap<Long, LodMesh> LOD_MESHES = new ConcurrentHashMap<>();
     private static final AtomicLong LOD_REVISION = new AtomicLong();
     private static final AtomicLong MESH_VERSION = new AtomicLong();
@@ -35,9 +48,9 @@ public final class DistantHorizonsCompat {
     }
 
     /**
-     * Captured DH quads are flattened into one tightly packed array per render pass. DH emits 64 bytes
-     * per quad; dropping an incomplete tail preserves the old per-buffer decoder semantics while avoiding
-     * one byte[] and one List node for every source VBO.
+     * Captured LOD quads, flattened into one tightly packed array per render pass in {@link DhQuadLayout}'s
+     * 64-byte-per-quad layout whatever the source format. Dropping an incomplete tail preserves the old
+     * per-buffer decoder semantics while avoiding one byte[] and one List node for every source VBO.
      */
     public record LodMesh(long key, long version, int originX, int originY, int originZ, int width,
                           int dataPointWidth, byte[] opaque, byte[] transparent) {
@@ -48,17 +61,44 @@ public final class DistantHorizonsCompat {
                              String maxHorizontalResolution, String horizontalQuality) {
     }
 
-    public static void captureLodBuffers(long pos, List<ByteBuffer> opaque, List<ByteBuffer> transparent) {
-        captureLodBuffers(pos, null, opaque, transparent);
-    }
-
     /**
-     * Capture a DH upload together with the level wrapper that produced it. Multiplayer worlds do not
+     * Capture a DH 3.3 upload together with the level wrapper that produced it. Multiplayer worlds do not
      * expose {@code getSinglePlayerLevel()}, so relying on that API loses the dimension metadata needed
      * to place every remote-server LOD mesh. The upload callback already carries the correct wrapper.
      */
     public static void captureLodBuffers(long pos, Object level, List<ByteBuffer> opaque,
                                          List<ByteBuffer> transparent) {
+        capture(pos, level, opaque, transparent, DhQuadLayout.DH_VERTEX_BYTES);
+    }
+
+    /**
+     * Capture a DH 3.4 upload. Its buffers are written in {@code vertexFormat}: 24 bytes per vertex with a
+     * sub-block offset on the Vulkan renderer Caustica runs on, 16 on DH's OpenGL path. DH 3.4's third list,
+     * quads of block models that turn off ambient occlusion, is deliberately not taken: it holds plants,
+     * crops, torches, rails, redstone dust, ladders and vines, whose shape comes from cutting texels out of
+     * DH's texture atlas, which the ray-traced proxy does not have. As solid quads they would stand at the
+     * vanilla seam as opaque sheets that cast shadows.
+     */
+    public static void captureLodBuffers(long pos, Object level, List<ByteBuffer> opaque,
+                                         List<ByteBuffer> transparent, Object vertexFormat) {
+        if (!LOADED) return;
+        int vertexBytes = DhQuadLayout.sourceVertexBytes(vertexFormat);
+        if (!DhQuadLayout.supportedSourceVertexBytes(vertexBytes)) {
+            if (!unsupportedFormatLogged) {
+                unsupportedFormatLogged = true;
+                dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn(
+                        "Distant Horizons uploads LOD vertices in an unknown format ({}, {} bytes per vertex); "
+                                + "the ray-traced view will not show its LODs", vertexFormat, vertexBytes);
+            }
+            return;
+        }
+        capture(pos, level, opaque, transparent, vertexBytes);
+    }
+
+    private static volatile boolean unsupportedFormatLogged;
+
+    private static void capture(long pos, Object level, List<ByteBuffer> opaque, List<ByteBuffer> transparent,
+                                int vertexBytes) {
         if (!LOADED) return;
         ensureCurrentWorldScope();
         try {
@@ -66,11 +106,14 @@ public final class DistantHorizonsCompat {
             // DH can re-submit one or both passes unchanged. Compare source buffers directly against the
             // retained flattened bytes before allocating another multi-megabyte array, and reuse an unchanged
             // pass when only its counterpart was rebuilt.
-            boolean sameOpaque = previous != null && quadBuffersEqual(opaque, previous.opaque);
-            boolean sameTransparent = previous != null && quadBuffersEqual(transparent, previous.transparent);
+            boolean sameOpaque = previous != null
+                    && DhQuadLayout.normalizedEquals(opaque, vertexBytes, previous.opaque);
+            boolean sameTransparent = previous != null
+                    && DhQuadLayout.normalizedEquals(transparent, vertexBytes, previous.transparent);
             if (sameOpaque && sameTransparent) return;
-            byte[] opaqueCopy = sameOpaque ? previous.opaque : copyQuadBuffers(opaque);
-            byte[] transparentCopy = sameTransparent ? previous.transparent : copyQuadBuffers(transparent);
+            byte[] opaqueCopy = sameOpaque ? previous.opaque : DhQuadLayout.normalize(opaque, vertexBytes);
+            byte[] transparentCopy = sameTransparent
+                    ? previous.transparent : DhQuadLayout.normalize(transparent, vertexBytes);
 
             int originX;
             int originY;
@@ -111,6 +154,7 @@ public final class DistantHorizonsCompat {
         if (!voxy.isEmpty()) return voxy;
         if (!LOADED) return List.of();
         ensureCurrentWorldScope();
+        checkUploadHookOnce();
         try {
             Set<Long> active = RenderApi.INSTANCE.activeLodPositions();
 
@@ -151,6 +195,41 @@ public final class DistantHorizonsCompat {
         }
     }
 
+    private static volatile boolean uploadHookChecked;
+
+    /**
+     * Say once in the log when this DH release uploads LODs through a method neither capture handler knows.
+     * Both handlers are optional so an unknown DH cannot crash the game; without this check it would only
+     * show as missing LOD terrain in the ray-traced view.
+     */
+    private static void checkUploadHookOnce() {
+        if (uploadHookChecked) return;
+        uploadHookChecked = true;
+        try {
+            Class<?> container = Class.forName(LOD_BUFFER_CONTAINER, false,
+                    DistantHorizonsCompat.class.getClassLoader());
+            if (hasKnownUploadMethod(container)) return;
+            dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn(
+                    "This Distant Horizons version uploads LODs through an unknown method; the ray-traced "
+                            + "view will not show its LODs");
+        } catch (Throwable t) {
+            dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn(
+                    "Distant Horizons LOD uploads could not be located; the ray-traced view will not show "
+                            + "its LODs", t);
+        }
+    }
+
+    /** Whether {@code container} declares the upload method exactly as one of the capture handlers selects it. */
+    static boolean hasKnownUploadMethod(Class<?> container) {
+        for (Method method : container.getDeclaredMethods()) {
+            if (!method.getName().equals(UPLOAD_METHOD)) continue;
+            String selector = UPLOAD_METHOD + MethodType.methodType(method.getReturnType(), method.getParameterTypes())
+                    .toMethodDescriptorString();
+            if (selector.equals(UPLOAD_SELECTOR_DH33) || selector.equals(UPLOAD_SELECTOR_DH34)) return true;
+        }
+        return false;
+    }
+
     /**
      * Ensure the capture map belongs to the ClientLevel that is active now. This method is called from both
      * the DH upload hook and the RT snapshot path: whichever observes the world transition first performs
@@ -186,52 +265,6 @@ public final class DistantHorizonsCompat {
         long dh = LOADED ? LOD_REVISION.get() : 0L;
         long voxy = VoxyCompat.revision();
         return dh ^ Long.rotateLeft(voxy, 29);
-    }
-
-    private static long quadByteCount(List<ByteBuffer> buffers) {
-        long total = 0L;
-        for (ByteBuffer source : buffers) {
-            if (source != null) total += source.remaining() & ~63L;
-        }
-        return total;
-    }
-
-    private static boolean quadBuffersEqual(List<ByteBuffer> buffers, byte[] expected) {
-        long total = quadByteCount(buffers);
-        if (total != expected.length) return false;
-        int expectedOffset = 0;
-        for (ByteBuffer source : buffers) {
-            if (source == null) continue;
-            ByteBuffer actual = source.duplicate();
-            int bytes = actual.remaining() & ~63;
-            if (bytes == 0) continue;
-            actual.limit(actual.position() + bytes);
-            ByteBuffer expectedSlice = ByteBuffer.wrap(expected, expectedOffset, bytes).slice();
-            if (actual.slice().mismatch(expectedSlice) != -1) return false;
-            expectedOffset += bytes;
-        }
-        return true;
-    }
-
-    private static byte[] copyQuadBuffers(List<ByteBuffer> buffers) {
-        long total = quadByteCount(buffers);
-        if (total == 0L) return EMPTY_QUADS;
-        if (total > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("Distant Horizons LOD buffer set is too large: " + total);
-        }
-
-        byte[] out = new byte[(int) total];
-        int offset = 0;
-        for (ByteBuffer source : buffers) {
-            if (source == null) continue;
-            ByteBuffer copy = source.duplicate();
-            int bytes = copy.remaining() & ~63;
-            if (bytes == 0) continue;
-            copy.limit(copy.position() + bytes);
-            copy.get(out, offset, bytes);
-            offset += bytes;
-        }
-        return out;
     }
 
     public static boolean enabled() {
@@ -299,19 +332,19 @@ public final class DistantHorizonsCompat {
     }
 
     private static void sampleDataPointWidths(byte[] bytes, int[] histogram) {
-        int quads = bytes.length / 64;
+        int quads = bytes.length / DhQuadLayout.QUAD_BYTES;
         if (quads == 0) return;
         int samples = Math.min(1024, quads);
         for (int sample = 0; sample < samples; sample++) {
-            int quad = (int) (((long) sample * quads) / samples) * 64;
+            int quad = (int) (((long) sample * quads) / samples) * DhQuadLayout.QUAD_BYTES;
             int minX = Integer.MAX_VALUE;
             int maxX = Integer.MIN_VALUE;
             int minZ = Integer.MAX_VALUE;
             int maxZ = Integer.MIN_VALUE;
             for (int vertex = 0; vertex < 4; vertex++) {
-                int offset = quad + vertex * 16;
-                int x = u16le(bytes, offset);
-                int z = u16le(bytes, offset + 4);
+                int offset = quad + vertex * DhQuadLayout.VERTEX_BYTES;
+                int x = DhQuadLayout.wholeX(bytes, offset);
+                int z = DhQuadLayout.wholeZ(bytes, offset);
                 minX = Math.min(minX, x);
                 maxX = Math.max(maxX, x);
                 minZ = Math.min(minZ, z);
@@ -324,10 +357,6 @@ public final class DistantHorizonsCompat {
             int bucket = Math.min(histogram.length - 1, Integer.numberOfTrailingZeros(rounded));
             histogram[bucket]++;
         }
-    }
-
-    private static int u16le(byte[] bytes, int offset) {
-        return (bytes[offset] & 0xFF) | ((bytes[offset + 1] & 0xFF) << 8);
     }
 
     public static int renderDistanceChunks() {
@@ -445,7 +474,8 @@ public final class DistantHorizonsCompat {
                 Class<?> clientApi = Class.forName("com.seibel.distanthorizons.core.api.internal.ClientApi");
                 renderParamsField = clientApi.getDeclaredField("RENDER_PARAMS");
                 renderParamsField.setAccessible(true);
-                Class<?> renderParams = Class.forName("com.seibel.distanthorizons.core.render.RenderParams");
+                // DH 3.4 renamed RenderParams to RenderParam; the field keeps its name in both.
+                Class<?> renderParams = renderParamsField.getType();
                 validatedField = renderParams.getField("hasBeenValidated");
                 renderBufferHandlerField = renderParams.getField("renderBufferHandler");
                 Class<?> handler = Class.forName("com.seibel.distanthorizons.core.render.RenderBufferHandler");

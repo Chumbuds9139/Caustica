@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.compat.DhQuadLayout;
 import dev.comfyfluffy.caustica.compat.DistantHorizonsCompat;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
@@ -78,6 +79,12 @@ public final class RtDistantHorizonsTerrain {
     private static final int DH_MATERIAL_ILLUMINATED = 15;
     private static final float DH_LAVA_EMISSION = 1.30f;
     private static final float DH_ILLUMINATED_EMISSION = 1.05f;
+    /** How a captured quad enters the proxy; see {@link #classifyDhQuad}. */
+    private static final int DH_SKIP = -1;
+    private static final int DH_SOLID = 0;
+    private static final int DH_EMISSIVE = 1;
+    private static final int DH_GLASS = 2;
+    private static final int DH_WATER = 3;
     private static final float[] SRGB_TO_LINEAR = makeSrgbLut();
     private static final float[] EMPTY_LIGHTS = new float[0];
 
@@ -536,9 +543,13 @@ public final class RtDistantHorizonsTerrain {
 
     private static void appendDhSlices(DistantHorizonsCompat.LodMesh mesh, byte[] bytes,
                                        boolean transparentPass, List<DhSlice> out) {
+        // DH 3.4 draws cut-out overlays and both faces of zero-thickness model planes on shared corners.
+        // Resolve those sets before slicing, so the quads of one set never land in different BLAS batches.
+        // Glass keeps both faces of a plane: it is a thin interface, not a wall.
+        bytes = DhQuadLayout.cleanCoincidentCutouts(bytes, !transparentPass);
         int maxLocal = mesh.width() + 1;
         int recordsPerSlice = MAX_BUILD_QUADS;
-        int byteStride = 64;
+        int byteStride = DhQuadLayout.QUAD_BYTES;
         for (int firstQuad = 0; firstQuad < bytes.length / byteStride; firstQuad += recordsPerSlice) {
             int start = firstQuad * byteStride;
             int end = (int) Math.min(bytes.length, (long) (firstQuad + recordsPerSlice) * byteStride);
@@ -597,24 +608,37 @@ public final class RtDistantHorizonsTerrain {
         int emissive = 0;
         int glass = 0;
         int water = 0;
-        for (int q = start; q < end; q += 64) {
-            if (!validDhQuad(bytes, q, maxLocal)) continue;
-            int material = bytes[q + 12] & 0xFF;
-            if (material == DH_MATERIAL_AIR) {
-                continue;
-            } else if (material == DH_MATERIAL_WATER) {
-                water++;
-            } else if (isDhEmissiveMaterial(material)) {
-                emissive++;
-            } else if (transparentPass && material != DH_MATERIAL_LEAVES) {
-                glass++;
-            } else {
-                // Leaves can be submitted through DH's transparent pass, but they remain an opaque/cutout
-                // diffuse material for RT. Treating them as dielectric glass caused mirrored distant forests.
-                solid++;
+        for (int q = start; q < end; q += DhQuadLayout.QUAD_BYTES) {
+            switch (classifyDhQuad(bytes, q, transparentPass, maxLocal)) {
+                case DH_SOLID -> solid++;
+                case DH_EMISSIVE -> emissive++;
+                case DH_GLASS -> glass++;
+                case DH_WATER -> water++;
+                default -> {
+                }
             }
         }
         return new QuadCounts(solid, emissive, glass, water);
+    }
+
+    /**
+     * How one captured quad enters the proxy. Counting and decoding both ask this, so the packed builder's
+     * category sizes always match what is written into them.
+     */
+    private static int classifyDhQuad(byte[] bytes, int q, boolean transparentPass, int maxLocal) {
+        if (!validDhQuad(bytes, q, maxLocal)) return DH_SKIP;
+        // A flat block model hugging a neighbour's face is a decal that DH cuts out of its texture atlas.
+        // Without the atlas it would cover that face as a solid sheet. In vanilla only pale moss carpet's
+        // hanging sides get here; redstone dust, ladders and vines come in DH's no-AO list, never captured.
+        if (DhQuadLayout.isFlatDecal(bytes, q)) return DH_SKIP;
+        int material = bytes[q + 12] & 0xFF;
+        if (material == DH_MATERIAL_AIR) return DH_SKIP;
+        if (material == DH_MATERIAL_WATER) return DH_WATER;
+        if (isDhEmissiveMaterial(material)) return DH_EMISSIVE;
+        // Leaves can be submitted through DH's transparent pass, but they remain an opaque/cutout diffuse
+        // material for RT. Treating them as dielectric glass caused mirrored distant forests.
+        if (transparentPass && material != DH_MATERIAL_LEAVES) return DH_GLASS;
+        return DH_SOLID;
     }
 
     static boolean isDhEmissiveMaterial(int material) {
@@ -632,10 +656,34 @@ public final class RtDistantHorizonsTerrain {
         return 1.0f - (float) Math.sqrt(1.0f - coverage);
     }
 
+    /** One captured pass decoded the way a BLAS batch decodes it; see {@link #decodePassForTest}. */
+    record DecodedPass(float[] positions, float[] prims, int solid, int emissive, int glass, int water) {
+    }
+
+    /**
+     * Test seam: decode one captured pass exactly as {@link #appendDhSlices} and {@link #packDhBatch} do,
+     * with material ids 1..8 standing in for default, metal, smooth, glass, water, lava, emissive and
+     * emissive glass.
+     */
+    static DecodedPass decodePassForTest(DistantHorizonsCompat.LodMesh mesh, byte[] bytes, boolean transparentPass,
+                                         int originX, int originZ) {
+        bytes = DhQuadLayout.cleanCoincidentCutouts(bytes, !transparentPass);
+        QuadCounts counts = countDhQuads(bytes, transparentPass, mesh.width() + 1);
+        PackedMeshBuilder packed = new PackedMeshBuilder(counts.solid + counts.emissive, counts.glass, counts.water);
+        decodeDhBuffer(bytes, transparentPass, mesh, originX, originZ, packed,
+                new DhMaterialPalette(1, 2, 3, 4, 5, 6, 7, 8));
+        packed.requireComplete();
+        return new DecodedPass(packed.positions, packed.prims, counts.solid, counts.emissive, counts.glass,
+                counts.water);
+    }
+
     private static boolean validDhQuad(byte[] bytes, int q, int maxLocal) {
         for (int v = 0; v < 4; v++) {
-            int p = q + v * 16;
-            if (u16le(bytes, p) > maxLocal || u16le(bytes, p + 4) > maxLocal) return false;
+            int p = q + v * DhQuadLayout.VERTEX_BYTES;
+            int x = DhQuadLayout.wholeX(bytes, p);
+            int z = DhQuadLayout.wholeZ(bytes, p);
+            // Signed block-model corners may reach one block past the cell they belong to.
+            if (x < -1 || x > maxLocal || z < -1 || z > maxLocal) return false;
         }
         return true;
     }
@@ -656,17 +704,18 @@ public final class RtDistantHorizonsTerrain {
         int offsetX = mesh.originX() - originX;
         int offsetZ = mesh.originZ() - originZ;
         int maxLocal = mesh.width() + 1;
-        for (int q = start; q < end; q += 64) {
-            if (!validDhQuad(bytes, q, maxLocal)) continue;
+        for (int q = start; q < end; q += DhQuadLayout.QUAD_BYTES) {
+            int kind = classifyDhQuad(bytes, q, transparentPass, maxLocal);
+            if (kind == DH_SKIP) continue;
             int material = bytes[q + 12] & 0xFF;
-            if (material == DH_MATERIAL_AIR) continue;
 
             for (int v = 0; v < 4; v++) {
-                int p = q + v * 16;
+                int p = q + v * DhQuadLayout.VERTEX_BYTES;
                 int out = v * 3;
-                xyz[out] = offsetX + u16le(bytes, p);
-                xyz[out + 1] = mesh.originY() + u16le(bytes, p + 2);
-                xyz[out + 2] = offsetZ + u16le(bytes, p + 4);
+                // DH 3.4 places block shapes and lowered fluid surfaces with 1/256-block offsets.
+                xyz[out] = offsetX + DhQuadLayout.blockX(bytes, p);
+                xyz[out + 1] = mesh.originY() + DhQuadLayout.blockY(bytes, p);
+                xyz[out + 2] = offsetZ + DhQuadLayout.blockZ(bytes, p);
             }
 
             // DH has already baked source texture and biome tint into vertex colour. Material identity is
@@ -677,18 +726,17 @@ public final class RtDistantHorizonsTerrain {
             float b = SRGB_TO_LINEAR[bytes[q + 10] & 0xFF];
             float alpha = (bytes[q + 11] & 0xFF) * (1.0f / 255.0f);
             int rtMaterial = dhRtMaterial(palette, material, transparentPass);
-            if (material == DH_MATERIAL_WATER) {
+            if (kind == DH_WATER) {
                 // A coarse LOD voxel is a surface approximation, not a watertight water volume. Pass its
                 // source scale to closest-hit so multi-block cells use a thin dielectric interface instead
                 // of accumulating Beer-Lambert absorption through artificial 2/4/8-block water cubes.
                 packed.water.addQuad(xyz, r, g, b, rtMaterial, SurfaceKind.WATER,
                         material, mesh.dataPointWidth(), 0.0f);
-            } else if (isDhEmissiveMaterial(material)) {
+            } else if (kind == DH_EMISSIVE) {
                 boolean lava = material == DH_MATERIAL_LAVA;
-                // The final two bytes differ slightly between DH renderer revisions but contain its packed
-                // light/face metadata. Use only their low light-range values and only for a surface already
-                // classified as an emitter; ordinary sunlit terrain can never become emissive here.
-                float lightBoost = 0.85f + 0.45f * dhPackedLight(bytes, q) * (1.0f / 15.0f);
+                // Scale by the block light DH stored beside the face, so dim emitters glow less, and only for a
+                // surface already classified as an emitter: ordinary sunlit terrain can never become emissive.
+                float lightBoost = 0.85f + 0.45f * dhBlockLight(bytes, q) * (1.0f / 15.0f);
                 float emission = (lava ? DH_LAVA_EMISSION : DH_ILLUMINATED_EMISSION) * lightBoost;
                 if (transparentPass && !lava) {
                     float opticalAlpha = dhGlassInterfaceAlpha(alpha);
@@ -698,7 +746,7 @@ public final class RtDistantHorizonsTerrain {
                     packed.solid.addQuad(xyz, r, g, b, rtMaterial, SurfaceKind.EMISSIVE,
                             material, emission, 0.0f);
                 }
-            } else if (transparentPass && material != DH_MATERIAL_LEAVES) {
+            } else if (kind == DH_GLASS) {
                 // Some DH/resource-pack combinations bake alpha=1 in the transparent VBO. Keep a conservative
                 // thin-glass fallback so distant panes never collapse back to opaque.
                 float opticalAlpha = dhGlassInterfaceAlpha(alpha);
@@ -725,20 +773,13 @@ public final class RtDistantHorizonsTerrain {
         };
     }
 
-    private static int dhPackedLight(byte[] bytes, int q) {
+    /** Brightest block light (0..15) among the quad's vertices. */
+    static int dhBlockLight(byte[] bytes, int q) {
         int strongest = 0;
         for (int v = 0; v < 4; v++) {
-            int p = q + v * 16;
-            int a = bytes[p + 13] & 0xFF;
-            int b = bytes[p + 14] & 0xFF;
-            if (a <= 15) strongest = Math.max(strongest, a);
-            if (b <= 15) strongest = Math.max(strongest, b);
+            strongest = Math.max(strongest, DhQuadLayout.blockLight(bytes, q + v * DhQuadLayout.VERTEX_BYTES));
         }
         return strongest;
-    }
-
-    private static int u16le(byte[] bytes, int offset) {
-        return (bytes[offset] & 0xFF) | ((bytes[offset + 1] & 0xFF) << 8);
     }
 
     private static float[] makeSrgbLut() {
@@ -1422,12 +1463,15 @@ public final class RtDistantHorizonsTerrain {
             packed.uvs[uvOffset + 10] = 0f;
             packed.uvs[uvOffset + 11] = 1f;
 
-            float ax = p[3] - p[0];
-            float ay = p[4] - p[1];
-            float az = p[5] - p[2];
-            float bx = p[6] - p[0];
-            float by = p[7] - p[1];
-            float bz = p[8] - p[2];
+            // Cross the diagonals, as DH does for its block models: the same direction as the first triangle's
+            // normal on a flat quad, the averaged one on a sloped fluid surface, and still defined when a model
+            // quad repeats a corner.
+            float ax = p[6] - p[0];
+            float ay = p[7] - p[1];
+            float az = p[8] - p[2];
+            float bx = p[9] - p[3];
+            float by = p[10] - p[4];
+            float bz = p[11] - p[5];
             float nx = ay * bz - az * by;
             float ny = az * bx - ax * bz;
             float nz = ax * by - ay * bx;

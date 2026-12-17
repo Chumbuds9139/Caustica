@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Pins the CPU surface extraction that lets Voxy's LOD data be ray traced without Voxy's OpenGL renderer.
  * The byte layout asserted here is the contract with {@code RtDistantHorizonsTerrain}'s quad decoder
- * (u16 x/y/z per 16-byte vertex, colour at +8, material at +12, 64 bytes per quad).
+ * ({@link DhQuadLayout}: u16 x/y/z per 16-byte vertex, colour at +8, material at +12, 64 bytes per quad).
  */
 final class VoxyLodMesherTest {
     private static final int STONE = 1;
@@ -51,7 +51,10 @@ final class VoxyLodMesherTest {
         return new int[]{u16(quads, p), u16(quads, p + 2), u16(quads, p + 4)};
     }
 
-    /** Outward normal as the proxy computes it: (p1 - p0) × (p2 - p0), reduced to signs. */
+    /**
+     * Outward normal reduced to signs: (p1 - p0) × (p2 - p0), which on these flat quads points the same way
+     * as the diagonal cross product the proxy uses.
+     */
     private static int[] normal(byte[] quads, int quad) {
         int[] a = vertex(quads, quad, 0);
         int[] b = vertex(quads, quad, 1);
@@ -335,5 +338,28 @@ final class VoxyLodMesherTest {
         long[][] sections = new long[4][];
         assertThrows(IllegalArgumentException.class,
                 () -> VoxyLodMesher.mesh(sections, VoxyLodMesher.Borders.none(4), 10, palette()));
+    }
+
+    @Test
+    void emittersCarryFullBlockLightInTheSharedLayout() {
+        byte[] kind = {VoxyLodMesher.KIND_AIR, VoxyLodMesher.KIND_OPAQUE, VoxyLodMesher.KIND_OPAQUE};
+        byte[] material = {0, VoxyLodMesher.MATERIAL_LAVA, VoxyLodMesher.MATERIAL_STONE};
+        VoxyLodMesher.Palette palette = new VoxyLodMesher.Palette(kind, material, new int[]{0, 0xCF5A0A, 0x808080},
+                new byte[]{0, VoxyLodMesher.TINT_NONE, VoxyLodMesher.TINT_NONE}, new int[]{0}, new int[]{0},
+                new int[]{0}, 0x7F7F7F, VoxyLodMesher.MATERIAL_STONE);
+        long[] data = section();
+        set(data, 3, 3, 3, 1, 0);
+        set(data, 20, 3, 20, 2, 0);
+        byte[] quads = VoxyLodMesher.mesh(new long[][]{data}, VoxyLodMesher.Borders.none(1), 0, palette).opaque();
+        assertEquals(12 * 64, quads.length);
+        for (int q = 0; q < 12; q++) {
+            for (int v = 0; v < 4; v++) {
+                int p = q * 64 + v * 16;
+                boolean lava = quads[q * 64 + 12] == VoxyLodMesher.MATERIAL_LAVA;
+                assertEquals(lava ? 15 : 0, DhQuadLayout.blockLight(quads, p));
+                assertEquals(0, quads[p + 7] | quads[p + 13] | quads[p + 14] | quads[p + 15],
+                        "no flags and no sub-block offset");
+            }
+        }
     }
 }

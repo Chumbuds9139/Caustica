@@ -1,8 +1,8 @@
 # Sodium, Voxy and Distant Horizons
 
 What Caustica does when these mods are installed, what was verified, and what the limits are.
-Versions checked against: Sodium 0.9.2 / 0.9.3-beta.4, Voxy 0.2.20-beta, Distant Horizons 3.3.4, all
-for Minecraft 26.3.
+Versions checked against: Sodium 0.9.2 / 0.9.3-beta.4, Voxy 0.2.20-beta, Distant Horizons 3.3.4 and
+3.4.1, all for Minecraft 26.3.
 
 None of the three is required. Nothing from them is bundled, and no class of theirs is referenced
 unless the mod is present.
@@ -103,12 +103,77 @@ Notes:
 DH's LOD vertex buffers are captured as they are built (`DistantHorizonsLodBufferMixin`) and turned
 into BLASes by `RtDistantHorizonsTerrain`.
 
+DH 3.3 uploads 16-byte vertices. DH 3.4 adds a third buffer list and a 24-byte format with sub-block
+offsets, which its Vulkan renderer uses. The mixin has one handler for each release's upload method, and
+`DhQuadLayout` converts both formats into one layout while capturing. What DH 3.4 changed and how each
+part is handled is [below](#distant-horizons-34).
+
 DH drains its render-thread task queue (buffer creation, upload, disposal) from a hook inside
 `LevelRenderer`'s frame graph. While the path tracer owns the image that frame graph is cancelled, so
 the queue was only serviced by DH's once-per-second fallback timer with a half-second budget: LOD
 streaming crawled and every tick was a visible hitch. Caustica now calls
 `RenderThreadTaskHandler.runRenderThreadTasks()` itself on every frame in which the vanilla world
 pass is skipped.
+
+### Distant Horizons 3.4
+
+DH 3.4.0 and 3.4.1 changed how DH hands over its LODs; DH 3.3.x keeps working.
+
+- `LodBufferContainer.tryMakeAndUploadBuffersAsync` is now `(long, IClientLevelWrapper, ArrayList opaque,
+  ArrayList transparent, ArrayList withoutSsao, EDhApiTerrainVertexFormat)`.
+  `DistantHorizonsLodBufferMixin` has one handler per DH line, each selecting its exact descriptor
+  (`DistantHorizonsCompat.UPLOAD_SELECTOR_DH33` / `_DH34`). Selecting by name alone would match both
+  methods, and Mixin rejects a handler whose argument count differs from its target even with
+  `require = 0`.
+- The mixin moved to its own non-required config, `caustica.compat.mixins.json`. If a future DH breaks
+  it, Mixin logs a warning instead of stopping the game. `DistantHorizonsCompat` also logs once when the
+  upload method matches neither selector, since that would otherwise only show as missing LODs.
+- The Blaze (Vulkan) renderer uploads `POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET`: 24 bytes per
+  vertex, the 16-byte layout plus a sub-block offset, flags, UV and a packed normal. `DhQuadLayout`
+  converts both formats into one 16-byte layout while capturing, so captured meshes use the same memory
+  as before and the Voxy mesher's output is unchanged. The size comes from the format's
+  `bytesPerVertex`; an unknown size is logged once and not captured.
+- With the 24-byte format DH places vertices between blocks: lowered fluid tops (`vertexY - 1` plus
+  `subY`) in every ring and, in the nearest ring, block-model quads (slabs, stairs, fences, lanterns,
+  ...) with signed positions. The decoder adds the sub-block offset and reads signed positions.
+- The third list is not captured. It holds the quads of models that turn off ambient occlusion
+  (`useAmbientOcclusion()`); in vanilla those are cross-shaped plants, crops, torches, rails, redstone
+  dust, ladders, vines, glow lichen, lily pads and flower pots. Their shapes are cut out of DH's texture
+  atlas, which the ray-traced proxy does not have, so they would become opaque sheets. For the same
+  reason, a quad that DH marks as part of a flat model hugging a face (one plane, less than a sixteenth
+  of a block from it) is skipped in the other two lists; in vanilla that is only pale moss carpet's
+  hanging sides.
+- DH draws the grass overlay on a grass block's side as a second quad on the same corners. Coincident
+  cut-out quads facing the same way are merged into one with the average colour, because two opaque
+  quads in one plane flicker against each other in a BLAS.
+- Models that keep ambient occlusion on can still hold zero-thickness planes, whose two faces arrive as
+  two quads on the same corners winding opposite ways: seagrass, chains, campfire flames, lantern
+  handles, pointed dripstone, candle wicks and more. In the opaque pass such a set is dropped, since an
+  opaque sheet would wall off its cell. Solid shapes produce such a pair only where two faces press
+  together, which cannot be seen either. One-sided planes, such as a shelf front or a mushroom block's
+  faces, stay, and the glass pass keeps both faces.
+- `core.render.RenderParams` is now `core.render.RenderParam`, with the same fields.
+  `DistantHorizonsCompat` takes the type from the `ClientApi.RENDER_PARAMS` field, whose name did not
+  change.
+- Not new in 3.4, found while reading the format: byte 6 of each vertex holds sky light and block light,
+  but Caustica read bytes 13 and 14 (normal index and texture tile) as light. Distant DH emitters now
+  take their brightness from block light, the brightest of the quad's four vertices, as Voxy's LODs do.
+  Distant lava and glowstone are brighter than before.
+
+Dropping two-sided planes is an untested tuning call. DH rounds model corners to 1/256 of a block, so
+the 0.002 to 0.01 pixel thin shells of azalea bushes, big dripleaf leaves and the scaffolding top also
+count as planes. (Powder snow and mangrove roots have such shells too, but DH draws full blocks as boxes,
+not models.) In the nearest ring this removes seagrass, chains, pointed dripstone, spore blossoms, azalea
+bushes, big dripleaf, scaffolding tops, campfire flames and lantern handles. Colliding ones such as
+chains and dripstone may still show as boxes in DH's coarser rings, which draw no models. If the gaps
+look worse than opaque sheets, pass `false` instead of `!transparentPass` to
+`DhQuadLayout.cleanCoincidentCutouts` in `RtDistantHorizonsTerrain.appendDhSlices` and
+`decodePassForTest`.
+
+Unit tests write vertices the way DH does (a transcription of DH's `putVertex`, `putQuad` and
+`putModelQuad`) and check positions, flags, light, the grass overlay merge and the decoded proxy. On
+16-byte input the decoder writes the same proxy as before, apart from emitter brightness and the sign of
+zero normal components (the face normal now comes from the quad's diagonals).
 
 ## Voxy
 
@@ -155,7 +220,11 @@ bridge was run against a real Voxy 0.2.20 `WorldEngine` (API resolution, voxel l
 classification, section reference counting, change notifications); and the whole mixin set was applied
 by Fabric's Knot loader with Sodium 0.9.3-beta.4, Voxy 0.2.20 and Distant Horizons 3.3.4 installed
 together, confirming every injection lands and that Caustica's `createDevice` wrapper sits outside
-Voxy's.
+Voxy's. Fabric Loader 0.19.5 also applied the mixin set with Distant Horizons 3.4.1 and, separately,
+3.3.4. In each, DH's upload method calls the handler for its release, the other handler binds to
+nothing, and no Mixin warning mentions Caustica. The upload-method check accepts both, the vertex sizes
+read from DH 3.4.1's format enum are 16 and 24, and every DH class, field and method
+`DistantHorizonsCompat` reflects on resolved in both.
 
 Not verified: anything that needs a running game on ray-tracing hardware — the image, frame pacing,
 memory use at large LOD distances, and behaviour with other mods installed alongside.

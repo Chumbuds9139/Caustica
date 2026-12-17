@@ -664,7 +664,7 @@ tasks.register("verifyModJar") {
 					metadata.depends.fabricloader != ">=${project.loader_version}" ||
 					metadata.entrypoints.main != ["dev.comfyfluffy.caustica.CausticaMod"] ||
 					metadata.entrypoints.client != ["dev.comfyfluffy.caustica.client.CausticaClient"] ||
-					metadata.mixins != ["caustica.mixins.json"]) {
+					metadata.mixins != ["caustica.mixins.json", "caustica.compat.mixins.json"]) {
 				throw new GradleException("Unexpected mod metadata: ${metadata}")
 			}
 			if (zip.getEntry("dev/comfyfluffy/caustica/CausticaMod.class") == null ||
@@ -691,6 +691,19 @@ tasks.register("verifyModJar") {
 			}
 			mixins.client.each { name ->
 				def entryName = mixins.package.replace(".", "/") + "/" + name + ".class"
+				if (zip.getEntry(entryName) == null) throw new GradleException("Missing compiled Mixin ${entryName}")
+			}
+			// Hooks whose target signature differs between the other mod's releases sit in an optional config,
+			// so a future mismatch logs a warning instead of stopping the game.
+			def compatEntry = zip.getEntry("caustica.compat.mixins.json")
+			if (compatEntry == null) throw new GradleException("Missing optional compatibility mixins")
+			def compat = zip.getInputStream(compatEntry).withCloseable { new JsonSlurper().parse(it) }
+			if (compat.required != false || !compat.client.contains("DistantHorizonsLodBufferMixin") ||
+					!mixins.client.disjoint(compat.client)) {
+				throw new GradleException("Compatibility mixins must be optional and registered exactly once")
+			}
+			compat.client.each { name ->
+				def entryName = compat.package.replace(".", "/") + "/" + name + ".class"
 				if (zip.getEntry(entryName) == null) throw new GradleException("Missing compiled Mixin ${entryName}")
 			}
 			expectedNativePlatforms.each { platform ->

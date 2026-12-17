@@ -6,7 +6,6 @@
 	"client": [
 		"BlockModelRenderStateMixin",
 		"BlockModelResolverMixin",
-		"DistantHorizonsLodBufferMixin",
 		"FirstPersonHandsAndItemsRendererMixin",
 		"GameRendererMixin",
 		"GpuDeviceAccessor",
