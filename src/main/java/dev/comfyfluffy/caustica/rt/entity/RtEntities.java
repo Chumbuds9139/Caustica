@@ -24,6 +24,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -47,6 +48,7 @@ import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -148,7 +150,8 @@ public final class RtEntities {
         return CausticaConfig.Rt.Entities.entityMapCapacity();
     }
 
-    // Chunk radius around the player to scan for block entities (chests/signs/…) each frame.
+    // Chunk radius around the player to scan for block entities (chests/signs/…) each frame. Block entities
+    // drawn from further away (beacon beams, end gateways) come from farBeSearch as well.
     private static int beViewChunks() {
         return CausticaConfig.Rt.Entities.BE_VIEW_CHUNKS.value();
     }
@@ -311,6 +314,9 @@ public final class RtEntities {
     private final Map<Long, BeEntry> beCache = new HashMap<>();
     private final List<BeCandidate> beCandidates = new ArrayList<>();
     private final ArrayDeque<BeCandidate> beCandidatePool = new ArrayDeque<>();
+    // Beacons and end gateways past the per-frame square, which vanilla still draws.
+    private final FarBlockEntitySearch<BlockEntity> farBeSearch = new FarBlockEntitySearch<>();
+    private final FarBeSource farBeSource = new FarBeSource();
     // (Re)builds recorded so far this frame, reset each beginFrame; gates new BE builds to BE_BUILDS_PER_FRAME.
     private int beBuildsThisFrame;
 
@@ -567,6 +573,53 @@ public final class RtEntities {
             this.be = be;
             this.dist2 = dist2;
             this.posKey = posKey;
+        }
+    }
+
+    /** Reads chunks for {@link #farBeSearch}; the level and dispatcher are set before each frame's share. */
+    private static final class FarBeSource implements FarBlockEntitySearch.Source<BlockEntity> {
+        ClientLevel level;
+        BlockEntityRenderDispatcher dispatcher;
+        // Whether each type's renderer reaches past the square. Renderers are rebuilt on a resource
+        // reload, so this is worked out again for every search.
+        private final Reference2BooleanOpenHashMap<BlockEntityType<?>> reachesByType = new Reference2BooleanOpenHashMap<>();
+
+        @Override
+        public void searchStarted() {
+            reachesByType.clear();
+        }
+
+        @Override
+        public void collect(int cx, int cz, List<BlockEntity> out) {
+            LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+            if (chunk == null) {
+                return;
+            }
+            Map<BlockPos, BlockEntity> blockEntities = chunk.getBlockEntities();
+            if (blockEntities.isEmpty()) {
+                return;
+            }
+            for (BlockEntity be : blockEntities.values()) {
+                BlockEntityType<?> type = be.getType();
+                boolean reaches;
+                if (reachesByType.containsKey(type)) {
+                    reaches = reachesByType.getBoolean(type);
+                } else {
+                    var renderer = dispatcher.getRenderer(be);
+                    reaches = renderer != null && FarBlockEntitySearch.reachesPastSquare(
+                            renderer.shouldRenderOffScreen(), renderer.getViewDistance());
+                    reachesByType.put(type, reaches);
+                }
+                if (reaches) {
+                    out.add(be);
+                }
+            }
+        }
+
+        void clear() {
+            level = null;
+            dispatcher = null;
+            reachesByType.clear();
         }
     }
 
@@ -1334,6 +1387,10 @@ public final class RtEntities {
      * #BE_BUILDS_PER_FRAME} per frame so a burst of newly loaded chunks can't stall; over-budget BEs keep
      * their last geometry / pop in over later frames. Captured block-local → placed by a translate-only
      * instance transform; static, so the MV is 0.
+     *
+     * <p>The chunks within {@link #beViewChunks()} of the player are scanned every frame. That covers
+     * vanilla's default 64-block view distance, but a beacon beam is drawn out to the render distance and an
+     * end gateway to 256 blocks, so those come from {@link FarBlockEntitySearch} beyond the square.
      */
     private void captureBlockEntities(RtContext ctx, FrameBuild build, Minecraft mc, ClientLevel level, float partial, int rbx, int rby, int rbz) {
         beBuildsThisFrame = 0;
@@ -1368,6 +1425,30 @@ public final class RtEntities {
                     candidates.add(candidate);
                 }
             }
+        }
+        farBeSource.level = level;
+        farBeSource.dispatcher = beDispatcher;
+        List<BlockEntity> farBes = farBeSearch.advance(level, now, pcx, pcz,
+                mc.options.getEffectiveRenderDistance(), farBeSource);
+        for (int i = 0; i < farBes.size(); i++) {
+            BlockEntity be = farBes.get(i);
+            BlockPos p = be.getBlockPos();
+            if (be.isRemoved() || FarBlockEntitySearch.insideSquare(p.getX() >> 4, p.getZ() >> 4, pcx, pcz, viewChunks)) {
+                continue; // broken, unloaded, or already listed by the square above
+            }
+            var renderer = beDispatcher.getRenderer(be);
+            if (renderer == null || !renderer.shouldRender(be, cam)) {
+                continue; // past its view distance, where vanilla doesn't draw it either
+            }
+            double dx = p.getX() + 0.5 - cam.x;
+            double dy = p.getY() + 0.5 - cam.y;
+            double dz = p.getZ() + 0.5 - cam.z;
+            BeCandidate candidate = beCandidatePool.pollFirst();
+            if (candidate == null) {
+                candidate = new BeCandidate();
+            }
+            candidate.set(be, dx * dx + dy * dy + dz * dz, p.asLong());
+            candidates.add(candidate);
         }
         if (candidates.size() > 1) {
             candidates.sort(BE_CANDIDATE_ORDER);
@@ -2694,6 +2775,8 @@ public final class RtEntities {
         resetPoseStack(blockEntityPoseStack);
         beCandidates.clear();
         beCandidatePool.clear();
+        farBeSearch.clear();
+        farBeSource.clear();
         retainedGeometryBytes = 0L;
         collector.clearCaches();
     }

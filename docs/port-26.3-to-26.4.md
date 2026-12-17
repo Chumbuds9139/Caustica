@@ -83,7 +83,8 @@ level changed.
 Done without a GPU, in a Linux container:
 
 - `compileJava` against the resolved 26.4 client and Fabric API 0.169.3.
-- Unit tests: 307 tests, all passing (285 before the Distant Horizons 3.4 work).
+- Unit tests: 313 tests, all passing (285 before the Distant Horizons 3.4 work, 307 before the far
+  beacon search).
 - `verifyMinecraftAbi` against `docs/minecraft-26.4-abi.tsv` (169 member signatures plus the terrain and
   entity hook call-site contracts), `-p buildSrc test`, `build check verifyModJar`.
 - A static Mixin sweep against the 26.4 bytecode: every injector's method selector, every
