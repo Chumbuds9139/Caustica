@@ -85,7 +85,8 @@ pipelines, post-processing or the Vulkan backend may conflict. UI-only mods are 
 | **Entity Culling** | Not compatible: remove it. With it installed, mobs twitch and their heads spin (seen with squids and llamas); removing it fixes this. |
 
 The versions above were tested on Minecraft 26.3, apart from Distant Horizons 3.4 (see below). Sodium
-0.9.4, its 26.4 build, has not been tested with Caustica yet, and Voxy has no 26.4 build so far.
+0.9.4, its 26.4 build, has not been tried in game with Caustica yet; a loader test found no conflict
+between its mixins and Caustica's. Voxy has no 26.4 build so far.
 
 Distant Horizons 3.4 (3.4.1 is the only DH build for 26.4) is supported but has not been tried in game
 yet. With 3.4, water and lava surfaces sit near their real height instead of at the top of the block,
