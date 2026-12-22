@@ -5,6 +5,9 @@
 
 import world_common;
 import world_core;
+#if defined(CAUSTICA_INLINE_SHADOWS)
+import alpha;
+#endif
 
 public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
@@ -279,14 +282,45 @@ public Payload makeShadowPayload() {
     return shadowPayload;
 }
 
+bool shadowRayTraceable(float3 origin, float3 dir, float tmax) {
+    return rayTraceable(origin, dir) && tmax >= RAY_TMIN;
+}
+
+// What a shadow ray that cannot be traced says. A light that cannot be aimed at contributes nothing. An interval that
+// is merely empty (the light sits closer than tmin) has nothing in it to block the light, which is what the trace used
+// to report. A NaN distance lands here too, and that one stays dark.
+VisibilityResult untracedVisibility(float3 origin, float3 dir, float tmax) {
+    VisibilityResult untraced;
+    bool emptyInterval = rayTraceable(origin, dir) && tmax < RAY_TMIN;
+    untraced.transmittance = emptyInterval ? float3(1.0, 1.0, 1.0) : float3(0.0, 0.0, 0.0);
+    untraced.waterHitT = -1.0;
+    return untraced;
+}
+
+// The instances a shadow ray from the surface being shaded can hit. The payload still describes that surface: shadow
+// traces use their own local payload (see makeShadowPayload), so the caller's copy survives every occlusion query in
+// this shading pass. That is what lets one line here cover the sun NEE, RIS emitters, the held-item light's
+// occlusion, fog and the above-blocks shadow in both raygens: a viewmodel surface asks for the player-free mask,
+// everything else keeps the ordinary one.
+uint shadowCullMask() {
+    return (payload.flags & PAYLOAD_VIEWMODEL) != 0u ? CULL_VIEWMODEL_SHADOW : gv_secondaryCull;
+}
+
 public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
-    // The payload still describes the surface currently being shaded: shadow traces use their own local
-    // payload (see makeShadowPayload), so the caller's copy survives every occlusion query in this shading
-    // pass. That is what lets one line here cover the sun NEE, RIS emitters, the held-item light's
-    // occlusion, fog and the above-blocks shadow in both raygens: a viewmodel surface asks for the
-    // player-free mask, everything else keeps the ordinary one.
-    return visibilityCulled(origin, dir, tmax,
-            (payload.flags & PAYLOAD_VIEWMODEL) != 0u ? CULL_VIEWMODEL_SHADOW : gv_secondaryCull);
+    return visibilityCulled(origin, dir, tmax, shadowCullMask());
+}
+
+// visibility() for the rays nearly every pixel fires, a surface's and the fog's. One build of the indirect raygen
+// follows these in the shader itself, which costs a copy of the code at every place that calls this.
+public VisibilityResult frequentVisibility(float3 origin, float3 dir, float tmax) {
+#if defined(CAUSTICA_INLINE_SHADOWS)
+    if (shadowRayTraceable(origin, dir, tmax)) {
+        return visibilityInline(makeRay(origin, RAY_TMIN, dir, tmax), shadowCullMask());
+    }
+    return untracedVisibility(origin, dir, tmax);
+#else
+    return visibility(origin, dir, tmax);
+#endif
 }
 
 // visibility() for a lit surface's own shadow ray, which the F8 test can leave out (`probe`).
@@ -297,23 +331,55 @@ public VisibilityResult surfaceVisibility(float3 origin, float3 dir, float tmax,
         lit.waterHitT = -1.0;
         return lit;
     }
-    return visibility(origin, dir, tmax);
+    return frequentVisibility(origin, dir, tmax);
 }
+
+#if defined(CAUSTICA_INLINE_SHADOWS)
+// The shadow ray of visibilityCulled() followed in this shader itself: what this invocation holds need not be written to
+// memory for the ray and read back after it, and no shader is called for what it meets. alpha.slang answers for
+// each triangle, as it does for the any-hit shaders.
+VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
+    VisibilityResult result;
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.waterHitT = -1.0;
+    while (query.Proceed()) {
+        RayCandidate hit;
+        hit.instance = query.CandidateInstanceID();
+        hit.geometry = query.CandidateGeometryIndex();
+        hit.primitive = query.CandidatePrimitiveIndex();
+        hit.barycentrics = query.CandidateTriangleBarycentrics();
+        hit.t = query.CandidateTriangleRayT();
+        hit.origin = ray.Origin;
+        hit.dir = ray.Direction;
+        hit.shadow = true;
+        hit.tag = hitFaultTag(hit.instance, hit.geometry, 0u);
+        RayAnswer answer = atTriangle(pc, hit);
+        if (answer.tints) {
+            result.transmittance *= float3(answer.tint);
+            if (answer.water) {
+                result.waterHitT = nearerWater(result.waterHitT, hit.t);
+            }
+        }
+        if (answer.stops) {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (query.CommittedStatus() != COMMITTED_NOTHING) {
+        result.transmittance = float3(0.0, 0.0, 0.0);
+    }
+    return result;
+}
+#endif
 
 // Explicit instance-cull variant of visibility(); the held-item light uses CULL_HAND_LIGHT so the
 // first-person viewmodel cannot occlude the very light it carries (see the constant's comment).
 public VisibilityResult visibilityCulled(float3 origin, float3 dir, float tmax, uint cullMask) {
     // Vulkan requires an identical payload structure for every stage reachable by this trace. The shadow
     // path uses only albedo as accumulated transmittance and hitT as the nearest-water crossing.
-    // A light that cannot be aimed at contributes nothing. An interval that is merely empty (the light
-    // sits closer than tmin) has nothing in it to block the light, which is what the trace used to report;
-    // `!(tmax >= tmin)` is also how a NaN distance lands here, and that one stays dark.
-    if (!rayTraceable(origin, dir) || !(tmax >= RAY_TMIN)) {
-        VisibilityResult untraced;
-        bool emptyInterval = rayTraceable(origin, dir) && tmax < RAY_TMIN;
-        untraced.transmittance = emptyInterval ? float3(1.0, 1.0, 1.0) : float3(0.0, 0.0, 0.0);
-        untraced.waterHitT = -1.0;
-        return untraced;
+    if (!shadowRayTraceable(origin, dir, tmax)) {
+        return untracedVisibility(origin, dir, tmax);
     }
     Payload shadowPayload = makeShadowPayload();
     // Shadow SBT records run any-hit only for cutout/translucent/water. Cutout alpha-tests; translucent

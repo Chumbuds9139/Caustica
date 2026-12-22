@@ -326,5 +326,5 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     }
     // Stop just short of the emitter's own face, exactly like traceLamp does for the receiver: a
     // blocked sample has no cone to draw.
-    return scatter * visibility(sp, wi, max(dist * 0.999, 1.0e-3)).transmittance;
+    return scatter * frequentVisibility(sp, wi, max(dist * 0.999, 1.0e-3)).transmittance;
 }
