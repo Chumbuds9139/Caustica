@@ -23,7 +23,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.color.block.BlockTintSource;
@@ -1615,20 +1614,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (renderType == null) {
             return 0.0f;
         }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        RenderPipeline pipeline = ((RenderTypeAccessor) renderType).caustica$nonOitPipeline();
         if (!pipeline.getShaderDefines().flags().contains("EMISSIVE")) {
             return 0.0f;
         }
-        return pipeline == RenderPipelines.ENERGY_SWIRL ? ENERGY_SWIRL_EMISSION : UNLIT_LAYER_EMISSION;
+        return pipeline.getLocation().toString().contains("energy_swirl") ? ENERGY_SWIRL_EMISSION : UNLIT_LAYER_EMISSION;
     }
 
     private static boolean isLightning(RenderType renderType) {
-        if (renderType == null) {
-            return false;
-        }
-        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        return ((RenderSetupAccessor) setup).caustica$pipeline() == RenderPipelines.LIGHTNING;
+        return renderType == RenderTypes.lightning();
     }
 
     private static boolean isBeaconBeam(RenderType renderType) {
