@@ -375,6 +375,8 @@ public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
 //   CHEAP_REFLECTION_CLOUDS: later full-tier rays (clear reflections and refractions) march the deck at
 //   the cheap tier, as bounced light does (a candidate scheme, not a removal: the image changes a little).
 public static const uint FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS = 268435456u;
+//   ALL_FOG_SUN_RAYS: every full-tier segment fires its sun ray, as before fogSunVisibility guessed any.
+public static const uint FEATURE_PROBE_ALL_FOG_SUN_RAYS = 536870912u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered
