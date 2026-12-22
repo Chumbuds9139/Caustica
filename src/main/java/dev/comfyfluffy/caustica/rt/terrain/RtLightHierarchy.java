@@ -1,7 +1,11 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -35,8 +39,9 @@ final class RtLightHierarchy {
         return Float.intBitsToFloat(bits);
     }
 
-    static Data build(List<SectionInput> sections, int rebaseX, int rebaseY, int rebaseZ,
-                      BooleanSupplier cancelled) {
+    /** @param previous what the light list this one replaces was built from */
+    static Data build(List<SectionInput> sections, List<SectionInput> previous,
+                      int rebaseX, int rebaseY, int rebaseZ, BooleanSupplier cancelled) {
         List<SectionInput> orderedSections = orderedSections(sections, cancelled);
         int sectionCapacity = 0;
         int totalLights = 0;
@@ -135,7 +140,8 @@ final class RtLightHierarchy {
         }
 
         RtLightGrid.Data grid = totalLights > 0
-                ? RtLightGrid.build(gridSections, rebaseX, rebaseY, rebaseZ, cancelled) : null;
+                ? RtLightGrid.build(gridSections, changedSections(previous, sections),
+                        rebaseX, rebaseY, rebaseZ, cancelled) : null;
         if (grid != null && (grid.dimX() > MAX_PACKED_GRID_DIM || grid.dimY() > MAX_PACKED_GRID_DIM
                 || grid.dimZ() > MAX_PACKED_GRID_DIM)) {
             grid = null;
@@ -163,6 +169,37 @@ final class RtLightHierarchy {
                 new AliasData(localAliasIndices, localAliasAccept), grid, totalLights,
                 globalPower > 0.0 ? (float) (1.0 / globalPower) : 0.0f,
                 rebaseX, rebaseY, rebaseZ);
+    }
+
+    /** Coordinates, three per section, of every section whose lamps are not the same in both lists. */
+    static int[] changedSections(List<SectionInput> previous, List<SectionInput> current) {
+        HashMap<Place, SectionInput> before = HashMap.newHashMap(previous.size());
+        for (SectionInput section : previous) {
+            before.put(place(section), section);
+        }
+        IntArrayList changed = new IntArrayList();
+        for (SectionInput section : current) {
+            SectionInput old = before.remove(place(section));
+            // Usually the very same array: a section keeps its light records until they differ.
+            if (old == null || (old.lights != section.lights && !Arrays.equals(old.lights, section.lights))) {
+                add(changed, section);
+            }
+        }
+        before.values().forEach(gone -> add(changed, gone));
+        return changed.toIntArray();
+    }
+
+    private static void add(IntArrayList coordinates, SectionInput section) {
+        coordinates.add(section.sectionX);
+        coordinates.add(section.sectionY);
+        coordinates.add(section.sectionZ);
+    }
+
+    private record Place(int x, int y, int z) {
+    }
+
+    private static Place place(SectionInput section) {
+        return new Place(section.sectionX, section.sectionY, section.sectionZ);
     }
 
     private static int lightCount(float[] lights) {

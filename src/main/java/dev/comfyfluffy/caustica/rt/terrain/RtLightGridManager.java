@@ -59,7 +59,8 @@ final class RtLightGridManager {
             throw new IllegalStateException(
                     "RtLightGridManager.request() called while a generation is still in flight");
         }
-        Input input = new Input(List.copyOf(sections), rebaseX, rebaseY, rebaseZ);
+        // Nothing else can be published before this request's own result, so `published` is what it replaces.
+        Input input = new Input(List.copyOf(sections), published, rebaseX, rebaseY, rebaseZ);
         long requestId;
         synchronized (buildLock) {
             requestId = ++latestRequest;
@@ -142,6 +143,7 @@ final class RtLightGridManager {
     private void runWorker(Request request) {
         try {
             RtLightHierarchy.Data data = RtLightHierarchy.build(request.input.sections,
+                    request.input.replaces.sections,
                     request.input.rebaseX, request.input.rebaseY, request.input.rebaseZ,
                     () -> !isLatest(request.requestId));
             if (isLatest(request.requestId)) {
@@ -150,7 +152,7 @@ final class RtLightGridManager {
                 } else {
                     // VMA allocation, staging serialization/flush, and executor enqueue all stay on this
                     // worker. The render thread only atomically publishes Uploaded.
-                    submitUpload(request.ctx, request.requestId, data);
+                    submitUpload(request.ctx, request.requestId, request.input, data);
                 }
             }
         } catch (Throwable t) {
@@ -162,7 +164,7 @@ final class RtLightGridManager {
         }
     }
 
-    private void submitUpload(RtContext ctx, long requestId, RtLightHierarchy.Data data) {
+    private void submitUpload(RtContext ctx, long requestId, Input input, RtLightHierarchy.Data data) {
         Layout layout = Layout.of(data, data.grid() != null);
 
         RtBuffer arena = null;
@@ -185,7 +187,7 @@ final class RtLightGridManager {
                 cursor = upload.mapped + layout.cellOffset;
                 for (int i = 0; i < grid.cellOffsets().length; i++) {
                     MemoryUtil.memPutInt(cursor, grid.cellOffsets()[i]);
-                    MemoryUtil.memPutInt(cursor + 4, grid.cellCounts()[i]);
+                    MemoryUtil.memPutInt(cursor + 4, grid.packedCount(i));
                     MemoryUtil.memPutFloat(cursor + 8, grid.cellInvWeightSums()[i]);
                     cursor += 12;
                 }
@@ -212,7 +214,7 @@ final class RtLightGridManager {
                         cmd -> recordUpload(cmd, submittedUpload, submittedArena,
                                 submittedLayout.totalBytes),
                         () -> { },
-                        (build, failure) -> finishUpload(requestId, data,
+                        (build, failure) -> finishUpload(requestId, input, data,
                                 submittedUpload, submittedArena, submittedLayout, build, failure));
                 accepted = true;
                 upload = null;
@@ -234,7 +236,7 @@ final class RtLightGridManager {
         }
     }
 
-    private void finishUpload(long requestId, RtLightHierarchy.Data data, RtBuffer upload,
+    private void finishUpload(long requestId, Input input, RtLightHierarchy.Data data, RtBuffer upload,
                               RtBuffer arena, Layout layout,
                               RtGpuExecutor.Build build, Throwable failure) {
         try {
@@ -242,7 +244,7 @@ final class RtLightGridManager {
         } finally {
             try {
                 if (isLatest(requestId)) {
-                    completions.add(new Uploaded(requestId, data, arena, layout, build, failure));
+                    completions.add(new Uploaded(requestId, input, data, arena, layout, build, failure));
                 }
                 else arena.destroy();
             } finally {
@@ -259,7 +261,8 @@ final class RtLightGridManager {
                 grid != null ? grid.originZ() : 0, grid != null ? grid.dimX() : 0,
                 grid != null ? grid.dimY() : 0, grid != null ? grid.dimZ() : 0,
                 uploaded.data.rebaseX(), uploaded.data.rebaseY(), uploaded.data.rebaseZ(),
-                uploaded.requestId);
+                uploaded.requestId, uploaded.input.sections,
+                grid != null ? uploaded.input.replaces : null);
         PublishedState old = published;
         // The executor's host-side timeline wait only proves that the transfer completed. It does not
         // establish device-memory visibility from the async queue to the graphics queue. Publish the
@@ -362,19 +365,42 @@ final class RtLightGridManager {
         }
     }
 
-    private record Input(List<RtLightHierarchy.SectionInput> sections,
+    private record Input(List<RtLightHierarchy.SectionInput> sections, PublishedState replaces,
                          int rebaseX, int rebaseY, int rebaseZ) { }
 
     record PublishedState(RtBuffer arena, Layout layout, int lightCount,
                           float invGlobalPowerSum,
                           int originX, int originY, int originZ, int dimX, int dimY, int dimZ,
-                          int rebaseX, int rebaseY, int rebaseZ, long generation) {
+                          int rebaseX, int rebaseY, int rebaseZ, long generation,
+                          List<RtLightHierarchy.SectionInput> sections, int historyWord) {
         private static final PublishedState EMPTY = empty(0L);
+        /** WorldPushConstants.lightGeneration bit 15 (LIGHT_HISTORY_CARRIES in world_common.slang). */
+        private static final int HISTORY_CARRIES = 1 << 15;
+
+        /** @param replaces the state whose lamps the grid's change marks compare with; null if it has none */
+        PublishedState(RtBuffer arena, Layout layout, int lightCount, float invGlobalPowerSum,
+                       int originX, int originY, int originZ, int dimX, int dimY, int dimZ,
+                       int rebaseX, int rebaseY, int rebaseZ, long generation,
+                       List<RtLightHierarchy.SectionInput> sections, PublishedState replaces) {
+            this(arena, layout, lightCount, invGlobalPowerSum, originX, originY, originZ, dimX, dimY, dimZ,
+                    rebaseX, rebaseY, rebaseZ, generation, sections, historyWord(generation, replaces));
+        }
 
         private static PublishedState empty(long generation) {
             return new PublishedState(
                     null, Layout.EMPTY, 0, 0.0f,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, generation);
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), null);
+        }
+
+        /**
+         * Which light list this is and which one it replaced, seven bits each, for the light history on the
+         * GPU: records of the replaced list stay good wherever the grid says that no lamp nearby changed.
+         * They never do across an empty list, which has nothing they could have come from.
+         */
+        static int historyWord(long generation, PublishedState replaces) {
+            int current = (int) (generation & 0x7f);
+            if (replaces == null || replaces.lightCount == 0) return current;
+            return current | (int) (replaces.generation & 0x7f) << 8 | HISTORY_CARRIES;
         }
 
         long lightAddress() { return address(layout.lightOffset); }
@@ -428,7 +454,7 @@ final class RtLightGridManager {
     private sealed interface Completion permits Failed, Empty, Uploaded { }
     private record Failed(long requestId, Throwable failure) implements Completion { }
     private record Empty(long requestId) implements Completion { }
-    private record Uploaded(long requestId, RtLightHierarchy.Data data, RtBuffer arena, Layout layout,
+    private record Uploaded(long requestId, Input input, RtLightHierarchy.Data data, RtBuffer arena, Layout layout,
                             RtGpuExecutor.Build build, Throwable failure) implements Completion {
         void destroy() { arena.destroy(); }
     }

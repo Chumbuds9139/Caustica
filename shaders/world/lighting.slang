@@ -181,22 +181,37 @@ public void selectGlobalLight(inout uint proposalSeed, out uint lightIndex) {
     }
 }
 
-public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoord) {
-    cell.spanOffset = 0u;
-    cell.spanCount = 0u;
-    cell.invWeightSum = 0.0;
+// The place of a point's section in the grid's array, or -1 outside the grid or without one.
+int lightGridIndex(float3 p, out int3 cellCoord) {
     cellCoord = int3(0, 0, 0);
-    if (pc.lightGridCellAddr == 0 || pc.lightGridSpanAddr == 0) return false;
+    if (pc.lightGridCellAddr == 0 || pc.lightGridSpanAddr == 0) return -1;
     int3 coord = int3(floor((p - worldPush.lightGridOrigin.xyz) / worldPush.lightGridOrigin.w));
     if (coord.x < 0 || coord.y < 0 || coord.z < 0
             || coord.x >= worldPush.lightGridDims.x
             || coord.y >= worldPush.lightGridDims.y
-            || coord.z >= worldPush.lightGridDims.z) return false;
-    uint linear = (uint(coord.z) * uint(worldPush.lightGridDims.y) + uint(coord.y))
-            * uint(worldPush.lightGridDims.x) + uint(coord.x);
-    cell = ConstPtr<LightGridCell>(pc.lightGridCellAddr)[linear];
+            || coord.z >= worldPush.lightGridDims.z) return -1;
     cellCoord = coord;
+    return (coord.z * worldPush.lightGridDims.y + coord.y) * worldPush.lightGridDims.x + coord.x;
+}
+
+public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoord) {
+    cell.spanOffset = 0u;
+    cell.spanCount = 0u;
+    cell.invWeightSum = 0.0;
+    int index = lightGridIndex(p, cellCoord);
+    if (index < 0) return false;
+    cell = ConstPtr<LightGridCell>(pc.lightGridCellAddr)[index];
+    cell.spanCount &= ~LIGHT_GRID_CELL_CHANGED;
     return cell.spanCount > 0u;
+}
+
+// Whether every lamp within two sections of a place is as it was in the light list before this one. False
+// where the grid cannot tell, which is outside it.
+bool lampsUnchangedNear(float3 p) {
+    int3 unused;
+    int index = lightGridIndex(p, unused);
+    return index >= 0 && (ConstPtr<LightGridCell>(pc.lightGridCellAddr)[index].spanCount
+            & LIGHT_GRID_CELL_CHANGED) == 0u;
 }
 
 public void selectSectionLight(uint firstLight, uint lightCount, inout uint proposalSeed,
@@ -436,6 +451,18 @@ public float restirMaxSampleLuminance() {
     return RESTIR_MAX_SAMPLE_LUMINANCE * max(worldPush.lightScales.x, 1.0);
 }
 
+// Whether a reservoir from an earlier light list can still be used. A new list comes with every lamp that
+// is placed or switched and, on the move, with nearly every chunk that loads: lava alone puts lamps in most
+// of them. All that matters here is whether something changed near the surface, which then has to start
+// over to show it at once, or near the lamp the reservoir picked, which may be gone. Everything else
+// goes on as before; starting the whole picture over for each new list made lamp light grainy while walking.
+bool restirLampsStillThere(uint generation, float3 surface, float3 lampPoint) {
+    if (generation == (pc.lightGeneration & 0x7fu)) return true;
+    return (pc.lightGeneration & LIGHT_HISTORY_CARRIES) != 0u
+            && generation == ((pc.lightGeneration >> 8u) & 0x7fu)
+            && lampsUnchangedNear(surface) && lampsUnchangedNear(lampPoint);
+}
+
 public bool restirLoadCandidate(PackedRestirReservoir record, float3 expectedPreviousSurface,
                          float3 currentNormal, bool twoSided, float maxPositionDelta,
                          float minNormalDot, out Reservoir candidate) {
@@ -445,7 +472,6 @@ public bool restirLoadCandidate(PackedRestirReservoir record, float3 expectedPre
     uint generation = (record.meta >> 24u) & 0x7fu;
     bool storedTwoSided = (record.meta & 0x80000000u) != 0u;
     if (storedM == 0u || age > restirMaxAge() || storedTwoSided != twoSided
-            || generation != (pc.lightGeneration & 0x7fu)
             || !(record.W > 0.0) || !(record.area > 0.0)) {
         return false; // the !(x>0) form rejects NaN as well as zero/negative values
     }
@@ -462,6 +488,9 @@ public bool restirLoadCandidate(PackedRestirReservoir record, float3 expectedPre
     }
 
     candidate.pos = record.sampleCameraRelative + worldPush.camOffset - worldPush.camDelta;
+    if (!restirLampsStillThere(generation, expectedPreviousSurface, candidate.pos)) {
+        return false;
+    }
     candidate.lnrm = restirUnpackNormal(record.sampleNormal);
     candidate.packedLe = record.packedLe;
     candidate.le = lightRadiancePacked(record.packedLe) * max(worldPush.lightScales.x, 0.0);

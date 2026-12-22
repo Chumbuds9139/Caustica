@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -11,14 +12,21 @@ import java.util.function.BooleanSupplier;
  * arbitrary light cap.
  */
 final class RtLightGrid {
-    private static final int NEIGHBOR_RADIUS = 2;
+    /** How many sections away a lamp still counts as near, for the picks and for {@link Data#changed}. */
+    static final int NEIGHBOR_RADIUS = 2;
+    /** Bit 31 of a cell's span count on the GPU: a lamp near this section came, went or changed. */
+    static final int CELL_CHANGED = 1 << 31;
     private static final int MAX_DENSE_GRID_CELLS = 4_000_000;
 
     private RtLightGrid() {
     }
 
-    static Data build(List<SectionLights> sections, int rebaseX, int rebaseY, int rebaseZ,
-                      BooleanSupplier cancelled) {
+    /**
+     * @param changedSections section coordinates, three per entry, of the sections whose lamps differ from
+     *                        the light list before this one
+     */
+    static Data build(List<SectionLights> sections, int[] changedSections,
+                      int rebaseX, int rebaseY, int rebaseZ, BooleanSupplier cancelled) {
         if (sections.isEmpty()) return null;
 
         // Only powered sections enter this builder. Their +/-2-section extents define the cells that
@@ -140,10 +148,26 @@ final class RtLightGrid {
             }
         }
 
+        BitSet changed = new BitSet(volume);
+        for (int i = 0; i < changedSections.length; i += 3) {
+            // A section that has left may lie outside the grid; what is near it need not.
+            int x0 = Math.max(minX, changedSections[i] - NEIGHBOR_RADIUS);
+            int x1 = Math.min(maxX, changedSections[i] + NEIGHBOR_RADIUS);
+            if (x0 > x1) continue;
+            for (int z = Math.max(minZ, changedSections[i + 2] - NEIGHBOR_RADIUS);
+                 z <= Math.min(maxZ, changedSections[i + 2] + NEIGHBOR_RADIUS); z++) {
+                for (int y = Math.max(minY, changedSections[i + 1] - NEIGHBOR_RADIUS);
+                     y <= Math.min(maxY, changedSections[i + 1] + NEIGHBOR_RADIUS); y++) {
+                    int row = ((z - minZ) * dimY + (y - minY)) * dimX;
+                    changed.set(row + x0 - minX, row + x1 - minX + 1);
+                }
+            }
+        }
+
         return new Data(minX * 16 - rebaseX, minY * 16 - rebaseY, minZ * 16 - rebaseZ,
                 dimX, dimY, dimZ, cellOffsets, cellCounts, cellInvWeightSums,
                 spanFirstLights, spanLightCounts, spanAliasFirstLights, spanAliasLightCounts,
-                spanAccept, populatedCells, spanCountLong);
+                spanAccept, changed, populatedCells, spanCountLong);
     }
 
     private static void checkCancelled(BooleanSupplier cancelled) {
@@ -157,7 +181,12 @@ final class RtLightGrid {
                 int[] cellOffsets, int[] cellCounts, float[] cellInvWeightSums,
                 int[] spanFirstLights, int[] spanLightCounts,
                 int[] spanAliasFirstLights, int[] spanAliasLightCounts,
-                float[] spanAccept, int populatedCells, long representedSections) {
+                float[] spanAccept, BitSet changed, int populatedCells, long representedSections) {
+        /** The second word of a cell as the shaders read it (LightGridCell in world_common.slang). */
+        int packedCount(int cell) {
+            return cellCounts[cell] | (changed.get(cell) ? CELL_CHANGED : 0);
+        }
+
         long cellBytes() {
             return Math.multiplyExact((long) cellOffsets.length, 12L);
         }
