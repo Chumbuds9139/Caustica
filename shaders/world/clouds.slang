@@ -55,9 +55,6 @@ import world_common;
 public static const float CLOUD_CELL_BLOCKS = 12.0;  // vanilla's cloud cell size
 public static const int   CLOUD_PERIOD_CELLS = 1024; // power of two, so the wrap below is a mask
 public static const int   CLOUD_CELL_MASK = CLOUD_PERIOD_CELLS - 1;
-// One period of the coverage field in blocks (CLOUD_CELL_BLOCKS * CLOUD_WEATHER_DIV * CLOUD_PERIOD_CELLS),
-// used only by the F8 probe that evaluates the field twice.
-public static const float CLOUD_FIELD_PERIOD_PROBE = 196608.0;
 // Width of the coverage ramp for the volumetric style. Classic quantises instead (see cloudCoverage).
 public static const float CLOUD_EDGE_SOFTNESS = 0.22;
 public static const float3 CLOUD_ALBEDO = float3(0.94, 0.95, 0.98);
@@ -344,40 +341,50 @@ float cloudNoise3(float3 p) {
 }
 
 /**
- * Worley (cellular) F1 distance in 3D, over the 2x2x2 lattice block around `p`.
+ * Worley (cellular) F1 distance in 3D, capped at 1: 0 at a feature point, growing toward the cap in the
+ * creases between them. The caller inverts it (1-F1) to get rounded lobes with the sharp creases that
+ * read as cauliflower, and that inverse is 0 from distance 1 on, so nothing farther is worth finding.
  *
- * The 2x2x2 block is deliberate: the next feature cell up is always one of those eight, and the eight
- * hashes are what a density sample can afford. Worst case the true F1 lies just outside the block, but
- * the error only shows up at the very edges of a cell where F1 is at its largest — i.e. exactly where
- * the inverted value is near zero and the erosion is weakest. Full 3x3x3 would cost 27 hashes for a
- * difference the eye cannot see inside a cloud.
+ * The feature point of a cell can sit anywhere inside it, so the nearest one may be in ANY of the 27 cells
+ * around the sample. Searching only the 8 cells on one side of it is the usual shortcut and the usual
+ * source of directional "swirl" artifacts: the result jumps whenever the sample crosses a lattice plane
+ * and a different half of the neighbourhood becomes eligible.
  *
- * Value is 0 at a feature point, growing to ~1 at cell corners. Callers invert it (1-F1) to get rounded
- * lobes with the sharp creases that read as cauliflower.
+ * What makes the full search affordable is the order: on every axis the sample's own cell, then the
+ * neighbour it is closer to, then the other one. The first cells almost always hold the answer, and a row
+ * or a whole layer whose nearest edge is already farther than the best hit is dropped with one compare.
+ * The order cannot change the minimum, only how much of it is computed.
  */
 float cloudWorley3(float3 p) {
     int3 cell = int3(floor(p));
     float3 f = frac(p);
-    float best = 8.0;
-    // The feature point of a cell can sit anywhere inside it, so the nearest one may be in ANY of the
-    // 27 cells around the sample. Searching only the 8 cells on one side of the sample is the usual
-    // shortcut and the usual source of directional "swirl" artifacts: the result jumps whenever the
-    // sample crosses a lattice plane and a different half of the neighbourhood becomes eligible. The
-    // box rejection below makes the correct 27-cell search affordable instead: a cell whose own
-    // distance from the sample already exceeds the best hit cannot contain a closer point, so most
-    // iterations end after one dot product.
-    for (int dz = -1; dz <= 1; dz++) {
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                float3 corner = float3(float(dx), float(dy), float(dz));
-                float3 outside = max(max(corner - f, f - (corner + 1.0)), 0.0);
-                if (dot(outside, outside) >= best) {
-                    continue;
+    int3 nearSide = int3(f.x < 0.5 ? -1 : 1, f.y < 0.5 ? -1 : 1, f.z < 0.5 ? -1 : 1);
+    // Squared distance from the sample to the slab of cells on its near and far side of each axis.
+    float3 nearEdge = min(f, 1.0 - f);
+    float3 nearSq = nearEdge * nearEdge;
+    float3 farSq = (1.0 - nearEdge) * (1.0 - nearEdge);
+    float best = 1.0;
+    for (int k = 0; k < 3; k++) {
+        float outZ = k == 0 ? 0.0 : (k == 1 ? nearSq.z : farSq.z);
+        if (outZ >= best) {
+            break;
+        }
+        int dz = k == 0 ? 0 : (k == 1 ? nearSide.z : -nearSide.z);
+        for (int j = 0; j < 3; j++) {
+            float outYZ = outZ + (j == 0 ? 0.0 : (j == 1 ? nearSq.y : farSq.y));
+            if (outYZ >= best) {
+                break;
+            }
+            int dy = j == 0 ? 0 : (j == 1 ? nearSide.y : -nearSide.y);
+            for (int i = 0; i < 3; i++) {
+                if (outYZ + (i == 0 ? 0.0 : (i == 1 ? nearSq.x : farSq.x)) >= best) {
+                    break;
                 }
+                int dx = i == 0 ? 0 : (i == 1 ? nearSide.x : -nearSide.x);
                 uint h = cloudCellHash3(cell + int3(dx, dy, dz));
                 float3 offset = float3(float(h & 255u), float((h >> 8u) & 255u),
                                        float((h >> 16u) & 255u)) * (1.0 / 255.0);
-                float3 d = corner + offset - f;
+                float3 d = float3(float(dx), float(dy), float(dz)) + offset - f;
                 best = min(best, dot(d, d));
             }
         }
@@ -405,7 +412,7 @@ float cloudWorleyFbm(float3 p, int octaves) {
     float amplitude = 0.62;
     float norm = 0.0;
     for (int i = 0; i < octaves; i++) {
-        total += (1.0 - min(cloudWorley3(p), 1.0)) * amplitude;
+        total += (1.0 - cloudWorley3(p)) * amplitude;
         norm += amplitude;
         amplitude *= 0.38;
         p = p * 2.0 + float3(5.0, 11.0, 3.0);
@@ -426,6 +433,24 @@ public float cloudCoverageField(float2 samplePos) {
     return cloudNoise(p) * 0.60
          + cloudNoise(p * 2.0 + float2(11.0, 11.0)) * 0.28
          + cloudNoise(p * 4.0 + float2(29.0, 29.0)) * 0.12;
+}
+
+/**
+ * cloudCoverageField where it exceeds `threshold`; anywhere else some value that does not. Most of the sky
+ * is clear, and there the broad octaves usually settle it: once even a full contribution from the finer
+ * ones could not reach the threshold, they are not read.
+ */
+float cloudCoverageAbove(float2 samplePos, float threshold) {
+    float2 p = samplePos / (CLOUD_CELL_BLOCKS * CLOUD_WEATHER_DIV);
+    float sum = cloudNoise(p) * 0.60;
+    if (sum + 0.40 <= threshold) {
+        return 0.0;
+    }
+    sum += cloudNoise(p * 2.0 + float2(11.0, 11.0)) * 0.28;
+    if (sum + 0.12 <= threshold) {
+        return 0.0;
+    }
+    return sum + cloudNoise(p * 4.0 + float2(29.0, 29.0)) * 0.12;
 }
 
 /**
@@ -509,7 +534,7 @@ public float cloudCoverage(WorldPush push, float2 samplePos) {
         return 1.0;
     }
     float threshold = 1.0 - clamp(coverage, 0.0, 1.0);
-    return smoothstep(threshold, threshold + CLOUD_EDGE_SOFTNESS, cloudCoverageField(samplePos));
+    return smoothstep(threshold, threshold + CLOUD_EDGE_SOFTNESS, cloudCoverageAbove(samplePos, threshold));
 }
 
 /** Where a ray meets the deck, in the form both the visible pass and the shadow query need. */
@@ -929,6 +954,10 @@ float cloudFormationBase(float2 samplePos) {
  *      (1 - density) so the shell thins while the core stays solid. It fades with distance
  *      (CLOUD_DETAIL_LOD_*), because sub-pixel detail only aliases at range.
  *
+ * The code runs these in the order of what they cost, not of the list: each stage first checks whether
+ * the rest could still produce any density, and most samples of an ordinary sky end before the 3D noise.
+ * Those checks are exact bounds, so they never change the result.
+ *
  * `detail` scales the finest erosion octave; the light march passes 0 (it only needs the bulk optical
  * path) and the camera march fades it down with distance. `octaves` is how many octaves each 3D lattice
  * contributes: 2 for the camera march (the lobes it resolves), 1 for the light march, whose optical path
@@ -951,6 +980,13 @@ float cloudVolumeDensity(WorldPush push, float2 samplePos, float yInDeck, float 
         return coverage * faces;
     }
 
+    // Above the tallest formation or below the deck: nothing can be here. The march toward the sun leaves
+    // through the top all the time.
+    if (yInDeck <= 0.0 || yInDeck >= CLOUD_BASE_JITTER_BLOCKS + max(push.cloudShape.x, push.cloudShape.y)
+            + CLOUD_STORM_GROWTH_BLOCKS * cloudStormAmount(push)) {
+        return 0.0;
+    }
+
     // ---- 1. Weather region + the player's coverage and the weather fill, merged exactly like the flat
     // path and the shadow query so the visible deck and the shadow under it can never disagree.
     float retain = clamp(push.clouds.x, 0.0, 1.0);
@@ -959,12 +995,8 @@ float cloudVolumeDensity(WorldPush push, float2 samplePos, float yInDeck, float 
     if (coverage <= 0.0) {
         return 0.0;
     }
-    float weather = cloudCoverageField(samplePos);
-    if (worldFeature(push, FEATURE_PROBE_CLOUD_COVERAGE_TWICE)) {
-        // F8 probe: the same field one period away (exact on the masked lattice), averaged with itself.
-        weather = 0.5 * (weather + cloudCoverageField(samplePos + float2(CLOUD_FIELD_PERIOD_PROBE, 0.0)));
-    }
     float threshold = 1.0 - coverage;
+    float weather = cloudCoverageAbove(samplePos, threshold);
     float mask = smoothstep(threshold, threshold + CLOUD_EDGE_SOFTNESS, weather);
     if (mask <= 0.0) {
         return 0.0;
@@ -975,44 +1007,18 @@ float cloudVolumeDensity(WorldPush push, float2 samplePos, float yInDeck, float 
     float core = clamp((weather - threshold) / max(1.0 - threshold, 1.0e-3), 0.0, 1.0);
 
     // ---- 2. Per-formation vertical extent.
-    float thickness = cloudFormationThickness(push, samplePos);
     float base = cloudFormationBase(samplePos);
     float rel = yInDeck - base;
-    if (rel <= 0.0 || rel >= thickness) {
+    if (rel <= 0.0) {
+        return 0.0;
+    }
+    float thickness = cloudFormationThickness(push, samplePos);
+    if (rel >= thickness) {
         return 0.0;
     }
     float heightFraction = rel / thickness;
 
-    // ---- 3. The 3D shape space.
-    // Y carries the slow internal churn (cloudShape.z, already wrapped in blocks); XZ drift with the
-    // deck through samplePos. p is in blocks and anchored to the formation, so the field is stable in
-    // world space as the camera moves.
-    float3 p = float3(samplePos.x, rel + push.cloudShape.z, samplePos.y);
-
-    // Domain warp: a low-frequency 2D displacement, growing with height so crowns curl and bases stay
-    // coherent. This is what turns symmetric extrusions into wind-sheared, asymmetric masses.
-    float2 warpUv = samplePos / (CLOUD_CELL_BLOCKS * CLOUD_WARP_DIV);
-    float2 warp = float2(cloudNoise(warpUv), cloudNoise(warpUv + float2(41.0, 17.0))) - 0.5;
-    p.xz += warp * (CLOUD_WARP_BLOCKS * (0.45 + 1.1 * heightFraction));
-
-    // ---- 4. Perlin-Worley structure. Y is compressed in BOTH lattices so features are wider than they
-    // are tall: rounded, oblate billows instead of vertical columns.
-    float3 shapeP = p / (CLOUD_CELL_BLOCKS * CLOUD_SHAPE_DIV);
-    shapeP.y *= CLOUD_SHAPE_Y_STRETCH;
-    float perlin = cloudFbm3(shapeP, octaves);
-    float3 lobeP = p / (CLOUD_CELL_BLOCKS * CLOUD_LOBE_DIV);
-    lobeP.y *= CLOUD_LOBE_Y_STRETCH;
-    float worley = cloudWorleyFbm(lobeP, octaves);
-    bool noiseTwice = worldFeature(push, FEATURE_PROBE_CLOUD_3D_NOISE_TWICE);
-    if (noiseTwice) {
-        // F8 probe: both lattices again one period away (the same values), averaged with themselves.
-        float3 period = float3(float(CLOUD_PERIOD_CELLS), 0.0, 0.0);
-        perlin = 0.5 * (perlin + cloudFbm3(shapeP + period, octaves));
-        worley = 0.5 * (worley + cloudWorleyFbm(lobeP + period, octaves));
-    }
-    float shape = lerp(perlin, worley, CLOUD_WORLEY_MIX);
-
-    // ---- 5. Vertical envelope. 1 through the body of the formation, closing to 0 above its crown and
+    // ---- 3. Vertical envelope. 1 through the body of the formation, closing to 0 above its crown and
     // below its base. The crown height varies per formation, so neighbouring tops sit at different
     // levels and the deck never reads as a single ceiling.
     float crownNoise = cloudNoise(samplePos / (CLOUD_CELL_BLOCKS * CLOUD_LOBE_DIV) + float2(29.0, 13.0));
@@ -1025,12 +1031,43 @@ float cloudVolumeDensity(WorldPush push, float2 samplePos, float yInDeck, float 
             * (1.0 - smoothstep(crown, 1.0, heightFraction))
             * rim;
 
-    // ---- 6. Isosurface. Coverage and the region's own core/edge gradient lower the threshold (a dense
+    // ---- 4. Isosurface. Coverage and the region's own core/edge gradient lower the threshold (a dense
     // core is fat, its outskirts thin); the belly swells the lower middle; the envelope raises the
     // threshold toward the crown and base so the mass closes organically inside its own bounds.
     float belly = clamp(1.0 - abs(heightFraction - 0.34) * 2.0, 0.0, 1.0);
     float isoCore = CLOUD_ISO_BASE - CLOUD_ISO_COVERAGE * sqrt(core) * mask - CLOUD_BULGE * belly;
     float iso = isoCore + (CLOUD_ISO_TOP - isoCore) * (1.0 - envelope);
+    if (iso >= CLOUD_ISO_TOP) {
+        return 0.0; // the field never exceeds 1 (see CLOUD_ISO_TOP), so the 3D noise is not worth reading
+    }
+
+    // ---- 5. The 3D shape space.
+    // Y carries the slow internal churn (cloudShape.z, already wrapped in blocks); XZ drift with the
+    // deck through samplePos. p is in blocks and anchored to the formation, so the field is stable in
+    // world space as the camera moves.
+    float3 p = float3(samplePos.x, rel + push.cloudShape.z, samplePos.y);
+
+    // Domain warp: a low-frequency 2D displacement, growing with height so crowns curl and bases stay
+    // coherent. This is what turns symmetric extrusions into wind-sheared, asymmetric masses.
+    float2 warpUv = samplePos / (CLOUD_CELL_BLOCKS * CLOUD_WARP_DIV);
+    float2 warp = float2(cloudNoise(warpUv), cloudNoise(warpUv + float2(41.0, 17.0))) - 0.5;
+    p.xz += warp * (CLOUD_WARP_BLOCKS * (0.45 + 1.1 * heightFraction));
+
+    // ---- 6. Perlin-Worley structure. Y is compressed in BOTH lattices so features are wider than they
+    // are tall: rounded, oblate billows instead of vertical columns.
+    float3 shapeP = p / (CLOUD_CELL_BLOCKS * CLOUD_SHAPE_DIV);
+    shapeP.y *= CLOUD_SHAPE_Y_STRETCH;
+    float perlin = cloudFbm3(shapeP, octaves);
+    // The Worley half is the expensive one and never exceeds 1, so a sample that would stay under the
+    // threshold even then is empty without it.
+    if (lerp(perlin, 1.0, CLOUD_WORLEY_MIX) <= iso) {
+        return 0.0;
+    }
+    float3 lobeP = p / (CLOUD_CELL_BLOCKS * CLOUD_LOBE_DIV);
+    lobeP.y *= CLOUD_LOBE_Y_STRETCH;
+    float worley = cloudWorleyFbm(lobeP, octaves);
+    float shape = lerp(perlin, worley, CLOUD_WORLEY_MIX);
+
     float density = smoothstep(iso, iso + CLOUD_SHAPE_SOFTNESS, shape);
     if (density <= 0.0) {
         return 0.0;
@@ -1039,12 +1076,9 @@ float cloudVolumeDensity(WorldPush push, float2 samplePos, float yInDeck, float 
     // ---- 7. Erosion: break the smooth silhouette into cauliflower cells and fine wisps. Removing a
     // fraction proportional to (1 - density) keeps dense cores intact while thinning the outer shell,
     // which is the difference between "eroded cloud" and "cloud eaten away evenly".
-    if (detail > 0.0) {
+    if (detail > 0.0 && density < 1.0) {
         float3 detailP = p / (CLOUD_CELL_BLOCKS * CLOUD_DETAIL_DIV);
         float carve = 1.0 - cloudWorleyFbm(detailP, 1);
-        if (noiseTwice) {
-            carve = 0.5 * (carve + 1.0 - cloudWorleyFbm(detailP + float3(float(CLOUD_PERIOD_CELLS), 0.0, 0.0), 1));
-        }
         float erosion = carve * CLOUD_EROSION * detail * (1.0 - density);
         density = clamp((density - erosion) / max(1.0 - erosion, 1.0e-4), 0.0, 1.0);
     }

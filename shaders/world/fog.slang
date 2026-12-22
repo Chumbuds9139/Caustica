@@ -74,6 +74,9 @@ public static const float FOG_SAMPLE_MIN = 0.12;
 public static const float FOG_SAMPLE_SPAN = 0.76;
 // Hue-preserving firefly ceiling for the emitter term, matching the reservoir shading budget.
 public static const float FOG_MAX_SCATTER_LUMINANCE = 16.0;
+// Share of the pixel's light a lamp's fog cone has to add before its shadow ray is always fired (see
+// fogEmitterScatter).
+public static const float FOG_LAMP_MIN_SHARE = 0.02;
 // Weather coupling. Rain is the one weather the fog cannot learn from geometry — the sky's
 // overcast is resolved on the CPU — so it rides worldPush.weather, the same single-source lane
 // the cloud rework established ("a storm is a STATE, not an occlusion lottery"), behind the
@@ -194,8 +197,11 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
         float phase = hg(saturate(dot(dir, lightDir)), push.fogParams.y);
         float tS = d * (FOG_SAMPLE_MIN + rndf(seed) * FOG_SAMPLE_SPAN);
         float3 sp = originBlock + dir * tS;
-        VisibilityResult shadow = visibility(sp, lightDir, 10000.0);
-        float3 sunVis = shadow.transmittance;
+        float3 sunVis = float3(1.0, 1.0, 1.0);
+        if (!worldFeature(push, FEATURE_PROBE_NO_FOG_SUN_RAY)) {
+            VisibilityResult shadow = visibility(sp, lightDir, 10000.0);
+            sunVis = shadow.transmittance;
+        }
         sunVis *= cloudSunShadow(push, sp - push.camOffset, lightDir);
         // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so
         // the fog never argues with the sky about whether the sun is out. Geometry (the shadow
@@ -242,8 +248,15 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
 // The visibility test is fired from the FOG's sample point, not from the receiver: a wall
 // between the flame and the middle of the segment has to block the cone even when the far end
 // sees the light, and vice versa. That single choice is what removes the whole leak family.
+//
+// Most of these cones are far too faint to see next to the surface behind them, yet each costs a ray. So
+// the ray is fired in proportion to what it can still matter: `weight` is what the caller multiplies the
+// result with, `pathLuminance` what the pixel has gathered so far, and a cone that would add less than
+// FOG_LAMP_MIN_SHARE of that is traced with a matching probability and scaled up when it is. The average
+// is unchanged, and one sample never adds more than that share.
 public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, float segLen,
-                                float3 lightPos, float3 lightNormal, float3 le, float area) {
+                                float3 lightPos, float3 lightNormal, float3 le, float area,
+                                float3 weight, float pathLuminance, inout uint seed) {
     float sigmaS = push.fogParams.x * FOG_SIGMA_MAX;
     // Same rain gain as the celestial term: the cone travels through the thickened wet medium,
     // so its self-absorption and its visible reach change together — one coefficient, no
@@ -267,13 +280,6 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     if (cosL <= 0.0) {
         return float3(0.0, 0.0, 0.0); // the fog sees the emitter's back face
     }
-    // Stop just short of the emitter's own face, exactly like shadeReservoir does for the
-    // receiver — and only then trust the ray: a blocked sample has no cone to draw.
-    VisibilityResult shadow = visibility(sp, wi, max(dist * 0.999, 1.0e-3));
-    float3 vis = shadow.transmittance;
-    if (max(vis.x, max(vis.y, vis.z)) <= 0.0) {
-        return float3(0.0, 0.0, 0.0);
-    }
     // Area-light geometry term in the same shape as the surface transport's (G * area), softened
     // by the emitter footprint so a path that grazes the quad stays finite.
     float geom = cosL * area / (dist2 + max(0.25 * area, 1.0e-3));
@@ -286,10 +292,25 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     float dTau = sigmaT * d;
     float I = dTau < 1.0e-4 ? d : (1.0 - exp(-dTau)) / sigmaT;
     float phase = hg(saturate(dot(dir, wi)), push.fogParams.y);
-    float3 scatter = fogTintNow(push) * (sigmaS * profile) * phase * le * geom * vis * I * pathT;
+    float3 scatter = fogTintNow(push) * (sigmaS * profile) * phase * le * geom * I * pathT;
     float lum = luminance(scatter);
     if (lum > FOG_MAX_SCATTER_LUMINANCE) {
         scatter *= FOG_MAX_SCATTER_LUMINANCE / lum;
     }
-    return scatter;
+    float visibleFrom = FOG_LAMP_MIN_SHARE * pathLuminance;
+    float added = luminance(weight * scatter);
+    if (added < visibleFrom) {
+        float chance = added / visibleFrom;
+        if (rndf(seed) >= chance) {
+            return float3(0.0, 0.0, 0.0);
+        }
+        scatter /= chance;
+    }
+    if (worldFeature(push, FEATURE_PROBE_NO_FOG_LAMP_RAY)) {
+        return scatter;
+    }
+    // Stop just short of the emitter's own face, exactly like shadeReservoir does for the receiver: a
+    // blocked sample has no cone to draw.
+    VisibilityResult shadow = visibility(sp, wi, max(dist * 0.999, 1.0e-3));
+    return scatter * shadow.transmittance;
 }

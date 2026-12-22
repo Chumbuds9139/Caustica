@@ -324,8 +324,8 @@ public final class RtComposite {
     static final int FEATURE_PROBE_NO_BOUNCE_CLOUDS = 4194304;
     static final int FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608;
     static final int FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432;
-    static final int FEATURE_PROBE_CLOUD_3D_NOISE_TWICE = 67108864;
-    static final int FEATURE_PROBE_CLOUD_COVERAGE_TWICE = 134217728;
+    static final int FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864;
+    static final int FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728;
     static final int FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS = 268435456;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;

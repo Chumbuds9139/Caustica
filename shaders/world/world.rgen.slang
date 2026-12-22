@@ -927,7 +927,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 if (fogEnabled(worldPush) && fogAppliesHere(medium) && mediaFull
                         && r.W > 0.0 && r.phat > 0.0) {
                     float3 fogE = fogEmitterScatter(worldPush, ro, rd, payload.hitT,
-                            r.pos, r.lnrm, r.le, r.area) * estimatorScale;
+                            r.pos, r.lnrm, r.le, r.area, fogSegThroughput * estimatorScale,
+                            luminance(L), seed) * estimatorScale;
                     fogE *= fogSegThroughput;
                     L += fogE;
                     sharcNotSurface += fogE;
