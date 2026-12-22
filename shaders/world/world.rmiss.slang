@@ -436,7 +436,7 @@ void main(inout Payload payload) {
     CloudVolume deck;
     deck.scatter = float3(0.0, 0.0, 0.0);
     deck.transmittance = 1.0;
-    if (!rayInWater && !cloudProbeSkips(worldPush, cameraRay, mediaFull)) {
+    if (!rayInWater) {
         bool blocksRead = false;
         if (cameraRay && !cloudBufferBuild && cameraCloudBufferActive(worldPush)) {
             // Pass A marched the camera clouds once per 2x2 pixel block (FEATURE_HALF_RES_CAMERA_CLOUDS),

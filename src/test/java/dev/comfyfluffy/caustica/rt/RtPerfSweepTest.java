@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RtPerfSweepTest {
@@ -36,6 +37,15 @@ class RtPerfSweepTest {
         assertTrue(lineOf(report, "clouds off").contains("noisy"),
                 "a 1 ms difference between baselines 4 ms apart is within the noise: " + report);
         assertTrue(report.contains("drift 8.00 ms"), report);
+    }
+
+    @Test
+    void theRestOfTheFrameIsListedLongestFirstWithWhatNoTimerCovers() {
+        String stages = RtPerfSweep.stageMeans(
+                Map.of("gpu.bloom", 1.0, "gpu.dlssRr", 6.5, RtPerfSweep.REST, 10.0), 2);
+        assertEquals("dlssRr 3.25, bloom 0.50, not timed on its own 1.25", stages);
+        assertTrue(RtPerfSweep.report(List.of(), false, null, stages).contains(stages));
+        assertEquals(null, RtPerfSweep.stageMeans(Map.of(), 0), "no frame measured");
     }
 
     private static RtPerfSweep.Result result(String name, boolean baseline, double indirectMs) {
