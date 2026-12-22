@@ -7,7 +7,7 @@ Three tools:
 
 | file | what it does |
 |---|---|
-| `cloud_field.py` | A numpy transcription of the volumetric density function: same uint32 lattice hash, same periods, same stage order. All constants are **parsed out of `clouds.slang` at import**, so a measurement can never describe an older tuning — if a constant moves, the numbers move with it. |
+| `cloud_field.py` | A numpy transcription of the volumetric density function: same uint32 lattice hash, same periods, same stage order, and the same 3D shape table as `RtCloudNoise.java`. All constants are **parsed out of those two files at import**, so a measurement can never describe an older tuning — if a constant moves, the numbers move with it. |
 | `validate_thickness.py` | Measures the properties the rework is judged on: per-formation configured thickness (and that `min == max` is exactly constant), per-column vertical extent above a formation's own base, whether any column reaches its ceiling, whether formations stay inside the slab the renderer marches, density statistics, and animation coherence over time. Asserts, so it fails rather than reporting a bad number. |
 | `preview.py` | Ray-marched preview images of the density field (Beer-Lambert, dual-lobe HG, powder, multiple scattering, stand-in sky). For comparing tunings; not a picture of the game. |
 
@@ -17,7 +17,7 @@ running it, but it is a real front-end + SPIR-V codegen pass.
 
 ```bash
 pip install numpy pillow slangpy          # slangpy only for slang_compile.py
-python3 tools/cloud-field-sim/validate_thickness.py     # ~2 min
+python3 tools/cloud-field-sim/validate_thickness.py     # ~1 min
 python3 tools/cloud-field-sim/preview.py /tmp/clouds     # ~40 s
 python3 tools/cloud-field-sim/slang_compile.py shaders/world/*.slang
 ```

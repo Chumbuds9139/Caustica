@@ -20,13 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compiles and runs perfectly happily:
  *
  * <ul>
- *   <li><b>Power-of-two divisors and phase offsets.</b> The whole field is exactly periodic, and the
- *       renderer pushes a sample anchor already reduced modulo the coarsest lattice. A non-power-of-two
- *       divisor stops the lattices sharing that period, so the deck visibly snaps to a different
- *       pattern when the wind scroll crosses the anchor wrap.</li>
- *   <li><b>The churn period covering every Y lattice.</b> The CPU wraps the shape-evolution offset to
- *       one period. If a lattice no longer divides that period, the wrap becomes a discontinuity and
- *       the whole sky jumps whenever the offset rolls over.</li>
+ *   <li><b>Every noise repeating a whole number of times over the anchor wrap.</b> The renderer pushes a
+ *       sample anchor already reduced to one period of the field. A lattice or a shape volume that does not
+ *       fit that period makes the deck visibly snap to a different pattern when the wind scroll crosses
+ *       the wrap.</li>
+ *   <li><b>The churn period covering the shape volume.</b> The CPU wraps the shape-evolution offset to one
+ *       period. If the volume no longer divides it, the wrap becomes a discontinuity and the whole sky
+ *       jumps whenever the offset rolls over.</li>
  *   <li><b>The crown envelope actually closing.</b> The isosurface threshold is raised toward
  *       {@code CLOUD_ISO_TOP} at the top of a formation, and that value has to be the top of the shape
  *       field's own range: the field is a lerp of two fBm values in [0, 1], so a threshold of 1.0 is
@@ -42,45 +42,38 @@ final class RtCloudShapeModelTest {
             REPO_ROOT.resolve("src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java");
 
     @Test
-    void everyShapeLatticeIsAPowerOfTwoDivisor() throws IOException {
-        Map<String, Double> c = floats(Files.readString(CLOUDS));
-        for (String name : new String[] {
-                "CLOUD_WEATHER_DIV", "CLOUD_FORMATION_DIV", "CLOUD_WARP_DIV",
-                "CLOUD_SHAPE_DIV", "CLOUD_LOBE_DIV", "CLOUD_DETAIL_DIV"}) {
-            double divisor = c.get(name);
-            assertTrue(divisor > 0.0, name + " must be positive");
-            assertTrue(isPowerOfTwo(divisor),
-                    name + " = " + divisor + " is not a power of two; the anchor wrap would no longer be"
-                            + " a whole period in this lattice and the deck would snap on rollover");
+    void anchorWrapIsAWholePeriodOfEveryNoise() throws IOException {
+        String shader = Files.readString(CLOUDS);
+        Map<String, Double> c = floats(shader);
+        double anchorWrap = 1024.0 * 12.0 * 16.0;
+        assertTrue(Files.readString(RT_COMPOSITE).contains(
+                        "CLOUD_FIELD_PERIOD_BLOCKS = 1024.0 * 12.0 * 16.0;"),
+                "RtComposite wraps the anchor to another period; compare the noises with that one here");
+
+        double cell = c.get("CLOUD_CELL_BLOCKS");
+        double broadest = cell * c.get("CLOUD_WEATHER_DIV");
+        // cloudColumn reads its tables at the broadest cells and at a half and a quarter of them, and
+        // cloudVolumeDensity reads the crown at the smallest.
+        assertTrue(shader.contains("cloudLattice(cloudLatticeA, p * 2.0)")
+                        && shader.contains("cloudLattice(cloudLatticeB, p * 4.0)")
+                        && shader.contains("cloudLattice(cloudLatticeB, samplePos / CLOUD_CELL_BLOCKS)"),
+                "the lattice tables are read at other cell sizes; check their periods here too");
+        for (double blocks : new double[] {broadest, broadest / 2.0, broadest / 4.0, cell}) {
+            assertTrue(divides(anchorWrap, blocks * c.get("CLOUD_PERIOD_CELLS")),
+                    "a lattice of " + blocks + " block cells does not repeat over the anchor wrap");
         }
+        assertTrue(divides(anchorWrap, c.get("CLOUD_VOLUME_XZ_BLOCKS")),
+                "the shape volume does not repeat over the anchor wrap");
     }
 
-    /**
-     * The Y anisotropy values exist so a 16..22-block formation is a couple of lobes tall rather than
-     * one lobe tall (a wall). They also move the lattices' Y periods, which must still divide the CPU's
-     * churn wrap.
-     */
+    /** The shape volume moves through the clouds in Y, so its height must fit the CPU's churn wrap. */
     @Test
-    void churnPeriodIsAWholePeriodOfEveryDisplacedLattice() throws IOException {
+    void churnPeriodIsAWholePeriodOfTheShapeVolume() throws IOException {
         Map<String, Double> c = floats(Files.readString(CLOUDS));
-        double cells = c.get("CLOUD_CELL_BLOCKS");
-        double periodCells = c.get("CLOUD_PERIOD_CELLS");
         double morphPeriod = c.get("CLOUD_MORPH_PERIOD_BLOCKS");
-
-        assertTrue(morphPeriod > 0.0, "CLOUD_MORPH_PERIOD_BLOCKS must be positive");
-        for (String[] lattice : new String[][] {
-                {"CLOUD_SHAPE_DIV", "CLOUD_SHAPE_Y_STRETCH"},
-                {"CLOUD_LOBE_DIV", "CLOUD_LOBE_Y_STRETCH"},
-                {"CLOUD_DETAIL_DIV", null}}) {
-            double yPeriod = cells * periodCells * c.get(lattice[0]);
-            if (lattice[1] != null) {
-                yPeriod /= c.get(lattice[1]);
-            }
-            assertTrue(divides(morphPeriod, yPeriod),
-                    lattice[0] + "'s Y lattice period (" + yPeriod + " blocks) does not divide "
-                            + "CLOUD_MORPH_PERIOD_BLOCKS (" + morphPeriod + "); the churn wrap would"
-                            + " snap the cloudscape");
-        }
+        assertTrue(morphPeriod > 0.0 && divides(morphPeriod, c.get("CLOUD_VOLUME_Y_BLOCKS")),
+                "CLOUD_VOLUME_Y_BLOCKS does not divide CLOUD_MORPH_PERIOD_BLOCKS (" + morphPeriod
+                        + "); the churn wrap would snap the cloudscape");
 
         // The CPU wraps the offset to exactly this period; the two sides must agree.
         String composite = Files.readString(RT_COMPOSITE);
@@ -173,10 +166,10 @@ final class RtCloudShapeModelTest {
     @Test
     void perlinWorleyBlendStaysAMix() throws IOException {
         Map<String, Double> c = floats(Files.readString(CLOUDS));
-        double mix = c.get("CLOUD_WORLEY_MIX");
+        double mix = RtCloudNoise.LOBE_MIX;
         double softness = c.get("CLOUD_SHAPE_SOFTNESS");
         double erosion = c.get("CLOUD_EROSION");
-        assertTrue(mix >= 0.0 && mix <= 1.0, "CLOUD_WORLEY_MIX must be a lerp weight, was " + mix);
+        assertTrue(mix >= 0.0 && mix <= 1.0, "LOBE_MIX must be a lerp weight, was " + mix);
         assertTrue(softness > 0.0 && softness < 0.5,
                 "the iso ramp must stay narrow enough to keep an edge, was " + softness);
         assertTrue(erosion >= 0.0 && erosion < 1.0,
@@ -216,11 +209,6 @@ final class RtCloudShapeModelTest {
             assertTrue(next > at, "expected snippet after index " + at + ": " + needle);
             at = next;
         }
-    }
-
-    private static boolean isPowerOfTwo(double value) {
-        double log = Math.log(value) / Math.log(2.0);
-        return Math.abs(log - Math.rint(log)) < 1.0e-9 && value >= 1.0;
     }
 
     private static boolean divides(double whole, double part) {

@@ -50,6 +50,22 @@ final class RtCloudShaderRegressionTest {
                         + (3 + guideCount) + " renders the sun/moon discs black");
     }
 
+    /** The cloud noise tables follow the celestials atlas; a drift would leave the sky without clouds. */
+    @Test
+    void cloudNoiseBindingsFollowTheSkyAtlas() throws IOException {
+        var atlas = java.util.regex.Pattern.compile("\\[\\[vk::binding\\((\\d+), 0\\)]] Sampler2D celestialsAtlas")
+                .matcher(Files.readString(WORLD_RMISS));
+        assertTrue(atlas.find(), "world.rmiss must declare the celestialsAtlas binding");
+        int binding = Integer.parseInt(atlas.group(1));
+        String clouds = Files.readString(CLOUDS);
+        for (String table : new String[] {"Sampler2D cloudLatticeA", "Sampler2D cloudLatticeB",
+                "Sampler3D cloudShapeVolume"}) {
+            binding++;
+            assertTrue(clouds.contains("[[vk::binding(" + binding + ", 0)]] " + table + ";"),
+                    "RtPipeline.setCloudNoise writes " + table + " to binding " + binding);
+        }
+    }
+
     @Test
     void cloudSunShadowDoesNotReuseVisibleCloudTrace() throws IOException {
         String source = Files.readString(CLOUDS);
@@ -98,7 +114,7 @@ final class RtCloudShaderRegressionTest {
 
         assertInOrder(body,
                 "float3 sp = float3(samplePos.x, yInDeck, samplePos.y) + lightDir * t;",
-                "optical += cloudVolumeDensity(push, float2(sp.x, sp.z), sp.y, 0.0, 1);");
+                "optical += cloudVolumeDensity(push, float2(sp.x, sp.z), sp.y, 0.0);");
         assertTrue(body.contains("optical * stepBlocks"),
                 "the accumulated density must be scaled by the light step length to be an optical depth");
         assertFalse(body.contains("cloudCoverage("),
