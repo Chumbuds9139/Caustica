@@ -190,6 +190,8 @@ public final class RtPerfSweep {
         if (fog) {
             tests.add(new Variant("probe: fog without its sun shadow ray", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_SUN_RAY));
+            tests.add(new Variant("probe: fog with every sun shadow ray", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_ALL_FOG_SUN_RAYS));
             tests.add(new Variant("probe: fog without its lamp shadow ray", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_LAMP_RAY));
             tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
