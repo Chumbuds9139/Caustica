@@ -74,8 +74,6 @@ public static const float FOG_SAMPLE_MIN = 0.12;
 public static const float FOG_SAMPLE_SPAN = 0.76;
 // Hue-preserving firefly ceiling for the emitter term, matching the reservoir shading budget.
 public static const float FOG_MAX_SCATTER_LUMINANCE = 16.0;
-// Most a sun shaft may be off in one sample, as a share of the pixel's light (see fogSunVisibility).
-public static const float FOG_SUN_GUESS_SHARE = 0.1;
 // Share of the pixel's light a lamp's fog cone has to add before its shadow ray is always fired (see
 // fogEmitterScatter).
 public static const float FOG_LAMP_MIN_SHARE = 0.02;
@@ -116,9 +114,8 @@ public float3 fogTintNow(WorldPush push) {
 }
 
 public struct FogVolume {
-    public float3 sunlight;      // premultiplied in-scattered sun or moon light, before any shadow
+    public float3 scatter;       // premultiplied in-scattered radiance along the segment
     public float transmittance;  // what the segment's background keeps
-    public float3 sunSample;     // block-space point where fogSunVisibility tests that light's shadow
 };
 
 public bool fogEnabled(WorldPush push) {
@@ -153,9 +150,9 @@ public float fogHeightFactor(WorldPush push, float yBlock) {
 
 // ---- Celestial in-scatter over one segment.
 //
-// Returns the in-scatter as if nothing shaded it, the point to test that at (fogSunVisibility), and the
-// transmittance. Applied like the cloud block's pair: scatter at the segment's entry throughput, then the
-// transmittance darkens whatever the path finds further on. Origin is block-space (the space hitPos/ro live in).
+// Returns the same {scatter, transmittance} pair the cloud block composites with, and is applied
+// the same way: scatter at the segment's entry throughput, then the transmittance darkens
+// whatever the path finds further on. Origin is block-space (the space hitPos/ro live in).
 //
 // The uniform case is a closed form — zero steps, zero rays beyond the one occlusion sample:
 //   T(d) = exp(-sigma_t d),  ∫₀ᵈ T = (1 - T(d)) / sigma_t.
@@ -165,9 +162,8 @@ public float fogHeightFactor(WorldPush push, float yBlock) {
 public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, float maxDistance,
                             inout uint seed, bool highQuality) {
     FogVolume v;
-    v.sunlight = float3(0.0, 0.0, 0.0);
+    v.scatter = float3(0.0, 0.0, 0.0);
     v.transmittance = 1.0;
-    v.sunSample = originBlock;
     float sigmaS = push.fogParams.x * FOG_SIGMA_MAX;
     float rain = fogRain(push);
     sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * rain;
@@ -188,8 +184,8 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     // useless without its occlusion test. A cheap-tier segment that scattered the unshadowed
     // sun would paint full daylight into cave air the primary ray correctly found dark — every
     // diffuse bounce adding the entire celestial column. The cheap tier is therefore pure
-    // Beer-Lambert darkening, exactly as the QUALITY TIERS header promises; v.sunlight stays 0
-    // and callers skip the shadow test there.
+    // Beer-Lambert darkening, exactly as the QUALITY TIERS header promises; v.scatter stays 0
+    // and callers folding `L += throughput * v.scatter` become no-ops there for free.
     float3 lightTerm = float3(0.0, 0.0, 0.0);
     if (highQuality) {
         float3 lightDir = push.lightDir.xyz;
@@ -200,12 +196,18 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
         // is how "cone lit but ground dark" flicker starts.
         float phase = hg(saturate(dot(dir, lightDir)), push.fogParams.y);
         float tS = d * (FOG_SAMPLE_MIN + rndf(seed) * FOG_SAMPLE_SPAN);
-        v.sunSample = originBlock + dir * tS;
+        float3 sp = originBlock + dir * tS;
+        float3 sunVis = float3(1.0, 1.0, 1.0);
+        if (!worldFeature(push, FEATURE_PROBE_NO_FOG_SUN_RAY)) {
+            VisibilityResult shadow = visibility(sp, lightDir, 10000.0);
+            sunVis = shadow.transmittance;
+        }
+        sunVis *= cloudSunShadow(push, sp - push.camOffset, lightDir);
         // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so
-        // the fog never argues with the sky about whether the sun is out. Geometry
-        // (fogSunVisibility) stays the only occlusion authority for clear-weather clouds and mountains.
-        float stormDim = 1.0 - FOG_RAIN_SUN_DIM * rain;
-        lightTerm = fogTintNow(push) * phase * sun * stormDim;
+        // the fog never argues with the sky about whether the sun is out. Geometry (the shadow
+        // ray above) stays the only occlusion authority for clear-weather clouds and mountains.
+        sunVis *= 1.0 - FOG_RAIN_SUN_DIM * rain;
+        lightTerm = fogTintNow(push) * phase * sun * sunVis;
     }
 
     if (push.fogParams.w <= 0.0) {
@@ -214,7 +216,7 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
         v.transmittance = T;
         if (highQuality) {
             float I = dTau < 1.0e-4 ? d : (1.0 - T) / sigmaT;
-            v.sunlight = lightTerm * (sigmaS * I);
+            v.scatter = lightTerm * (sigmaS * I);
         }
         return v;
     }
@@ -231,38 +233,9 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
         acc += lightTerm * (sigmaS * dens * stepLen * T);
         T *= exp(-sigmaT * dens * stepLen);
     }
-    v.sunlight = acc;
+    v.scatter = acc;
     v.transmittance = T;
     return v;
-}
-
-// Shadow on a segment's in-scatter (FogVolume.sunlight) at its sample point: blocks, then clouds.
-//
-// The air in front of a sunlit surface is nearly always sunlit too, so the caller hands in what it already
-// knows as `expected` (the surface's own shadow result, 1 for a ray that reached the sky, 0 when unknown) and
-// only some samples check it with a ray. `expected + (seen - expected) / chance` averages to what the ray
-// sees whatever was expected, and adds no noise at all where the guess is right. Where it is wrong, at the
-// edge of a shaft, `chance` keeps one sample within FOG_SUN_GUESS_SHARE of the light the pixel already has
-// (`pathLuminance`); `lit` is what the in-scatter adds to the pixel unshaded. In the dark every ray is fired.
-public float3 fogSunVisibility(WorldPush push, float3 samplePoint, float lit, float pathLuminance,
-                               float3 expected, inout uint seed) {
-    if (!(lit > 0.0)) {
-        return float3(0.0, 0.0, 0.0);
-    }
-    float chance = worldFeature(push, FEATURE_PROBE_ALL_FOG_SUN_RAYS)
-            ? 1.0 : lit / (lit + FOG_SUN_GUESS_SHARE * max(pathLuminance, 0.0));
-    float3 lightDir = push.lightDir.xyz;
-    float3 sunVis = expected;
-    if (worldFeature(push, FEATURE_PROBE_NO_FOG_SUN_RAY)) {
-        sunVis = float3(1.0, 1.0, 1.0);
-    } else if (chance >= 1.0 || rndf(seed) < chance) {
-        VisibilityResult shadow = visibility(samplePoint, lightDir, 10000.0);
-        sunVis += (shadow.transmittance - expected) / chance;
-    }
-    if (all(sunVis == 0.0)) {
-        return sunVis; // blocked: the deck above cannot shade it further
-    }
-    return sunVis * cloudSunShadow(push, samplePoint - push.camOffset, lightDir);
 }
 
 // ---- Emitter in-scatter over one segment, sampled from the caller's already-chosen light.
@@ -326,18 +299,26 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     }
     float visibleFrom = FOG_LAMP_MIN_SHARE * pathLuminance;
     float added = luminance(weight * scatter);
-    if (added < visibleFrom) {
+    uint cullMask = gv_secondaryCull;
+    if (added < visibleFrom && !worldFeature(push, FEATURE_PROBE_ALL_FOG_LAMP_RAYS)) {
         float chance = added / visibleFrom;
-        if (rndf(seed) >= chance) {
+        if (rndf(seed) < chance) {
+            scatter /= chance;
+        } else if (worldFeature(push, FEATURE_PROBE_EMPTY_FOG_LAMP_RAYS)) {
+            scatter = float3(0.0, 0.0, 0.0);
+            cullMask = 0u;
+        } else {
             return float3(0.0, 0.0, 0.0);
         }
-        scatter /= chance;
     }
     if (worldFeature(push, FEATURE_PROBE_NO_FOG_LAMP_RAY)) {
         return scatter;
     }
     // Stop just short of the emitter's own face, exactly like shadeReservoir does for the receiver: a
     // blocked sample has no cone to draw.
-    VisibilityResult shadow = visibility(sp, wi, max(dist * 0.999, 1.0e-3));
+    if (cullMask != 0u && (payload.flags & PAYLOAD_VIEWMODEL) != 0u) {
+        cullMask = CULL_VIEWMODEL_SHADOW; // as visibility() picks it
+    }
+    VisibilityResult shadow = visibilityCulled(sp, wi, max(dist * 0.999, 1.0e-3), cullMask);
     return scatter * shadow.transmittance;
 }

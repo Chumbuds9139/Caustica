@@ -135,16 +135,18 @@ public final class RtPerfSweep {
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
-        // Rain closes the cloud deck and makes the ground reflect it, so two reports only compare in the same weather.
+        // Rain closes the cloud deck and makes the ground reflect it, so two reports only compare in the same weather;
+        // the sun's height decides how far its shadow rays run, so the time (0 = 6 in the morning) is there too.
         ClientLevel level = Minecraft.getInstance().level;
         String weather = level == null ? "unknown" : level.getThunderLevel(1.0f) > 0.0f ? "thunder"
                 : level.getRainLevel(1.0f) > 0.0f ? "rain" : "clear";
+        long time = level == null ? 0L : Math.floorMod(level.getDefaultClockTime(), 24000L);
         String modVersion = FabricLoader.getInstance().getModContainer(CausticaMod.MOD_ID)
                 .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
         context = String.format(Locale.ROOT, "Caustica " + modVersion + ", bounces %d, samples per pixel %d, RIS candidates %d, "
-                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s", bounces, spp, ris, cloudText,
+                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s, time %d", bounces, spp, ris, cloudText,
                 fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
-                ser ? "on" : "off", weather);
+                ser ? "on" : "off", weather, time);
         restore = () -> {
             CausticaConfig.Rt.Composite.MAX_BOUNCES.set(bounces);
             CausticaConfig.Rt.Composite.SPP.set(spp);
@@ -167,34 +169,26 @@ public final class RtPerfSweep {
         // clouds, the fog and atmosphere probes, the clouds in reflections, in bounced light and their
         // shadow, and the 3D noise and 2D coverage inside the density (2.5 and about 0 ms).
         // Also answered: the march toward the sun (3.5 ms, but fewer samples visibly flatten the clouds).
-        // This round: the half-resolution camera clouds (now marched only near sky) against the camera
-        // clouds ceiling, and the clouds in clear reflections against the simple ones.
-        boolean marching = clouds && volumetric;
-        if (marching) {
-            tests.add(new Variant(halfResClouds ? "half-res camera clouds off" : "half-res camera clouds on",
-                    false, () -> CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(!halfResClouds)));
-        }
+        // Answered on 2026-12-22: half-resolution camera clouds (1 to 2 ms, within the drift), the clouds on
+        // camera rays (1 to 3 ms) and in clear reflections (3 ms, 15 in rain), and simple reflection clouds
+        // (1 ms, 6 in rain). Guessing part of the fog's sun rays was 2 ms slower than firing them all.
         // Probes: one piece of work removed (the image is wrong for that row), so the report shows what a
         // cheaper scheme for exactly that piece could save at most, before anyone builds one.
-        if (clouds) {
-            tests.add(new Variant("probe: clouds on camera rays skipped", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_CAMERA_CLOUDS));
-            tests.add(new Variant("probe: clouds in reflections skipped", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_REFLECTION_CLOUDS));
-        }
-        if (marching) {
-            tests.add(new Variant(simpleReflections ? "simple reflection clouds off" : "simple reflection clouds on",
-                    false, () -> CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(!simpleReflections)));
-        }
-        // Never split before: which part of the fog costs the time, its ray toward the sun or the one toward
-        // a lamp. What neither removes is the scattering itself.
+        // This round: whether skipping faint fog lamp rays at random pays. Its two rows leave the image as it
+        // is and run twice, because the answer is close to the drift.
         if (fog) {
+            Variant everyLampRay = new Variant("fog lamp rays: all fired", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_ALL_FOG_LAMP_RAYS);
+            Variant emptyLampRays = new Variant("fog lamp rays: skipped ones traced empty", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_EMPTY_FOG_LAMP_RAYS);
+            tests.add(everyLampRay);
+            tests.add(emptyLampRays);
             tests.add(new Variant("probe: fog without its sun shadow ray", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_SUN_RAY));
-            tests.add(new Variant("probe: fog with every sun shadow ray", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_ALL_FOG_SUN_RAYS));
             tests.add(new Variant("probe: fog without its lamp shadow ray", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_LAMP_RAY));
+            tests.add(everyLampRay);
+            tests.add(emptyLampRays);
             tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
         }
         // The most anything further could win: the clouds switched off outright.

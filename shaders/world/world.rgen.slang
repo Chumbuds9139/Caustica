@@ -33,26 +33,6 @@ import clouds;
 import fog;
 import sharc;
 
-// Adds the sunlight the fog scattered on the way to a shaded hit, now that `L` says how exactly its shadow
-// has to be known, and clears it. The caller's payload and cull mask must still be that hit's.
-void addPendingFog(inout float3 pending, float3 samplePoint, float3 expected, int channel,
-                   inout float3 L, inout float3 Ldiff, inout float3 Lspec, inout uint seed) {
-    float lit = luminance(pending);
-    if (!(lit > 0.0)) {
-        return;
-    }
-    // A wrong guess can subtract a little, which NRD clamps per lobe: there it is measured against its own.
-    float pathLuminance = luminance(nrdEnabled() ? (channel == 2 ? Lspec : Ldiff) : L);
-    float3 fog = pending * fogSunVisibility(worldPush, samplePoint, lit, pathLuminance, expected, seed);
-    pending = float3(0.0, 0.0, 0.0);
-    L += fog;
-    if (channel == 2) {
-        Lspec += fog;
-    } else {
-        Ldiff += fog;
-    }
-}
-
 // First-bounce lobe decomposition for NRD (REBLUR_DIFFUSE_SPECULAR): alongside the combined
 // radiance L, accumulates per-lobe radiance (outLdiff/outLspec) and the first-bounce hit distance
 // per lobe (0 = lobe not traced / no data, REBLUR's convention). Every term added to L lands in
@@ -116,18 +96,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             if (fogEnabled(worldPush) && !cameraSubmerged()) {
                 FogVolume preFog = fogSegment(worldPush, worldPush.camOffset, toStart / prefixDist,
                                               prefixDist, seed, seg.showCelestial);
-                // Both branches of a split cross this same stretch, and their weights (F and 1 - F) add up
-                // to one crossing. The heavier branch brings all of its sunlight, so it costs one shadow
-                // ray and not one per branch.
-                bool everyBranch = worldFeature(worldPush, FEATURE_PROBE_ALL_FOG_SUN_RAYS);
-                if (everyBranch || seg.prefixScatterWeight > 0.5) {
-                    float3 preLit = throughput * preFog.sunlight
-                            / (everyBranch ? 1.0 : seg.prefixScatterWeight);
-                    preLit *= fogSunVisibility(worldPush, preFog.sunSample, luminance(preLit), 0.0,
-                                               float3(0.0, 0.0, 0.0), seed);
-                    L += preLit;
-                    Lspec += preLit;
-                }
+                L += throughput * preFog.scatter;
+                Lspec += throughput * preFog.scatter;
                 throughput *= preFog.transmittance;
             }
             // Pass A has already attenuated the camera-to-interface prefix before it queued this
@@ -215,16 +185,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
     // remains active with its full configured candidate count at every hit. Pass A's primary/interface
     // prefix is outside this SSS quality budget.
     int indirectDepth = 0;
-    // Sunlight in the fog on the way to the last hit, still without its shadow: fogSunVisibility wants to
-    // know what else lights the pixel, so it is added once that hit is shaded (addPendingFog).
-    float3 pendingFog = float3(0.0, 0.0, 0.0);
-    float3 pendingFogAt = float3(0.0, 0.0, 0.0);
-    float3 pendingFogExpected = float3(0.0, 0.0, 0.0);
-    int pendingFogChannel = 0;
     gv_secondaryCull = CULL_SECONDARY; // a new path starts with the full scene; set per bounce below
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
-        // Before anything below changes the payload or the cull mask its shadow ray reads.
-        addPendingFog(pendingFog, pendingFogAt, pendingFogExpected, pendingFogChannel, L, Ldiff, Lspec, seed);
         // Camera rays, mirror chains and the first entityGiBounces diffuse bounces see everything; deeper
         // diffuse bounces skip entities and block entities (CULL_SECONDARY_FAR, see trace.slang).
         uint secondaryCull = (showCelestial || bounce <= entityGiBounces)
@@ -325,13 +287,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 // the skylight out of every shaded place as soon as fog was on.
                 float skyKept = mediaFull ? skyFog.transmittance
                         : lerp(1.0, skyFog.transmittance, 1.0 - FOG_ALBEDO);
-                sky *= skyKept;
-                if (mediaFull) {
-                    // This ray left the world, so the air along it is expected to be sunlit.
-                    sky += skyFog.sunlight * fogSunVisibility(worldPush, skyFog.sunSample,
-                            luminance(throughput * skyFog.sunlight), luminance(L + throughput * sky),
-                            float3(1.0, 1.0, 1.0), seed);
-                }
+                sky = sky * skyKept + skyFog.scatter;
             }
             L += throughput * sky;
             if (channel == 2) {
@@ -388,10 +344,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         float3 fogSegThroughput = throughput;
         if (fogEnabled(worldPush) && fogAppliesHere(medium)) {
             FogVolume segFog = fogSegment(worldPush, ro, rd, payload.hitT, seed, mediaFull);
-            pendingFog = throughput * segFog.sunlight;
-            pendingFogAt = segFog.sunSample;
-            pendingFogExpected = float3(0.0, 0.0, 0.0);
-            pendingFogChannel = channel;
+            L += throughput * segFog.scatter;
+            if (channel == 2) {
+                Lspec += throughput * segFog.scatter;
+            } else {
+                Ldiff += throughput * segFog.scatter;
+            }
             throughput *= segFog.transmittance;
         }
 
@@ -612,7 +570,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             if (ndl > 0.0) {
                 float3 shadowOrigin = hitPos + (signedNdl >= 0.0 ? n : -n) * SURF_BIAS;
                 float3 vis = visibility(shadowOrigin, lightDir, 10000.0).transmittance;
-                pendingFogExpected = vis;
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     // Particles are lit by the same sun as everything else, so they must dim under the
                     // same cloud. Do this only after scene visibility survives: an opaque house/wall has
@@ -874,7 +831,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         if (ndl > 0.0) {
             VisibilityResult shadow = visibility(p, lightDir, 10000.0);
             float3 vis = shadow.transmittance;
-            pendingFogExpected = vis;
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                 cloudShadow = cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
                 cloudShadowReady = true;
@@ -1156,7 +1112,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             throughput /= q;
         }
     }
-    addPendingFog(pendingFog, pendingFogAt, pendingFogExpected, pendingFogChannel, L, Ldiff, Lspec, seed);
     // Every term was classified into exactly one accumulator, so the split is exact.
     outLdiff = Ldiff;
     outLspec = Lspec;

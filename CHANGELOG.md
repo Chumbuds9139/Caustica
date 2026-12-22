@@ -33,12 +33,9 @@
 - **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
-  and test builds also their build number and commit. The F8 report names the build it ran on and the weather.
+  and test builds also their build number and commit. The F8 report names the build it ran on, the weather and the time of day.
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
-- **Fog traces fewer shadow rays toward the sun.** Where the surface behind the fog is in sunlight, the air in
-  front of it almost always is too, so only some rays check. Water and glass trace one such ray for the fog in front of them
-  instead of two. The image keeps the same average brightness and noise.
 - The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp
   shadow rays.
 - **Smooth gradients no longer show bands.** Sky, fog and dark caves are dithered before they are rounded

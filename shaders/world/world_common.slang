@@ -375,8 +375,12 @@ public static const uint FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608u;
 public static const uint FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432u;
 public static const uint FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864u;
 public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
-//   ALL_FOG_SUN_RAYS: every full-tier segment fires its sun ray, as before fogSunVisibility guessed any.
-public static const uint FEATURE_PROBE_ALL_FOG_SUN_RAYS = 536870912u;
+// What the lamp ray's roulette (fogEmitterScatter) is worth; the average image is the same in both rows:
+//   ALL_FOG_LAMP_RAYS:    every lamp ray is fired.
+//   EMPTY_FOG_LAMP_RAYS:  the skipped ones are still traced, against nothing. That keeps neighbouring
+//                         threads in step, which a skipped trace may not.
+public static const uint FEATURE_PROBE_ALL_FOG_LAMP_RAYS = 536870912u;
+public static const uint FEATURE_PROBE_EMPTY_FOG_LAMP_RAYS = 1073741824u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered
