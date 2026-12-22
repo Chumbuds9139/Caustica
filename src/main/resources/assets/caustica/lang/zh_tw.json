@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "經典雲的雲量是固定的。改用體積雲才能調整。",
 	"caustica.options.rt.risCandidates": "RIS 光源候選數",
 	"caustica.options.rt.risCandidates.tooltip": "每個像素測試的光源數。越高在火把多的場景越好，但更耗效能。",
+	"caustica.options.rt.boostWeakLamps": "補足較弱的光源",
+	"caustica.options.rt.boostWeakLamps.tooltip": "火把、燈籠、紅石燈等較弱的光源，會依遊戲的光照等級照亮周圍。火焰本身看起來不變。",
 	"caustica.options.rt.minFillRatio": "光源最低填充比",
 	"caustica.options.rt.minFillRatio.tooltip": "略過很小的光源。越高越快，但可能少掉微小光源。",
 	"caustica.options.rt.restirHistory": "ReSTIR 歷史",

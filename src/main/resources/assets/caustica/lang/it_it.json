@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "Le nuvole classiche hanno copertura fissa. Passa a Volumetrico per usare questo cursore.",
 	"caustica.options.rt.risCandidates": "Candidati luce RIS",
 	"caustica.options.rt.risCandidates.tooltip": "Fonti di luce provate per pixel. Di più aiuta con molte torce, ma costa di più.",
+	"caustica.options.rt.boostWeakLamps": "Rinforza luci deboli",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Torce, lanterne, lampade di redstone e altre luci deboli illuminano secondo il loro livello di luce. La fiamma resta uguale.",
 	"caustica.options.rt.minFillRatio": "Riempimento minimo luce",
 	"caustica.options.rt.minFillRatio.tooltip": "Salta le fonti di luce molto piccole. Più alto è più veloce ma può perdere luci minuscole.",
 	"caustica.options.rt.restirHistory": "Cronologia ReSTIR",

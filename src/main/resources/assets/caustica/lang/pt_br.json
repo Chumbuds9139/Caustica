@@ -294,6 +294,8 @@
 	"caustica.options.rt.fogHeightFalloff.tooltip": "Desligado: neblina em todo lugar. Qualquer valor a transforma em névoa de vale que afina com a altura.",
 	"caustica.options.rt.risCandidates": "Candidatos de Luz RIS",
 	"caustica.options.rt.risCandidates.tooltip": "Fontes de luz testadas por pixel. Mais ajuda em cenas com muitas tochas, mas custa mais.",
+	"caustica.options.rt.boostWeakLamps": "Reforçar luzes fracas",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Tochas, lanternas, lâmpadas de redstone e outras luzes fracas iluminam conforme seu nível de luz. A chama continua igual.",
 	"caustica.options.rt.minFillRatio": "Preenchimento Mín. de Luz",
 	"caustica.options.rt.minFillRatio.tooltip": "Ignora fontes de luz muito pequenas. Mais alto é mais rápido, mas pode perder luzes minúsculas.",
 	"caustica.options.rt.restirHistory": "Histórico do ReSTIR",

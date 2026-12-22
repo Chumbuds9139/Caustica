@@ -294,6 +294,8 @@
 	"caustica.options.rt.fogHeightFalloff.tooltip": "Off: fog everywhere. Any value turns it into valley mist that thins higher up.",
 	"caustica.options.rt.risCandidates": "RIS Light Candidates",
 	"caustica.options.rt.risCandidates.tooltip": "Light sources tested per pixel. Higher helps scenes with many torches but costs more.",
+	"caustica.options.rt.boostWeakLamps": "Boost Weak Lamps",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Torches, lanterns, redstone lamps and other weak lamps light their surroundings as strongly as their light level says. The flame itself looks the same.",
 	"caustica.options.rt.minFillRatio": "Light Min Fill Ratio",
 	"caustica.options.rt.minFillRatio.tooltip": "Skips very small light sources. Higher is faster but can lose tiny lights.",
 	"caustica.options.rt.restirHistory": "ReSTIR History",

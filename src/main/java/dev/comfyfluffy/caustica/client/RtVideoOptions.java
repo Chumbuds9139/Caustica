@@ -356,6 +356,7 @@ public final class RtVideoOptions {
             heldItemLight(),
             blockEmissiveIntensity(),
             dynamicIntensity(),
+            boostWeakLamps(),
             minFillRatio(),
             risCandidates(),
             restirSampling(),
@@ -591,6 +592,17 @@ public final class RtVideoOptions {
     }
 
     /** Drops sparse emissive footprints from the light buffer (0% keeps everything). */
+    private static OptionInstance<Boolean> boostWeakLamps() {
+        return OptionInstance.createBoolean(
+            "caustica.options.rt.boostWeakLamps",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.boostWeakLamps.tooltip")),
+            CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.value(),
+            value -> {
+                CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.set(value);
+                RtTerrain.requestFullClear(); // the gain is baked into each section's lights
+            });
+    }
+
     private static OptionInstance<Integer> minFillRatio() {
         return percent("caustica.options.rt.minFillRatio", CausticaConfig.Rt.Lights.MIN_FILL_RATIO);
     }

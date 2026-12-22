@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "Klassische Wolken haben eine feste Bedeckung. Wechsle zu Volumetrisch, um diesen Regler zu nutzen.",
 	"caustica.options.rt.risCandidates": "RIS-Licht-Kandidaten",
 	"caustica.options.rt.risCandidates.tooltip": "Pro Pixel getestete Lichtquellen. Höher hilft bei vielen Fackeln, kostet aber mehr.",
+	"caustica.options.rt.boostWeakLamps": "Schwache Lampen verstärken",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Fackeln, Laternen, Redstone-Lampen und andere schwache Lichter beleuchten ihre Umgebung so stark, wie es ihre Lichtstufe vorgibt. Die Flamme selbst sieht gleich aus.",
 	"caustica.options.rt.minFillRatio": "Licht-Mindestabdeckung",
 	"caustica.options.rt.minFillRatio.tooltip": "Überspringt sehr kleine Lichtquellen. Höher ist schneller, kann aber winzige Lichter verlieren.",
 	"caustica.options.rt.restirHistory": "ReSTIR-Verlauf",

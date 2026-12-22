@@ -34,6 +34,10 @@
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
   and test builds also their build number and commit. The F8 report names the build it ran on, the weather and the time of day.
+- **Torches, lanterns, redstone lamps and other weak lamps light their surroundings properly.** Their light came only from
+  the size and brightness of their glowing pixels: a placed torch gave a tenth of what the same torch gives in the hand.
+  They now cast at least the light their light level stands for. The flame itself looks the same. New option: Boost Weak
+  Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
 - The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp

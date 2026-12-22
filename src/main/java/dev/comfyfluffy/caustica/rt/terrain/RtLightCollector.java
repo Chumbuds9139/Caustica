@@ -83,6 +83,74 @@ final class RtLightCollector {
 
     private static final int PRIM_FLOATS = 12; // TerrainPrim lanes per triangle
     private static final int PRIM_FLAGS_LANE = 9;
+    /** Spare terrain lane: the mesher leaves {@link #lampGain} here (0 = none) and the collector clears it. */
+    private static final int PRIM_GAIN_LANE = 11;
+
+    /**
+     * Least light a level-15 block casts, in luminance x area seen from an average direction, at a block
+     * slider of 1. It is what the same torch gives in the hand (RtComposite.HAND_LIGHT_POWER x the luminance
+     * of its tint). The glow of a texture follows its brightness and its area, not the block's light level:
+     * vanilla's torch came to 0.037, its redstone lamp to 0.33, a froglight to 4.7.
+     */
+    static final float LAMP_POWER = 0.4f;
+    /** Keeps a block with hardly any glowing texel from turning them into searing points. */
+    static final float LAMP_MAX_GAIN = 64.0f;
+
+    /**
+     * How much stronger the light cast by a block must be to reach {@link #LAMP_POWER} for its light level.
+     * Never below 1. It scales only the listed light: what the camera sees of the flame stays the texture's.
+     *
+     * @param power the sum of {@link #quadPower} over ALL faces of the block, hidden ones too, so a lamp
+     *              sunk into a wall still gives a sixth of a free one
+     */
+    static float lampGain(float power, int level) {
+        if (!(power > 0.0f) || level <= 0) {
+            return 1.0f;
+        }
+        return Math.clamp(LAMP_POWER * level / 15.0f / power, 1.0f, LAMP_MAX_GAIN);
+    }
+
+    /**
+     * Luminance x area / 4 of one face: its share of the block's light in an average direction. At the
+     * engine's own emission strength, so a resource pack that dims a lamp is not undone by the gain.
+     */
+    static float quadPower(float[] x, float[] y, float[] z, float[] u, float[] v, TextureAtlasSprite sprite,
+                           int materialId, float stateEmission, float tintR, float tintG, float tintB,
+                           RtMaterialRegistry.Snapshot materials) {
+        RtMaterialDesc.EmissionSource source = materials.material(materialId).emissionSource();
+        RtEmissionGrid grid = materials.emissionGrid(materialId);
+        if (source == RtMaterialDesc.EmissionSource.NONE
+                || (grid == null && source != RtMaterialDesc.EmissionSource.STATE_UNIFORM)) {
+            return 0.0f;
+        }
+        float ex = x[1] - x[0], ey = y[1] - y[0], ez = z[1] - z[0];
+        float fx = x[3] - x[0], fy = y[3] - y[0], fz = z[3] - z[0];
+        float cx = ey * fz - ez * fy, cy = ez * fx - ex * fz, cz = ex * fy - ey * fx;
+        float area = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
+        // Without a sprite the texture is read by position, as in collectBucket.
+        float su0 = sprite != null ? sprite.getU0() : 0.0f, sv0 = sprite != null ? sprite.getV0() : 0.0f;
+        float du = sprite != null ? sprite.getU1() - su0 : 1.0f, dv = sprite != null ? sprite.getV1() - sv0 : 1.0f;
+        float invDu = Math.abs(du) > 1.0e-12f ? 1.0f / du : 0.0f;
+        float invDv = Math.abs(dv) > 1.0e-12f ? 1.0f / dv : 0.0f;
+        float sum = 0.0f;
+        for (int sb = 0; sb < SCAN; sb++) {
+            for (int sa = 0; sa < SCAN; sa++) {
+                float a = (sa + 0.5f) / SCAN, b = (sb + 0.5f) / SCAN;
+                if (grid == null) {
+                    sum += 0.2126f * tintR + 0.7152f * tintG + 0.0722f * tintB;
+                    continue;
+                }
+                int gx = RtEmissionGrid.cellIndex(sprite == null ? a
+                        : localU(a, b, u[0], u[1], u[2], u[3], su0, invDu));
+                int gy = RtEmissionGrid.cellIndex(sprite == null ? b
+                        : localU(a, b, v[0], v[1], v[2], v[3], sv0, invDv));
+                sum += 0.2126f * grid.r(gx, gy) * tintR + 0.7152f * grid.g(gx, gy) * tintG
+                        + 0.0722f * grid.b(gx, gy) * tintB;
+            }
+        }
+        float factor = source == RtMaterialDesc.EmissionSource.LAB_PBR ? 1.0f : stateEmission;
+        return sum / (SCAN * SCAN) * factor * RtMaterialRegistry.EMISSIVE_STRENGTH * area * 0.25f;
+    }
 
     /**
      * Collect one geometry bucket's emissive quads into {@code out} (packed light records,
@@ -99,6 +167,8 @@ final class RtLightCollector {
         float[] uv = cornerUv.elements();
         for (int k = 0; k < quads; k++) {
             int pb = k * 2 * PRIM_FLOATS;
+            float gain = Math.max(1.0f, p[pb + PRIM_GAIN_LANE]);
+            p[pb + PRIM_GAIN_LANE] = p[pb + PRIM_FLOATS + PRIM_GAIN_LANE] = 0.0f;
             int materialId = Float.floatToRawIntBits(p[pb + 8]);
             RtMaterialDesc desc = materials.material(materialId);
             RtMaterialDesc.EmissionSource source = desc.emissionSource();
@@ -225,12 +295,13 @@ final class RtLightCollector {
             // baked in RtMaterialRegistry). The shader applies the runtime block-emissive global scale
             // consistently to this RIS path and to world.rchit's direct-hit emission.
             float tintR = p[pb + 4], tintG = p[pb + 5], tintB = p[pb + 6];
-            float scale = factor * desc.emissionStrength() / rectSamples;
+            float scale = factor * desc.emissionStrength() * gain / rectSamples;
             float leR = sumR * scale * tintR;
             float leG = sumG * scale * tintG;
             float leB = sumB * scale * tintB;
             float lum = 0.2126f * leR + 0.7152f * leG + 0.0722f * leB;
-            if (lum < LE_LUM_EPS || fill < minFillRatio) {
+            // A block that needs the gain is listed however sparse its glow: left out, it would stay dim.
+            if (lum < LE_LUM_EPS || (fill < minFillRatio && gain <= 1.0f)) {
                 continue; // excluded: always-gathered on path hits, no energy lost
             }
 
