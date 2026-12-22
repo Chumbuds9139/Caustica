@@ -31,24 +31,42 @@ static const float ENTITY_ALPHA_CUTOFF = 0.1;
 static const float TRANSLUCENT_NEUTRAL_EXTINCTION = 0.15;
 static const float WATER_SHADOW_TINT = 0.5;
 
-// Progressive 8x8 blue-noise-style alpha threshold pattern, with a golden-ratio temporal rotation. This keeps
-// translucent entity hits stochastic, but trades per-pixel white noise for a stable spatial distribution
-// that temporal upscaling can integrate with less sparkle.
-static const float ALPHA_DITHER_8X8[64] = {
-    0.281250, 0.968750, 0.375000, 0.859375, 0.250000, 0.937500, 0.406250, 0.812500,
-    0.593750, 0.187500, 0.734375, 0.046875, 0.578125, 0.218750, 0.703125, 0.015625,
-    0.453125, 0.765625, 0.328125, 0.921875, 0.484375, 0.796875, 0.343750, 0.890625,
-    0.640625, 0.093750, 0.546875, 0.156250, 0.671875, 0.078125, 0.515625, 0.125000,
-    0.265625, 0.953125, 0.421875, 0.828125, 0.296875, 0.984375, 0.390625, 0.843750,
-    0.562500, 0.234375, 0.687500, 0.000000, 0.609375, 0.203125, 0.718750, 0.031250,
-    0.468750, 0.781250, 0.359375, 0.875000, 0.437500, 0.750000, 0.312500, 0.906250,
-    0.656250, 0.062500, 0.500000, 0.140625, 0.625000, 0.109375, 0.531250, 0.171875
-};
+// Camera rays start on the near plane; a ray starting this close to the camera (blocks) counts as one below.
+static const float ALPHA_DITHER_CAMERA_RADIUS = 0.25;
 
-float alphaDitherThreshold(uint salt) {
-    uint2 p = (DispatchRaysIndex().xy + uint2(salt * 3u, salt * 5u)) & uint2(7u, 7u);
-    float base = ALPHA_DITHER_8X8[int(p.y * 8u + p.x)];
-    return frac(base + float((pc.frameIndex + salt) & 255u) * 0.61803398875);
+// Alpha threshold of this pixel for one stochastic layer (a translucent entity, particle, rain or glint
+// triangle): the layer is kept where its coverage exceeds the threshold.
+//
+// The camera ray is traced twice: pass A writes the denoiser guides from it, pass B the radiance. Both must
+// keep or skip a layer together, or the guides describe one surface and the colour another. Pass B's direction
+// went through 16-bit packing, so its hit distance differs in the last bits and must not be hashed; the origin
+// is handed over exactly.
+//
+// Within each 4x4 block of pixels the thresholds are the 16 ranks of an ordered pattern, so every block shows
+// the right coverage in every frame and there is less grain than with white noise. Each block, layer and frame
+// scrambles the pattern anew: two layers behind each other then line up differently from block to block,
+// where one pattern for the whole layer would make their combined brightness flicker. This needs one hash per
+// block, so the origin (different in every pixel) is left out for camera rays; bounce and shadow rays include
+// it, which decorrelates them from the camera ray of the same pixel.
+float alphaDitherThreshold(uint pid) {
+    float3 origin = WorldRayOrigin();
+    float3 fromCamera = origin - ConstPtr<WorldPush>(pc.worldPushAddr)[0].camOffset;
+    uint3 o = dot(fromCamera, fromCamera) < ALPHA_DITHER_CAMERA_RADIUS * ALPHA_DITHER_CAMERA_RADIUS
+            ? uint3(0u, 0u, 0u) : asuint(origin);
+    uint2 pix = DispatchRaysIndex().xy;
+    uint seed = pid * 1664525u
+            ^ (InstanceID() & IDX_MASK) * 1013904223u
+            ^ o.x * 73856093u ^ o.y * 19349663u ^ o.z * 83492791u
+            ^ (pix.x >> 2u) * 1597334677u ^ (pix.y >> 2u) * 3812015801u
+            ^ pc.frameIndex * 2654435761u;
+    uint h = pcg(seed);
+    // Bits 0-1 and 2-3 mirror the 4x4 ordered (Bayer) pattern, 4-7 rotate its ranks, 8-31 place the threshold
+    // inside its rank.
+    uint x = (pix.x ^ h) & 3u;
+    uint y = (pix.y ^ (h >> 2u)) & 3u;
+    uint z = x ^ y;
+    uint rank = ((z & 1u) << 3u) | ((y & 1u) << 2u) | (z & 2u) | (y >> 1u);
+    return (float((rank + (h >> 4u)) & 15u) + float(h >> 8u) * (1.0 / 16777216.0)) * (1.0 / 16.0);
 }
 
 // Exact per-section vanilla-terrain readiness test for the DH/Voxy hand-off. The mask is serialized
@@ -207,9 +225,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             primCoverage = 1.0;
         }
         bool glint = instanceKind == ENTITY_BIT && (epr.flags & PRIM_GLINT) != 0u;
-        uint salt = pid * 1664525u
-                ^ (InstanceID() & IDX_MASK) * 1013904223u
-                ^ asuint(RayTCurrent());
         if (glint) {
             // 26.x glint textures carry NO alpha channel (the armour glint is a plain grayscale map,
             // so texel.a is 1.0 everywhere and vanilla's "discard alpha < 0.1" never fires). The
@@ -237,7 +252,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             }
             if (armourOpaque) {
                 float glintCoverage = clamp(texel.a * max(max(texel.r, texel.g), texel.b), 0.0, 1.0);
-                if (alphaDitherThreshold(salt) >= glintCoverage) {
+                if (alphaDitherThreshold(pid) >= glintCoverage) {
                     IgnoreHit();
                 }
             } else {
@@ -248,11 +263,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             // resource pack's rain sprite did not advertise stochastic alpha: rejected samples see the
             // scene behind the streak, accepted samples get a tiny refractive droplet highlight in
             // raygen, so rain reads as translucent water instead of opaque blue bars.
-            if (alphaDitherThreshold(salt) >= clamp(texel.a * primCoverage, 0.0, 1.0)) {
+            if (alphaDitherThreshold(pid) >= clamp(texel.a * primCoverage, 0.0, 1.0)) {
                 IgnoreHit();
             }
         } else if (stochasticAlpha) {
-            if (alphaDitherThreshold(salt) >= clamp(texel.a * primCoverage, 0.0, 1.0)) {
+            if (alphaDitherThreshold(pid) >= clamp(texel.a * primCoverage, 0.0, 1.0)) {
                 IgnoreHit();
             }
         } else if (texel.a * primCoverage < ENTITY_ALPHA_CUTOFF) {
