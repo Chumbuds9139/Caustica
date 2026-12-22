@@ -2777,6 +2777,7 @@ public final class RtComposite {
      * in {@code RtEntityCollector.itemSpriteEmission}, so the analytic light matches the colour the
      * captured item geometry already suggests. */
     private static final float[] TINT_SOUL = {0.35f, 0.85f, 1.0f};        // soul torch / lantern / campfire
+    private static final float[] TINT_COPPER = {0.55f, 1.0f, 0.50f};      // copper torch / lantern, green flame
     private static final float[] TINT_REDSTONE = {1.0f, 0.25f, 0.15f};    // redstone torch
     private static final float[] TINT_AQUA = {0.65f, 0.90f, 1.0f};        // sea lantern
     private static final float[] TINT_PICKLE = {0.75f, 0.95f, 0.55f};     // sea pickle
@@ -2878,6 +2879,9 @@ public final class RtComposite {
         }
         if (path.contains("redstone_torch")) {
             return TINT_REDSTONE;
+        }
+        if (path.contains("copper_torch") || path.contains("copper_lantern")) {
+            return TINT_COPPER;
         }
         if (path.contains("sea_lantern")) {
             return TINT_AQUA;

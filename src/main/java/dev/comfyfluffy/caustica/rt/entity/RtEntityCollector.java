@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadView;
 import net.fabricmc.fabric.api.client.renderer.v1.sprite.FabricTextureAtlas;
 import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhase;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.TextRenderable;
@@ -1473,10 +1474,17 @@ public final class RtEntityCollector implements SubmitNodeCollector {
      * explicit per-primitive emission value and the shader's fallback dynamic emission strength.
      */
     private static float itemSpriteEmission(TextureAtlasSprite sprite) {
-        if (sprite == null) {
-            return 0.0f;
-        }
-        String path = sprite.contents().name().getPath();
+        return sprite == null ? 0.0f
+                : ITEM_SPRITE_LEVELS.computeIfAbsent(sprite.contents().name(), RtEntityCollector::itemSpriteLevel) / 15.0f;
+    }
+
+    private static final java.util.Map<Identifier, Integer> ITEM_SPRITE_LEVELS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Package-private for the test. */
+    static int itemSpriteLevel(Identifier name) {
+        String path = name.getPath();
+        if (path.contains("torchflower") || path.contains("spawn_egg")) return 0;
         int level = 0;
         if (path.contains("lava")) level = 15;
         else if (path.contains("soul_torch") || path.contains("soul_lantern")) level = 10;
@@ -1490,7 +1498,14 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         else if (path.contains("sea_pickle")) level = 6;
         else if (path.contains("magma")) level = 3;
         else if (path.contains("blaze_rod")) level = 10;
-        return level > 0 ? level / 15.0f : 0.0f;
+        if (level > 0) {
+            // A sprite named after a block follows that block: a torchflower is no torch, a redstone lamp in the
+            // hand is off, and a redstone torch gives 7, not 14.
+            Identifier block = name.withPath(path.substring(path.lastIndexOf('/') + 1));
+            level = BuiltInRegistries.BLOCK.getOptional(block)
+                    .map(found -> found.defaultBlockState().getLightEmission()).orElse(level);
+        }
+        return level;
     }
 
     /** Collapse Fabric's per-vertex colour into the flat per-primitive tint stored by the RT layout. */
