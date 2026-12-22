@@ -71,15 +71,20 @@ final class RtLightCollector {
      * record stores the axes in.
      */
     private static final float INVISIBLE_LIGHT_HALF = 0.25f;
-    /**
-     * Per-face radiance at level 15, before the block-emissive slider (default 2.0). A one-sided cube
-     * shows 1 to sqrt(3) faces' worth of area, 1.5 on average, so at default settings its power is
-     * 0.8 x 0.25 x 1.5 x 2.0 = 0.6: the held-item light's calibration (RtComposite.HAND_LIGHT_POWER at the
-     * default held-item slider of 1.0), so a placed light block reads like the same block held in hand.
-     */
-    private static final float INVISIBLE_LIGHT_LE = 0.8f;
+    /** A level-15 light block gives what the same block gives in the hand (RtComposite.HAND_LIGHT_POWER). */
+    private static final float INVISIBLE_LIGHT_POWER = 0.6f;
     /** The held light block's tint (RtComposite.TINT_DEFAULT), for the same reason. */
-    private static final float INVISIBLE_LIGHT_R = 1.0f, INVISIBLE_LIGHT_G = 0.75f, INVISIBLE_LIGHT_B = 0.55f;
+    private static final float[] INVISIBLE_LIGHT_TINT = {1.0f, 0.75f, 0.55f};
+
+    /**
+     * Blocks that give block light but have no glowing face to list: chests and conduits are drawn as block
+     * entities, the end portal is a plane of stars. They get a cube like the light block's, just outside the
+     * block so its own geometry does not shadow it. The kind picks the tint.
+     */
+    static final int GLOW_LIGHT_BLOCK = 0, GLOW_OTHER = 1, GLOW_ENDER = 2, GLOW_CONDUIT = 3, GLOW_END = 4;
+    private static final float GLOW_BOX_HALF = 33.0f / 64.0f; // exact at half precision
+    private static final float[][] GLOW_TINT = {INVISIBLE_LIGHT_TINT, {1.0f, 0.85f, 0.70f}, {0.35f, 1.0f, 0.80f},
+            {0.65f, 0.90f, 1.0f}, {0.60f, 0.65f, 1.0f}};
 
     private static final int PRIM_FLOATS = 12; // TerrainPrim lanes per triangle
     private static final int PRIM_FLAGS_LANE = 9;
@@ -93,8 +98,8 @@ final class RtLightCollector {
      * vanilla's torch came to 0.037, its redstone lamp to 0.33, a froglight to 4.7.
      */
     static final float LAMP_POWER = 0.4f;
-    /** Keeps a block with hardly any glowing texel from turning them into searing points. */
-    static final float LAMP_MAX_GAIN = 64.0f;
+    /** Only keeps the listed radiance finite: the block's total never passes {@link #LAMP_POWER}. */
+    static final float LAMP_MAX_GAIN = 1.0e4f;
 
     /**
      * How much stronger the light cast by a block must be to reach {@link #LAMP_POWER} for its light level.
@@ -350,15 +355,13 @@ final class RtLightCollector {
         }
     }
 
-    /** Packs a light block for {@link #appendInvisibleLights}: section-local position and its light level. */
-    static int packInvisibleLight(int lx, int ly, int lz, int level) {
-        return lx | (ly << 4) | (lz << 8) | (level << 12);
+    /** Packs a light for {@link #appendInvisibleLights}: section-local position, light level and GLOW_ kind. */
+    static int packInvisibleLight(int lx, int ly, int lz, int level, int kind) {
+        return lx | (ly << 4) | (lz << 8) | (level << 12) | (kind << 16);
     }
 
     /** Append the stand-in lights of a section's light blocks (see {@link #INVISIBLE_LIGHT_HALF}). */
     static void appendInvisibleLights(FloatArrayList out, IntArrayList blocks) {
-        float h = INVISIBLE_LIGHT_HALF;
-        float area = 4.0f * h * h; // 4 * |halfU x halfV|, exactly what the shader derives from the axes
         float[] n = new float[3];
         float[] u = new float[3];
         float[] w = new float[3];
@@ -368,7 +371,14 @@ final class RtLightCollector {
             if (level <= 0) {
                 continue;
             }
-            float le = INVISIBLE_LIGHT_LE * level / 15.0f;
+            int kind = packed >>> 16;
+            float[] tint = GLOW_TINT[kind];
+            float h = kind == GLOW_LIGHT_BLOCK ? INVISIBLE_LIGHT_HALF : GLOW_BOX_HALF;
+            float area = 4.0f * h * h; // 4 * |halfU x halfV|, exactly what the shader derives from the axes
+            float power = kind == GLOW_LIGHT_BLOCK ? INVISIBLE_LIGHT_POWER
+                    : LAMP_POWER / (0.2126f * tint[0] + 0.7152f * tint[1] + 0.0722f * tint[2]);
+            // Seen from an average direction the cube shows a quarter of its six faces.
+            float le = power * level / 15.0f / (6.0f * area * 0.25f);
             float cx = (packed & 15) + 0.5f;
             float cy = ((packed >>> 4) & 15) + 0.5f;
             float cz = ((packed >>> 8) & 15) + 0.5f;
@@ -385,7 +395,7 @@ final class RtLightCollector {
                             n[0], n[1], n[2], 0,
                             u[0], u[1], u[2], 0.0f,
                             w[0], w[1], w[2], 0.0f,
-                            le * INVISIBLE_LIGHT_R, le * INVISIBLE_LIGHT_G, le * INVISIBLE_LIGHT_B, 0.0f);
+                            le * tint[0], le * tint[1], le * tint[2], 0.0f);
                 }
             }
         }

@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.material;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.mixin.SpriteContentsAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -8,6 +10,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
@@ -25,18 +28,22 @@ public final class RtEmissionSemantics {
     private static final int VARIANT_PROBES = 8;
 
     private final Map<TextureAtlasSprite, Integer> maxStateLight;
+    private final Map<TextureAtlasSprite, Float> references;
     private final int emittingStates;
     private final int failedStates;
 
     private RtEmissionSemantics(Map<TextureAtlasSprite, Integer> maxStateLight,
-                                int emittingStates, int failedStates) {
+                                Map<TextureAtlasSprite, Float> references, int emittingStates, int failedStates) {
         this.maxStateLight = maxStateLight;
+        this.references = references;
         this.emittingStates = emittingStates;
         this.failedStates = failedStates;
     }
 
     public static RtEmissionSemantics analyze() {
         IdentityHashMap<TextureAtlasSprite, Integer> sprites = new IdentityHashMap<>();
+        Map<TextureAtlasSprite, Float> peaks = new IdentityHashMap<>();
+        Map<TextureAtlasSprite, Float> references = new IdentityHashMap<>();
         int states = 0;
         int failures = 0;
         for (Block block : BuiltInRegistries.BLOCK) {
@@ -45,7 +52,16 @@ public final class RtEmissionSemantics {
                 if (light <= 0 || state.getRenderShape() != RenderShape.MODEL) continue;
                 states++;
                 try {
-                    collectState(state, light, sprites);
+                    IdentityHashMap<TextureAtlasSprite, Integer> own = new IdentityHashMap<>();
+                    collectState(state, light, own);
+                    float peak = 0.0f;
+                    for (TextureAtlasSprite sprite : own.keySet()) {
+                        sprites.merge(sprite, light, Math::max);
+                        peak = Math.max(peak, peaks.computeIfAbsent(sprite, RtEmissionSemantics::peak));
+                    }
+                    for (TextureAtlasSprite sprite : own.keySet()) {
+                        references.merge(sprite, RtEmissionHeuristic.reference(peak), Math::max);
+                    }
                 } catch (Throwable throwable) {
                     failures++;
                     CausticaMod.LOGGER.debug("Could not analyze emissive material sprites for {}", state, throwable);
@@ -55,11 +71,31 @@ public final class RtEmissionSemantics {
         Map<TextureAtlasSprite, Integer> frozen = Collections.unmodifiableMap(new IdentityHashMap<>(sprites));
         CausticaMod.LOGGER.info("RT emission semantics: emittingStates={}, sprites={}, failedStates={}",
                 states, frozen.size(), failures);
-        return new RtEmissionSemantics(frozen, states, failures);
+        return new RtEmissionSemantics(frozen, references, states, failures);
     }
 
     public boolean permits(TextureAtlasSprite sprite) {
         return maxStateLight.containsKey(sprite);
+    }
+
+    /** Luminance that counts as fully bright on this sprite (RtEmissionHeuristic.reference). */
+    float reference(TextureAtlasSprite sprite) {
+        return references.getOrDefault(sprite, 1.0f);
+    }
+
+    /** Linear luminance of the brightest visible texel over all frames of the sprite. */
+    private static float peak(TextureAtlasSprite sprite) {
+        NativeImage image = ((SpriteContentsAccessor) sprite.contents()).caustica$originalImage();
+        float peak = 0.0f;
+        for (int y = 0; image != null && y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int pixel = image.getPixel(x, y);
+                peak = RtEmissionHeuristic.peak(peak, RtMaterialTextureData.srgbToLinear(ARGB.red(pixel)),
+                        RtMaterialTextureData.srgbToLinear(ARGB.green(pixel)),
+                        RtMaterialTextureData.srgbToLinear(ARGB.blue(pixel)), ARGB.alpha(pixel) / 255.0f);
+            }
+        }
+        return peak;
     }
 
     public int maxStateLight(TextureAtlasSprite sprite) {

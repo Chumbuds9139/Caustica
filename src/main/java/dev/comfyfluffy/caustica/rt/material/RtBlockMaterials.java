@@ -80,6 +80,7 @@ public final class RtBlockMaterials {
         int y;
         RtMaterialDesc.EmissionSummary emissionSummary = RtMaterialDesc.EmissionSummary.NONE;
         RtEmissionGrid emissionGrid;
+        float emissionReference = 1.0f;
 
         Candidate(TextureAtlasSprite sprite, Identifier name, Identifier albedoLocation, int features,
                   Identifier specLocation, Identifier normalLocation, int width, int height) {
@@ -171,7 +172,9 @@ public final class RtBlockMaterials {
                 int width = sprite.contents().width();
                 int height = sprite.contents().height();
                 largest = Math.max(largest, Math.max(width, height) + 2 * GUTTER);
-                authored.add(new Candidate(sprite, name, null, features, spec, normal, width, height));
+                Candidate candidate = new Candidate(sprite, name, null, features, spec, normal, width, height);
+                candidate.emissionReference = emissionSemantics.reference(sprite);
+                authored.add(candidate);
             }
         }
         Map<Identifier, Integer> resourceFeatures = discoverEntityMaterialResources(sprites, overrides);
@@ -418,7 +421,8 @@ public final class RtBlockMaterials {
             }
             boolean heuristic = (candidate.features & RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION) != 0;
             if (heuristic) {
-                RtEmissionHeuristic.Result emission = RtEmissionHeuristic.compile(linearAlbedo);
+                RtEmissionHeuristic.Result emission = RtEmissionHeuristic.compile(linearAlbedo,
+                        candidate.emissionReference);
                 float[] mask = emission.mask();
                 for (int pixel = 0; pixel < mask.length; pixel++) {
                     surface0[pixel * 4 + 2] = mask[pixel];

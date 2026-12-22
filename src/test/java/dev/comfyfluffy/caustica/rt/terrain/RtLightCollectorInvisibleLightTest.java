@@ -13,8 +13,8 @@ final class RtLightCollectorInvisibleLightTest {
     @Test
     void lightBlockBecomesAnOutwardCubeOfSixLights() {
         IntArrayList blocks = new IntArrayList();
-        blocks.add(RtLightCollector.packInvisibleLight(3, 4, 5, 15));
-        blocks.add(RtLightCollector.packInvisibleLight(9, 9, 9, 0)); // level 0 gives no light
+        blocks.add(RtLightCollector.packInvisibleLight(3, 4, 5, 15, RtLightCollector.GLOW_LIGHT_BLOCK));
+        blocks.add(RtLightCollector.packInvisibleLight(9, 9, 9, 0, RtLightCollector.GLOW_LIGHT_BLOCK)); // level 0 gives no light
         FloatArrayList out = new FloatArrayList();
 
         RtLightCollector.appendInvisibleLights(out, blocks);
@@ -53,11 +53,31 @@ final class RtLightCollectorInvisibleLightTest {
         FloatArrayList full = new FloatArrayList();
         FloatArrayList low = new FloatArrayList();
         IntArrayList one = new IntArrayList();
-        one.add(RtLightCollector.packInvisibleLight(0, 0, 0, 15));
+        one.add(RtLightCollector.packInvisibleLight(0, 0, 0, 15, RtLightCollector.GLOW_LIGHT_BLOCK));
         RtLightCollector.appendInvisibleLights(full, one);
-        one.set(0, RtLightCollector.packInvisibleLight(15, 15, 15, 5));
+        one.set(0, RtLightCollector.packInvisibleLight(15, 15, 15, 5, RtLightCollector.GLOW_LIGHT_BLOCK));
         RtLightCollector.appendInvisibleLights(low, one);
         assertEquals(full.getFloat(16) * 5.0f / 15.0f, low.getFloat(16), 1.0e-6f);
         assertEquals(15.5f - 0.25f, low.getFloat(0), 0.0f); // first face is -X of block (15,15,15)
+    }
+
+    /** A chest or conduit casts the light of its level whatever its tint, from just outside the block. */
+    @Test
+    void glowBoxReachesItsLevel() {
+        for (int kind : new int[]{RtLightCollector.GLOW_OTHER, RtLightCollector.GLOW_ENDER,
+                RtLightCollector.GLOW_CONDUIT, RtLightCollector.GLOW_END}) {
+            FloatArrayList out = new FloatArrayList();
+            IntArrayList one = new IntArrayList();
+            one.add(RtLightCollector.packInvisibleLight(1, 2, 3, 7, kind));
+            RtLightCollector.appendInvisibleLights(out, one);
+            assertEquals(6 * STRIDE, out.size());
+            float power = 0.0f;
+            for (int b = 0; b < out.size(); b += STRIDE) {
+                power += (0.2126f * out.getFloat(b + 16) + 0.7152f * out.getFloat(b + 17)
+                        + 0.0722f * out.getFloat(b + 18)) * out.getFloat(b + 3) / 4;
+            }
+            assertEquals(RtLightCollector.LAMP_POWER * 7 / 15, power, 1.0e-4f);
+            assertTrue(out.getFloat(0) < 1.0f, "outside the block");
+        }
     }
 }

@@ -38,6 +38,8 @@
   the size and brightness of their glowing pixels: a placed torch gave a tenth of what the same torch gives in the hand.
   They now cast at least the light their light level stands for. The flame itself looks the same. New option: Boost Weak
   Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
+- **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
+  area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
 - The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp

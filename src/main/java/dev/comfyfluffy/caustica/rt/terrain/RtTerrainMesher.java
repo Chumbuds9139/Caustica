@@ -261,7 +261,14 @@ final class RtTerrainMesher {
                         // emissive": lava is INVISIBLE with emission 15 and already emits from its surface.
                         if (state.is(Blocks.LIGHT)) {
                             mesh.invisibleLights.add(RtLightCollector.packInvisibleLight(lx, ly, lz,
-                                    state.getLightEmission()));
+                                    state.getLightEmission(), RtLightCollector.GLOW_LIGHT_BLOCK));
+                        } else if (boostLamps && state.is(Blocks.END_GATEWAY)) {
+                            mesh.invisibleLights.add(RtLightCollector.packInvisibleLight(lx, ly, lz,
+                                    state.getLightEmission(), RtLightCollector.GLOW_END));
+                        } else if (boostLamps && state.is(Blocks.END_PORTAL)) {
+                            // The nine blocks of a portal share its light: level 2 each.
+                            mesh.invisibleLights.add(RtLightCollector.packInvisibleLight(lx, ly, lz,
+                                    2, RtLightCollector.GLOW_END));
                         }
                         // The end portal block has no render model in vanilla (the starfield is a
                         // special shader over an invisible block); emit a night-sky-shaded proxy plane
@@ -293,6 +300,12 @@ final class RtTerrainMesher {
                     capture.originZ = lz + (float) offset.z;
                     capture.lampGain = boostLamps && state.getLightEmission() > 0
                             ? lampGain(model, blockEmitter, region, m, state, blockRandom, capture) : 0.0f;
+                    if (boostLamps && state.getLightEmission() > 0 && capture.lampGain == 0.0f) {
+                        mesh.invisibleLights.add(RtLightCollector.packInvisibleLight(lx, ly, lz,
+                                state.getLightEmission(), state.is(Blocks.ENDER_CHEST) ? RtLightCollector.GLOW_ENDER
+                                        : state.is(Blocks.CONDUIT) ? RtLightCollector.GLOW_CONDUIT
+                                        : RtLightCollector.GLOW_OTHER));
+                    }
                     blockRandom.setSeed(state.getSeed(m));
                     model.emitQuads(blockEmitter, region, m, state, blockRandom, capture.cullTest);
                     capture.flushBlock(); // resolve coplanar ties (grass overlay / cross faces), then emit
@@ -308,7 +321,13 @@ final class RtTerrainMesher {
 
     private static volatile LampGains lampGains;
 
-    /** The gain of a lamp's cast light, measured once per state from the whole model, hidden faces included. */
+    /** The smallest nether portal is six blocks and counts as one lamp of its level. */
+    private static final int PORTAL_SHARE = 6;
+
+    /**
+     * The gain of a lamp's cast light, measured once per state from the whole model, hidden faces included.
+     * 0 when the model has no glowing face at all.
+     */
     private static float lampGain(BlockStateModel model, QuadEmitter blockEmitter, BlockAndTintGetter region,
                                   BlockPos pos, BlockState state, RandomSource blockRandom, QuadCapture capture) {
         LampGains cache = lampGains;
@@ -319,7 +338,8 @@ final class RtTerrainMesher {
         if (known == null) {
             blockRandom.setSeed(state.getSeed(pos));
             model.emitQuads(blockEmitter, region, pos, state, blockRandom, direction -> false);
-            known = RtLightCollector.lampGain(capture.pendingPower(), state.getLightEmission());
+            float power = capture.pendingPower() * (state.is(Blocks.NETHER_PORTAL) ? PORTAL_SHARE : 1);
+            known = power > 0.0f ? RtLightCollector.lampGain(power, state.getLightEmission()) : 0.0f;
             capture.discardBlock();
             cache.gains.put(state, known);
         }
@@ -531,8 +551,7 @@ final class RtTerrainMesher {
             float[] v = new float[4];
             for (int i = 0; i < pendingCount; i++) {
                 PendingQuad q = pending.get(i);
-                // Glass never emits, and a portal is a wall of light of its own.
-                if (q.translucent || q.portal != PORTAL_NONE) {
+                if (q.translucent) { // glass never emits
                     continue;
                 }
                 for (int k = 0; k < 4; k++) {
