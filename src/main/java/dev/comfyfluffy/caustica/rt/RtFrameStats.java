@@ -100,7 +100,7 @@ public final class RtFrameStats {
                     "gpu.display"
             },
             new String[] {"sectionsSnapshotted", "sectionCopies", "terrainBuildsCompleted",
-                    "terrainMaterialEpochRejects", "terrainStaleGroupResults",
+                    "terrainMaterialEpochRejects", "terrainStaleGroupResults", "terrainOvertakenBuildsShown",
                     "terrainTableIntegrityFaults", "entitiesCaptured", "blockEntitiesCaptured",
                     "particlesCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
                     "entityRigidFitFailures", "vmaBufferCreates",

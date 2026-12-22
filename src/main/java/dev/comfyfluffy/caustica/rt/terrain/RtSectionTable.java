@@ -146,8 +146,15 @@ final class RtSectionTable {
         return slot;
     }
 
-    void removePublished(Long2ObjectOpenHashMap<SectionGeom> resident,
-                         LongOpenHashSet published, SectionGeom geom) {
+    /**
+     * Take a section out of the scene.
+     *
+     * @return the slot this gave back, or -1 if the section owned none. Whatever else is kept by slot (its
+     *         lamps, for one) goes with it. Do not ask {@code resident} instead: a section that left the
+     *         window or turned out empty is taken out of there before it gets here.
+     */
+    int removePublished(Long2ObjectOpenHashMap<SectionGeom> resident,
+                        LongOpenHashSet published, SectionGeom geom) {
         SectionGeom current = resident.get(geom.key);
         if (current == geom) {
             resident.remove(geom.key);
@@ -177,12 +184,14 @@ final class RtSectionTable {
             instanceList.remove(lastIndex);
             geom.instanceIndex = -1;
         }
-        if (geom.slot >= 0) {
-            slots.set(geom.slot, null);
-            freeSlots.add(geom.slot);
-            pendingClears.add(geom.slot);
+        int released = geom.slot;
+        if (released >= 0) {
+            slots.set(released, null);
+            freeSlots.add(released);
+            pendingClears.add(released);
             geom.slot = -1;
         }
+        return released;
     }
 
     /**
