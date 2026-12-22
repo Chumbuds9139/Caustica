@@ -38,6 +38,7 @@
   block). Those highlights are now dimmer and less noisy.
 - **SHaRC light no longer depends on whether a lamp is on screen.** With SHaRC on, bounced light got
   brighter while you looked at the lamp that causes it, or while you had night vision.
+- **Lamps no longer go dark behind raindrops.**
 - **Beacon beams and end gateways show in the ray-traced world.** Neither was drawn before, because both
   render off screen in vanilla. Beams glow at full brightness, as in vanilla, and end gateways show the
   end portal's starfield.
