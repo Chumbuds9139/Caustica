@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.accel;
 
+import dev.comfyfluffy.caustica.rt.entity.RtEntities;
 import dev.comfyfluffy.caustica.CausticaMod;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -58,6 +59,7 @@ import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_COPY_ACCELERATION_STR
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_OPAQUE_BIT_KHR;
+import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_TYPE_INSTANCES_KHR;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -1064,11 +1066,24 @@ public final class RtAccel {
                 "frame TLAS " + count + " instances");
     }
 
+    /** F8 performance-test rows, never settings: leave out everything but terrain / make cutout texels solid. */
+    public static volatile boolean probeTerrainOnly;
+    public static volatile boolean probeSolidCutouts;
+
+    /** Whether a custom index is a mob, block entity, particle or hand. Distant Horizons sets both bits. */
+    private static boolean isEntityInstance(int customIndex) {
+        int kind = customIndex & (RtEntities.ENTITY_BIT | RtEntities.PARTICLE_BIT);
+        return kind == RtEntities.ENTITY_BIT || kind == RtEntities.PARTICLE_BIT;
+    }
+
     // Wrap the mapped Vulkan array in LWJGL structs so its generated accessors own the native ABI/bitfields.
     private static void writeTlasInstances(List<Instance> instances, long mapped, int firstInstance,
                                            TlasAudit audit) {
         VkAccelerationStructureInstanceKHR.Buffer records = VkAccelerationStructureInstanceKHR.create(
                 mapped + (long) firstInstance * VkAccelerationStructureInstanceKHR.SIZEOF, instances.size());
+        boolean terrainOnly = probeTerrainOnly;
+        int flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR
+                | (probeSolidCutouts ? VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR : 0);
         for (int i = 0, count = instances.size(); i < count; i++) {
             Instance instance = instances.get(i);
             VkAccelerationStructureInstanceKHR record = records.get(i);
@@ -1082,11 +1097,14 @@ public final class RtAccel {
                 reference = 0L;
                 mask = 0;
             }
+            if (terrainOnly && isEntityInstance(instance.customIndex())) {
+                mask = 0;
+            }
             record.transform().matrix().put(transform);
             record.instanceCustomIndex(instance.customIndex())
                     .mask(mask)
                     .instanceShaderBindingTableRecordOffset(instance.sbtRecordOffset())
-                    .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR)
+                    .flags(flags)
                     .accelerationStructureReference(reference);
         }
     }

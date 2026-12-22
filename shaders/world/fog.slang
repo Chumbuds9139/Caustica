@@ -300,13 +300,10 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     float visibleFrom = FOG_LAMP_MIN_SHARE * pathLuminance;
     float added = luminance(weight * scatter);
     uint cullMask = gv_secondaryCull;
-    if (added < visibleFrom && !worldFeature(push, FEATURE_PROBE_ALL_FOG_LAMP_RAYS)) {
+    if (added < visibleFrom) {
         float chance = added / visibleFrom;
         if (rndf(seed) < chance) {
             scatter /= chance;
-        } else if (worldFeature(push, FEATURE_PROBE_EMPTY_FOG_LAMP_RAYS)) {
-            scatter = float3(0.0, 0.0, 0.0);
-            cullMask = 0u;
         } else {
             return float3(0.0, 0.0, 0.0);
         }
@@ -316,7 +313,7 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     }
     // Stop just short of the emitter's own face, exactly like shadeReservoir does for the receiver: a
     // blocked sample has no cone to draw.
-    if (cullMask != 0u && (payload.flags & PAYLOAD_VIEWMODEL) != 0u) {
+    if ((payload.flags & PAYLOAD_VIEWMODEL) != 0u) {
         cullMask = CULL_VIEWMODEL_SHADOW; // as visibility() picks it
     }
     VisibilityResult shadow = visibilityCulled(sp, wi, max(dist * 0.999, 1.0e-3), cullMask);
