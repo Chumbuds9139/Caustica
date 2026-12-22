@@ -169,6 +169,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
     // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
     // would be a double-counted firefly. Reset true on every specular/water bounce, false on a diffuse one.
     bool showCelestial = seg.showCelestial;
+    // Whether the previous vertex's RIS already sampled the block emitters this ray can hit, so a listed
+    // emitter it lands on must not add its emission again. True after a diffuse bounce and after a specular
+    // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA); false for camera rays, water and
+    // glass, and tighter lobes, whose emitter reflections come from the traced ray alone.
+    bool emittersSampled = !seg.showCelestial;
     // FEATURE_SIMPLE_ROUGH_REFLECTION_SKY (a video option, on by default): once the path has scattered off
     // a diffuse or rough lobe, its later specular rays take the cheap sky/cloud/fog tier, because the lobe
     // has already blurred away the detail the full tier resolves. Off, mediaFull below is showCelestial.
@@ -453,6 +458,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 pendingHitChannel = 2;
             }
             showCelestial = true; // specular interface: the continuation ray may see the sun/moon disc
+            emittersSampled = false;
             if (bounce >= rrStart) {
                 float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
                 if (rndf(seed) > q) {
@@ -639,6 +645,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             rd = cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
             showCelestial = false; // diffuse receiver: direct sun/moon was handled by NEE above
+            emittersSampled = true;
             scatteredRough = true;
             continue;
         }
@@ -648,6 +655,10 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // warm the cache, so capture the accumulated path radiance before the first local term lands.
         // localAdded / throughput below recovers a path-independent environment estimate.
         float3 surfaceLightBaseline = L;
+        // What this vertex adds to L that a cache entry must not hold (see the update block below):
+        // sharcNotSurface is no light of this surface at all, sharcListedEmission belongs to the arriving ray.
+        float3 sharcNotSurface = float3(0.0, 0.0, 0.0);
+        float3 sharcListedEmission = float3(0.0, 0.0, 0.0);
         // Boat interior fix: detect dynamic entity (boat, minecart) early for two-sided lighting
         bool isDynamicEntityEarly = payloadDynamicEntity();
         // LabPBR SSS strength (0 when the material has none, or when the player turned SSS off:
@@ -682,11 +693,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // Without this, a torch placed near the portal showed up as a specular glint (F0) and a
         // diffuse wash over the starfield, and the bounce could even carry that light back into
         // the scene. The emitter gate mirrors the regular emission term below: a portal that RIS
-        // samples as a light source is not double-counted on diffuse continuations.
+        // samples as a light source is not double-counted on continuations RIS already covered.
         if ((payload.flags & PAYLOAD_END_PORTAL_UNLIT) != 0u) {
             float emission = payloadEmission();
             bool gateEmitter = risOn && payloadEmitterInList();
-            if (emission > 0.0 && (!gateEmitter || showCelestial)) {
+            if (emission > 0.0 && (!gateEmitter || !emittersSampled)) {
                 float emissionScale = isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x;
                 float3 emissive = throughput * albedo * emission * max(emissionScale, 0.0);
                 L += emissive;
@@ -725,6 +736,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             float3 sharcCached;
             float sharcSamples;
             if (sharcQuery(worldPush, hitPos, n, sharcCached, sharcSamples)) {
+                // Entries leave out the emission of listed emitters: RIS at the previous vertex already
+                // sampled it for almost every ray that gets here. Add it back for the rest.
+                if (!emittersSampled && risOn && payloadEmitterInList()) {
+                    sharcCached += albedo * payloadEmission()
+                            * max(isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x, 0.0);
+                }
                 gv_sharcDbgHit = 1u;
                 gv_sharcDbgCount = max(gv_sharcDbgCount, sharcSamples);
                 float3 sharcGi = throughput * sharcCached * worldPush.sharcParams.y;
@@ -741,10 +758,10 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
 
         // Emissive surfaces (lava, glowstone, torches, ...) add radiance directly, colored by albedo.
         // RIS emitter NEE: the direct-hit emission term is gated only for emitters RIS actually samples
-        // (payload emitter-in-list bit) — and then only off diffuse continuation rays (showCelestial
-        // false), which the previous vertex's RIS already accounted for; the primary ray and
-        // specular/dielectric bounces (showCelestial true) still add it, since no emitter NEE happened
-        // along those. Emitters NOT in the light buffer (sparse/sub-threshold footprints, entities) are
+        // (payload emitter-in-list bit) — and then only off continuation rays the previous vertex's RIS
+        // already accounted for (emittersSampled: diffuse bounces, and specular ones off a rough lobe); the
+        // primary ray, dielectric bounces and tight specular lobes still add it, since no emitter NEE
+        // happened along those. Emitters NOT in the light buffer (sparse/sub-threshold footprints, entities) are
         // never NEE-sampled, so they always gather — bit-identical to the no-NEE path, no energy lost.
         // Emission is the material HDR baseline (EMISSIVE_STRENGTH * JSON override, baked in Java).
         // Apply the runtime global scale here so terrain blocks and dynamic entities can be adjusted
@@ -754,10 +771,13 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
         bool gateEmitter = risOn && payloadEmitterInList();
-        if (emission > 0.0 && (!gateEmitter || showCelestial)) {
+        if (emission > 0.0 && (!gateEmitter || !emittersSampled)) {
             float emissionScale = isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x;
             float3 emissive = throughput * albedo * emission * max(emissionScale, 0.0);
             L += emissive;
+            if (gateEmitter) {
+                sharcListedEmission = emissive;
+            }
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
             if (channel == 2) {
@@ -854,7 +874,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         float3 specialIrr = handLightIrradiance(p, hitPos, n, isDynamicEntityEarly)
                 + lightningIrradiance(p, hitPos, n, isDynamicEntityEarly);
         if (showCelestial && worldPush.nightVision.w > 0.0) {
-            specialIrr += nightVisionIrradiance(p, n, seed);
+            float3 nightFill = nightVisionIrradiance(p, n, seed);
+            specialIrr += nightFill;
+            sharcNotSurface += throughput * diffAlb * INV_PI * nightFill;
         }
         if (max(specialIrr.x, max(specialIrr.y, specialIrr.z)) > 0.0) {
             float3 specialNee = throughput * diffAlb * INV_PI * specialIrr;
@@ -908,6 +930,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                             r.pos, r.lnrm, r.le, r.area) * estimatorScale;
                     fogE *= fogSegThroughput;
                     L += fogE;
+                    sharcNotSurface += fogE;
                     if (channel == 2) {
                         Lspec += fogE;
                     } else {
@@ -989,14 +1012,21 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // light + SSS), demodulated by the path throughput. That light is also back-propagated into
         // the previous vertices' entries, so each entry converges toward the full outgoing radiance
         // of its surface — the direct-plus-indirect quantity the query above replaces a vertex with.
+        //
+        // Terms that depend on how this path arrived stay out, or an entry would hold them whenever the
+        // camera happened to look at the surface: the fog between the previous vertex and here, night
+        // vision's fill, and a listed emitter's own emission, which RIS at the querying path's previous
+        // vertex has already sampled. The earlier vertices do get that emission: it was only added at all
+        // when no RIS had covered it.
         if (sharcUpdatePath && !exactSpecular) {
-            float3 localAdded = L - surfaceLightBaseline;
+            float3 localAdded = L - surfaceLightBaseline - sharcNotSurface;
             if (max(throughput.r, max(throughput.g, throughput.b)) > 1.0e-3
                     && !any(isnan(localAdded)) && !any(isinf(localAdded))) {
                 float3 localOut = localAdded / throughput;
                 sharcPropagateToPath(worldPush, sharcState, hitPos, localOut, throughput);
                 uint sharcIndex;
-                if (sharcWrite(worldPush, hitPos, n, localOut, sharcIndex)) {
+                float3 ownOut = max(localOut - sharcListedEmission / throughput, 0.0);
+                if (sharcWrite(worldPush, hitPos, n, ownOut, sharcIndex)) {
                     sharcRegisterPathVertex(sharcState, sharcIndex, hitPos, throughput);
                 }
             }
@@ -1037,6 +1067,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             ro = p;
             rd = l;
             showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
+            emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA; // RIS above carried this lobe's emitters
             if (rough > MIRROR_MEDIA_MAX_ALPHA) {
                 scatteredRough = true; // a lobe this wide blurs the sky's detail away (see simpleRoughSky)
             }
@@ -1054,6 +1085,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                              : cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
             showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
+            emittersSampled = true;
             scatteredRough = true;
             if (channel == 0) {
                 channel = 1;
