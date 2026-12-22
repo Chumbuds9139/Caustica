@@ -11,6 +11,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -20,6 +21,13 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 final class RtSectionTable {
     private static final int SECTION_ENTRY_BYTES = 40;
+    private static final int SECTION_ENTRY_LONGS = SECTION_ENTRY_BYTES / Long.BYTES;
+    /**
+     * Every slot's entry. The generations live in video memory, where the CPU should only write, so each new
+     * one is filled from here rather than from the one before it.
+     */
+    private long[] entries = new long[0];
+    private boolean generationStale;
     RtBuffer buffer;
     int capacity;
     int nextSlot;
@@ -34,8 +42,6 @@ final class RtSectionTable {
     final ArrayList<RtAccel.Instance> instanceList = new ArrayList<>();
     private final ConcurrentLinkedQueue<Generation> recycledGenerations = new ConcurrentLinkedQueue<>();
     List<RtAccel.Instance> instances;
-    private long dirtyStart = Long.MAX_VALUE;
-    private long dirtyEnd;
 
     long address() {
         return buffer.deviceAddress;
@@ -71,17 +77,10 @@ final class RtSectionTable {
             newCapacity <<= 1;
         }
         Generation writable = acquireGeneration(ctx, newCapacity);
-        RtBuffer newTable = writable.buffer;
-        newCapacity = writable.capacity;
         Generation oldGeneration = buffer == null ? null : new Generation(buffer, capacity);
-        int oldCapacity = capacity;
-        buffer = newTable;
-        capacity = newCapacity;
-        if (oldGeneration != null && oldCapacity > 0) {
-            MemoryUtil.memCopy(oldGeneration.buffer.mapped, newTable.mapped,
-                    (long) oldCapacity * SECTION_ENTRY_BYTES);
-            markDirty(0L, (long) oldCapacity * SECTION_ENTRY_BYTES);
-        }
+        buffer = writable.buffer;
+        capacity = writable.capacity;
+        generationStale = true;
         return oldGeneration;
     }
 
@@ -97,13 +96,18 @@ final class RtSectionTable {
         }
     }
 
-    Generation detachGeneration() {
-        if (buffer == null) {
-            return null;
-        }
-        Generation generation = new Generation(buffer, capacity);
+    /** Forget every section. Returns the generation the last frames may still be reading, or null. */
+    Generation reset() {
+        Generation generation = buffer == null ? null : new Generation(buffer, capacity);
         buffer = null;
         capacity = 0;
+        generationStale = false;
+        nextSlot = 0;
+        freeSlots.clear();
+        pendingClears.clear();
+        slots.clear();
+        instanceList.clear();
+        instances = null;
         return generation;
     }
 
@@ -128,7 +132,7 @@ final class RtSectionTable {
             ctx.gpuExecutor().retireUnpublished(generation.buffer::destroy);
         }
         int storage = org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        RtBuffer buffer = ctx.createBuffer((long) minCapacity * SECTION_ENTRY_BYTES, storage, true,
+        RtBuffer buffer = ctx.createTableBuffer((long) minCapacity * SECTION_ENTRY_BYTES, storage,
                 "terrain section table " + minCapacity + " slots");
         return new Generation(buffer, minCapacity);
     }
@@ -232,50 +236,60 @@ final class RtSectionTable {
     }
 
     /**
-     * Zero the entries of freed slots in the writable generation. A zero triangle count makes the hit
-     * shaders refuse every index into the slot, so a hit that names it is dropped and reported instead of
-     * reading through the departed section's addresses.
+     * Zero the entries of freed slots. A zero triangle count makes the hit shaders refuse every index into
+     * the slot, so a hit that names it is dropped and reported instead of reading through the departed
+     * section's addresses. Only between {@link #beginWriteGeneration} and {@link #flushWrites}.
      */
     void clearFreedSlots() {
         for (int i = 0; i < pendingClears.size(); i++) {
             int slot = (int) pendingClears.getLong(i);
-            if (slot >= capacity || (slot < slots.size() && slots.get(slot) != null)) {
+            if (slot < slots.size() && slots.get(slot) != null) {
                 continue; // handed on already; its new owner's write stands
             }
-            long offset = (long) slot * SECTION_ENTRY_BYTES;
-            MemoryUtil.memSet(buffer.mapped + offset, 0, SECTION_ENTRY_BYTES);
-            markDirty(offset, SECTION_ENTRY_BYTES);
+            int at = slot * SECTION_ENTRY_LONGS;
+            Arrays.fill(entries, at, at + SECTION_ENTRY_LONGS, 0L);
         }
         pendingClears.clear();
     }
 
+    /** Fill in the entry of the slot {@code geom} owns. Only while a generation is being written, as above. */
     void write(SectionGeom geom) {
-        long offset = (long) geom.slot * SECTION_ENTRY_BYTES;
-        long base = buffer.mapped + offset;
-        MemoryUtil.memPutLong(base, geom.material.deviceAddress);
-        MemoryUtil.memPutLong(base + 8, geom.uvs.deviceAddress);
-        MemoryUtil.memPutInt(base + 16, geom.triBase[0]);
-        MemoryUtil.memPutInt(base + 20, geom.triBase[1]);
-        MemoryUtil.memPutInt(base + 24, geom.triBase[2]);
-        MemoryUtil.memPutInt(base + 28, geom.triBase[3]);
-        MemoryUtil.memPutInt(base + 32, geom.primCount());
-        MemoryUtil.memPutInt(base + 36, 0);
-        markDirty(offset, SECTION_ENTRY_BYTES);
+        write(geom.slot, geom.material.deviceAddress, geom.uvs.deviceAddress, geom.triBase, geom.primCount());
     }
 
-    /** Publish every copy/patch made to the writable generation with one VMA flush. */
+    void write(int slot, long materialAddress, long uvAddress, int[] triBase, int primCount) {
+        int at = slot * SECTION_ENTRY_LONGS;
+        if (at + SECTION_ENTRY_LONGS > entries.length) {
+            entries = Arrays.copyOf(entries, Math.max(at + SECTION_ENTRY_LONGS, entries.length * 2));
+        }
+        entries[at] = materialAddress;
+        entries[at + 1] = uvAddress;
+        entries[at + 2] = ints(triBase[0], triBase[1]);
+        entries[at + 3] = ints(triBase[2], triBase[3]);
+        entries[at + 4] = ints(primCount, 0);
+    }
+
+    /** Two neighbouring 32-bit fields of an entry, the first at the lower address. */
+    private static long ints(int first, int second) {
+        return Integer.toUnsignedLong(first) | (long) second << 32;
+    }
+
+    /** Fill the generation begun by {@link #beginWriteGeneration}: every slot in use, front to back. */
     void flushWrites() {
-        if (dirtyStart == Long.MAX_VALUE) {
+        if (!generationStale) {
             return;
         }
-        buffer.flush(dirtyStart, dirtyEnd - dirtyStart);
-        dirtyStart = Long.MAX_VALUE;
-        dirtyEnd = 0L;
+        generationStale = false;
+        int longs = slotLimit() * SECTION_ENTRY_LONGS;
+        if (longs > 0) {
+            MemoryUtil.memLongBuffer(buffer.mapped, longs).put(entries, 0, longs);
+            buffer.flush(0L, (long) longs * Long.BYTES);
+        }
     }
 
-    private void markDirty(long offset, long length) {
-        dirtyStart = Math.min(dirtyStart, offset);
-        dirtyEnd = Math.max(dirtyEnd, offset + length);
+    /** An entry as the hit shaders would read it, for the tests. */
+    long[] entry(int slot) {
+        return Arrays.copyOfRange(entries, slot * SECTION_ENTRY_LONGS, (slot + 1) * SECTION_ENTRY_LONGS);
     }
 
     RtAccel.Instance instanceFor(SectionGeom geom, int rbx, int rby, int rbz) {

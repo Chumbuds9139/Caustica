@@ -482,9 +482,8 @@ public final class RtEntities {
             while (true) {
                 if (pageIndex == pages.size()) {
                     long capacity = Math.max(MOTION_PAGE_BYTES, size);
-                    pages.add(ctx.createBuffer(capacity,
-                            org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true,
-                            "entity motion arena"));
+                    pages.add(ctx.createTableBuffer(capacity,
+                            org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "entity motion arena"));
                     lastUsedCycles.add(cycle);
                     dirtyEnds.add(0L);
                     RtFrameStats.FRAME.count("vmaBufferCreates", 1);
@@ -1776,7 +1775,7 @@ public final class RtEntities {
         BlockPos p = be.getBlockPos();
         String label = "block entity " + p.getX() + "," + p.getY() + "," + p.getZ();
         long required = Math.addExact(layout.totalBytes, EntityGeometryLayout.REGION_ALIGNMENT - 1L);
-        RtBuffer geometry = allocBuffer(ctx, required, asInput | storage, true, label + " geometry");
+        RtBuffer geometry = allocGeometry(ctx, required, asInput | storage, label + " geometry");
         layout = layout.shifted((-geometry.deviceAddress) & (EntityGeometryLayout.REGION_ALIGNMENT - 1L));
         MemoryUtil.memFloatBuffer(geometry.mapped + layout.positionOffset, capture.verts.size())
                 .put(capture.verts.elements(), 0, capture.verts.size());
@@ -1896,13 +1895,16 @@ public final class RtEntities {
     }
 
     // Vulkan requires buffer size > 0; a few zero-length captures (empty entity mesh, etc.) can otherwise
-    // reach allocBuffer() with minSize == 0.
+    // reach allocGeometry() with minSize == 0.
     private static final long MIN_BUFFER_SIZE = 256;
 
-    /** Allocate one of this frame's ~6-per-entity VMA buffers (mesh/BLAS scratch), counted for RtFrameStats. */
-    private RtBuffer allocBuffer(RtContext ctx, long minSize, int usage, boolean hostVisible, String label) {
+    /**
+     * Allocate a mesh the CPU writes once, front to back, and every hit on it reads. The mapping must not be
+     * read (see {@link RtContext#createTableBuffer}); what a later frame compares with is kept on the CPU.
+     */
+    private RtBuffer allocGeometry(RtContext ctx, long minSize, int usage, String label) {
         RtFrameStats.FRAME.count("vmaBufferCreates", 1);
-        return ctx.createBuffer(Math.max(minSize, MIN_BUFFER_SIZE), usage, hostVisible, label);
+        return ctx.createTableBuffer(Math.max(minSize, MIN_BUFFER_SIZE), usage, label);
     }
 
     private RtBuffer allocAlignedBuffer(RtContext ctx, long minSize, int usage, boolean hostVisible,
@@ -2164,7 +2166,7 @@ public final class RtEntities {
         EntityGeometryLayout layout = EntityGeometryLayout.create(cap.verts.size(), idxCount,
                 cap.uvList.size(), packed.primitives().size());
         long required = Math.addExact(layout.totalBytes, EntityGeometryLayout.REGION_ALIGNMENT - 1L);
-        RtBuffer geometry = allocBuffer(ctx, required, asInput | storage, true, "particle geometry");
+        RtBuffer geometry = allocGeometry(ctx, required, asInput | storage, "particle geometry");
         layout = layout.shifted((-geometry.deviceAddress) & (EntityGeometryLayout.REGION_ALIGNMENT - 1L));
         MemoryUtil.memFloatBuffer(geometry.mapped + layout.positionOffset, cap.verts.size())
                 .put(cap.verts.elements(), 0, cap.verts.size());
@@ -2218,7 +2220,7 @@ public final class RtEntities {
             if (geometry == null || geometry.size < required) {
                 RtBuffer old = geometry;
                 long capacity = old == null ? required : growCapacity(old.size, required);
-                geometry = allocBuffer(ctx, capacity, asInput | storage, true, "entity geometry");
+                geometry = allocGeometry(ctx, capacity, asInput | storage, "entity geometry");
                 slot.geometry = geometry;
                 retainedGeometryBytes = Math.addExact(retainedGeometryBytes, geometry.size);
                 RtFrameStats.FRAME.count("entityVmaBufferCreates", 1);
@@ -2730,8 +2732,8 @@ public final class RtEntities {
         int storage = org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         tableRing = new TableSlot[TABLE_RING];
         for (int i = 0; i < TABLE_RING; i++) {
-            tableRing[i] = new TableSlot(ctx.createBuffer((long) requiredCapacity * TABLE_ENTRY_BYTES,
-                    storage, true, "entity geometry table ring " + i));
+            tableRing[i] = new TableSlot(ctx.createTableBuffer((long) requiredCapacity * TABLE_ENTRY_BYTES,
+                    storage, "entity geometry table ring " + i));
         }
         tableCapacity = requiredCapacity;
     }

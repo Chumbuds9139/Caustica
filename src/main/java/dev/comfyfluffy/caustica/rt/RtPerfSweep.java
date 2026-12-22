@@ -155,10 +155,11 @@ public final class RtPerfSweep {
         long time = level == null ? 0L : Math.floorMod(level.getDefaultClockTime(), 24000L);
         String modVersion = FabricLoader.getInstance().getModContainer(CausticaMod.MOD_ID)
                 .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
+        RtContext gpu = RtContext.currentOrNull();
         context = String.format(Locale.ROOT, "Caustica " + modVersion + ", bounces %d, samples per pixel %d, RIS candidates %d, "
-                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s, time %d", bounces, spp, ris, cloudText,
-                fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
-                ser ? "on" : "off", weather, time);
+                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s, time %d, tables: %s", bounces, spp, ris,
+                cloudText, fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
+                ser ? "on" : "off", weather, time, gpu != null ? gpu.tablePlacement() : "unknown");
         restore = () -> {
             CausticaConfig.Rt.Composite.MAX_BOUNCES.set(bounces);
             CausticaConfig.Rt.Composite.SPP.set(spp);

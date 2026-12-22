@@ -1735,15 +1735,10 @@ public final class RtTerrain {
         table.flushWrites();
 
         if (resident.isEmpty()) {
-            Generation emptyGeneration = table.detachGeneration();
+            Generation emptyGeneration = table.reset();
             if (emptyGeneration != null) {
                 retireGeneration(ctx, lastGraphicsUse, emptyGeneration);
             }
-            table.nextSlot = 0;
-            table.freeSlots.clear();
-            table.slots.clear();
-            table.instanceList.clear();
-            table.instances = null;
             lightSections.clear();
             published.clear();
             // The instance list + slot registry were just reset, but evicted geometry can still be waiting
@@ -1911,34 +1906,23 @@ public final class RtTerrain {
         lastLightHierarchyRequestNanos = 0L;
         if (resident.isEmpty() && table.buffer == null && removed.isEmpty() && prepared.isEmpty()) {
             empty.clear();
-            table.instances = null;
+            table.reset();
             published.clear();
-            table.capacity = 0;
-            table.nextSlot = 0;
-            table.freeSlots.clear();
-            table.slots.clear();
-            table.instanceList.clear();
             removed.clear();
             prepared.clear();
             ready = false;
             return;
         }
-        Generation currentGeneration = table.detachGeneration();
+        Generation currentGeneration = table.reset();
         if (currentGeneration != null) {
             currentGeneration.buffer().destroy();
         }
-        table.capacity = 0;
-        table.nextSlot = 0;
-        table.freeSlots.clear();
-        table.slots.clear();
-        table.instanceList.clear();
         lightSections.clear();
         for (SectionGeom g : resident.values()) {
             g.destroy();
         }
         resident.clear();
         empty.clear();
-        table.instances = null;
         published.clear();
         // The accumulators can hold evicted-but-not-yet-retired geometry (window sync fills `removed`
         // between streaming passes) and built-but-not-yet-published sections; the GPU is idle here, free them.
@@ -1971,7 +1955,7 @@ public final class RtTerrain {
         cancelAllDirtyGroups();
 
         GraphicsUse lastGraphicsUse = ctx.gpuExecutor().latestGraphicsUse();
-        Generation oldGeneration = table.detachGeneration();
+        Generation oldGeneration = table.reset();
 
         Set<SectionGeom> oldGeometry = Collections.newSetFromMap(new IdentityHashMap<>());
         oldGeometry.addAll(resident.values());
@@ -2008,12 +1992,6 @@ public final class RtTerrain {
         published.clear();
         windowValid = false;
 
-        table.capacity = 0;
-        table.nextSlot = 0;
-        table.freeSlots.clear();
-        table.slots.clear();
-        table.instanceList.clear();
-        table.instances = null;
         lightSections.clear();
         lightHierarchyDirty = false;
         lastLightHierarchyRequestNanos = 0L;

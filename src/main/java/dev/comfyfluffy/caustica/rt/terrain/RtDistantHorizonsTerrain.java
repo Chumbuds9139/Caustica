@@ -1102,7 +1102,7 @@ public final class RtDistantHorizonsTerrain {
                 }
                 return;
             }
-            table = ctx.createBuffer(Math.multiplyExact(40L, count), VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true,
+            table = ctx.createTableBuffer(Math.multiplyExact(40L, count), VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     "Distant Horizons RT proxy table " + count + " batches");
             long p = table.mapped;
             for (int section = 0; section < count; section++) {

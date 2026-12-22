@@ -687,8 +687,8 @@ public final class RtComposite {
     // pushed inline (the full generated structure exceeds NVIDIA's 256-byte push-constant ceiling).
     // Exact graphics completion guards host writes; ring depth only avoids routine waits.
     private static final int PUSH_RING = 6;
-    /** WorldPush.hitFault is the record's last member (four 32-bit lanes). */
-    private static final int HIT_FAULT_OFFSET = WORLD_PUSH_SIZE - 4 * Integer.BYTES;
+    /** One record of what the hit shaders refused (WorldPush.hitFaultAddr): four 32-bit lanes. */
+    private static final int HIT_FAULT_BYTES = 4 * Integer.BYTES;
     private static final String[] HIT_FAULT_KINDS = {"none", "terrain section", "terrain triangle",
             "LOD batch", "LOD triangle", "entity geometry", "entity triangle"};
     /** world_common.slang HIT_FAULT_HIT_OBJECT_CHANGED: y/z hold fingerprints, not an index and a limit. */
@@ -717,7 +717,7 @@ public final class RtComposite {
             if (slot == null) {
                 continue;
             }
-            long base = slot.buffer.mapped + HIT_FAULT_OFFSET;
+            long base = slot.hitFault;
             int kind = MemoryUtil.memGetInt(base);
             out.append("; slot ").append(i).append(i == pushSlot ? " (latest)" : "").append(": ");
             if (kind == 0) {
@@ -733,9 +733,8 @@ public final class RtComposite {
                         .append(" limit=").append(Integer.toUnsignedString(MemoryUtil.memGetInt(base + 8)))
                         .append(' ').append(describeHitFaultTag(MemoryUtil.memGetInt(base + 12)));
             }
-            out.append(", limits=").append(MemoryUtil.memGetInt(base - 16)).append('/')
-                    .append(MemoryUtil.memGetInt(base - 12)).append('/')
-                    .append(MemoryUtil.memGetInt(base - 8));
+            Int4 limits = slot.tableLimits;
+            out.append(", limits=").append(limits.x()).append('/').append(limits.y()).append('/').append(limits.z());
         }
         return out.toString();
     }
@@ -752,16 +751,17 @@ public final class RtComposite {
                 };
     }
 
-    private void reportHitFault(long mappedPush) {
-        int kind = MemoryUtil.memGetInt(mappedPush + HIT_FAULT_OFFSET);
+    private void reportHitFault(PushSlot slot) {
+        int kind = MemoryUtil.memGetInt(slot.hitFault);
         if (kind == 0) {
             return;
         }
         hitFaultFrames++;
         fgDlssHitFaultCut = true;
-        int value = MemoryUtil.memGetInt(mappedPush + HIT_FAULT_OFFSET + 4);
-        int limit = MemoryUtil.memGetInt(mappedPush + HIT_FAULT_OFFSET + 8);
-        int tag = MemoryUtil.memGetInt(mappedPush + HIT_FAULT_OFFSET + 12);
+        int value = MemoryUtil.memGetInt(slot.hitFault + 4);
+        int limit = MemoryUtil.memGetInt(slot.hitFault + 8);
+        int tag = MemoryUtil.memGetInt(slot.hitFault + 12);
+        slot.clearHitFault(); // for the frame about to use the slot
         if (tag < 0) {
             RtSerGuard.refused(kind == HIT_FAULT_HIT_OBJECT_CHANGED
                     ? "a hit object changed across the thread reorder"
@@ -788,6 +788,11 @@ public final class RtComposite {
                 describeHitFaultTag(tag), hitFaultFrames);
     }
     private PushSlot[] pushRing;
+    /**
+     * The refused-hit record of every push slot. In system memory, unlike the slots: the CPU reads it each
+     * frame, and after a device loss, when what was in video memory cannot be relied on, it is the evidence.
+     */
+    private RtBuffer hitFaults;
     private int pushSlot;
     private RtDisplayPipeline displayPipeline;
     private RtBloomPipeline bloomPipeline;
@@ -840,10 +845,22 @@ public final class RtComposite {
 
     private static final class PushSlot {
         final RtBuffer buffer;
+        /** This slot's record in {@link #hitFaults}: host pointer and device address. */
+        final long hitFault;
+        final long hitFaultAddress;
         final RtGpuExecutor.TrackedGraphicsUse graphicsUse = new RtGpuExecutor.TrackedGraphicsUse();
+        /** What WorldPush.hitTableLimits said for the slot's last frame. */
+        volatile Int4 tableLimits = new Int4(0, 0, 0, 0);
 
-        PushSlot(RtBuffer buffer) {
+        PushSlot(RtBuffer buffer, RtBuffer hitFaults, int index) {
             this.buffer = buffer;
+            this.hitFault = hitFaults.mapped + (long) index * HIT_FAULT_BYTES;
+            this.hitFaultAddress = hitFaults.deviceAddress + (long) index * HIT_FAULT_BYTES;
+            clearHitFault();
+        }
+
+        void clearHitFault() {
+            MemoryUtil.memSet(hitFault, 0, HIT_FAULT_BYTES);
         }
     }
     // Menu/non-RT present: converts the SDR main target (sRGB) to PQ-encoded at paper white so menus,
@@ -1382,12 +1399,12 @@ public final class RtComposite {
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
+                hitFaults = ctx.createBuffer((long) PUSH_RING * HIT_FAULT_BYTES,
+                        VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "refused hits");
                 for (int i = 0; i < PUSH_RING; i++) {
-                    PushSlot slot = new PushSlot(ctx.createBuffer(WORLD_PUSH_BUFFER_SIZE,
-                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "rt world push " + i));
+                    PushSlot slot = new PushSlot(ctx.createTableBuffer(WORLD_PUSH_BUFFER_SIZE,
+                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "rt world push " + i), hitFaults, i);
                     writeBlueNoise(slot.buffer);
-                    // Nothing has traced with this slot yet; fresh memory must not read as a refused hit.
-                    MemoryUtil.memPutInt(slot.buffer.mapped + HIT_FAULT_OFFSET, 0);
                     pushRing[i] = slot;
                 }
             }
@@ -2002,8 +2019,7 @@ public final class RtComposite {
             graphicsUseWaiter.await(selectedPushSlot.graphicsUse);
             selectedPushSlot.graphicsUse.mark(graphicsUse);
             RtBuffer pushBuf = selectedPushSlot.buffer;
-            ByteBuffer push = MemoryUtil.memByteBuffer(pushBuf.mapped, WORLD_PUSH_SIZE);
-            reportHitFault(pushBuf.mapped);
+            reportHitFault(selectedPushSlot);
             // Exact per-section vanilla-readiness hand-off mask for world.rahit's DH/Voxy suppression.
             ByteBuffer readyMask = MemoryUtil.memByteBuffer(
                     pushBuf.mapped + READY_MASK_OFFSET, READY_MASK_CAPACITY)
@@ -2127,6 +2143,12 @@ public final class RtComposite {
             HandLightState hand = handLightState(terrain);
             int frameFeatures = featureFlags();
             long cameraCloudsAddress = cameraCloudsAddress(frameFeatures, level, dimension);
+            // Entry counts of the tables the hit shaders index with traversal-supplied values
+            // (WorldPush.hitTableLimits): terrain sections, LOD batches, entity geometries.
+            selectedPushSlot.tableLimits = new Int4(terrain.tableLimit(),
+                    RtDistantHorizonsTerrain.INSTANCE.tableLimit(), fe.geomTableCount(), 0);
+            // Put together here and copied over in one go, because the slot is in video memory.
+            ByteBuffer push = stack.malloc(16, WORLD_PUSH_SIZE);
             new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -2252,20 +2274,18 @@ public final class RtComposite {
                     RtViewmodel.INSTANCE.frameOverlayCull(),
                     // WorldPush.nightVision: the fill light night vision (or Conduit Power underwater) adds.
                     nightVisionPush(),
-                    // Entry counts of the tables the hit shaders index with traversal-supplied values
-                    // (WorldPush.hitTableLimits): terrain sections, LOD batches, entity geometries.
                     // WorldPush.skyCacheAddr: pass A fills it, pass B's cheap-tier misses read it.
                     skyCache != null ? skyCache.deviceAddress : 0L,
                     // WorldPush.cloudBufferAddr: pass A fills it, pass B's camera-ray misses read it.
                     cameraCloudsAddress,
                     // WorldPush.sunMapAddr: pass A fills it, pass B's fog and bounced surfaces read it.
                     sunMap != null && !probeNoSunMap ? sunMap.deviceAddress : 0L,
-                    new Int4(terrain.tableLimit(), RtDistantHorizonsTerrain.INSTANCE.tableLimit(),
-                            fe.geomTableCount(), 0),
-                    // WorldPush.hitFault: cleared here, written by the hit shaders, read back above
-                    // when this ring slot is selected again.
-                    new Int4(0, 0, 0, 0)
+                    selectedPushSlot.tableLimits,
+                    // WorldPush.hitFaultAddr: written by the hit shaders, read back and cleared above when
+                    // this ring slot is selected again.
+                    selectedPushSlot.hitFaultAddress
             ).write(push);
+            MemoryUtil.memCopy(MemoryUtil.memAddress(push), pushBuf.mapped, WORLD_PUSH_SIZE);
             int flushBytes = Math.max(WORLD_PUSH_SIZE, READY_MASK_OFFSET + readyMaskBytes);
             if (cloudCellsAddress != 0L) {
                 flushBytes = Math.max(flushBytes, CLOUD_CELLS_OFFSET + RtCloudCells.MAP_BYTES);
@@ -3574,6 +3594,10 @@ public final class RtComposite {
                 }
             }
             pushRing = null;
+        }
+        if (hitFaults != null) {
+            hitFaults.destroy();
+            hitFaults = null;
         }
         if (atlasSampler != 0L) {
             RtContext ctx = RtContext.currentOrNull();

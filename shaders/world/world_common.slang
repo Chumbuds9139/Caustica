@@ -267,17 +267,16 @@ public struct WorldPush {
     // that only bounced light shows read it. 0 = no map, and each of them fires its own shadow ray.
     public uint64_t sunMapAddr;
     // Entry counts of the three tables the hit shaders index with the instance custom index: x = terrain
-    // section table, y = DH/Voxy LOD table, z = entity geometry table, w reserved. It must stay right
-    // before hitFault: RtComposite's hit-guard report reads it from there.
+    // section table, y = DH/Voxy LOD table, z = entity geometry table, w reserved.
     public uint4    hitTableLimits;
-    // Written BY the hit shaders, read back by RtComposite when this ring slot comes round again: the
-    // last index they refused. x = HIT_FAULT_* kind (0 = none this frame), y = the refused index,
-    // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). Trailing lane; it must
-    // stay the last member, because RtComposite locates it from the end of the record.
-    public uint4    hitFault;
+    // One uint4 written BY the hit shaders, read back by RtComposite when this ring slot comes round again:
+    // the last index they refused. x = HIT_FAULT_* kind (0 = none this frame), y = the refused index,
+    // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). It has a buffer of
+    // its own because this record is in video memory, which the CPU is slow to read and loses with the device.
+    public uint64_t hitFaultAddr;
 };
 
-// Which lookup refused its index (WorldPush.hitFault.x). Mirrored by RtComposite's hit-fault log.
+// Which lookup refused its index (x of the record at WorldPush.hitFaultAddr). Mirrored by RtComposite's log.
 public static const uint HIT_FAULT_TERRAIN_INSTANCE = 1u;
 public static const uint HIT_FAULT_TERRAIN_PRIM = 2u;
 public static const uint HIT_FAULT_LOD_INSTANCE = 3u;
@@ -303,14 +302,14 @@ public bool hitIndexInRange(uint64_t worldPushAddr, uint kind, uint value, uint 
 }
 
 public void recordHitFault(uint64_t worldPushAddr, uint kind, uint value, uint limit, uint instanceId) {
-    DevicePtr<WorldPush> frame = DevicePtr<WorldPush>(worldPushAddr);
+    DevicePtr<uint4> record = DevicePtr<uint4>(ConstPtr<WorldPush>(worldPushAddr)[0].hitFaultAddr);
     // One record per frame. An ordinary-trace record is the rarer and more telling one, so a reordered
     // trace does not replace it.
-    uint4 recorded = frame[0].hitFault;
+    uint4 recorded = record[0];
     if (recorded.x != 0u && (recorded.w & 0x80000000u) == 0u && (instanceId & 0x80000000u) != 0u) {
         return;
     }
-    frame[0].hitFault = uint4(kind, value, limit, instanceId);
+    record[0] = uint4(kind, value, limit, instanceId);
 }
 
 // worldPush.dimension: the sky/lighting model this frame renders with. The Overworld runs the full

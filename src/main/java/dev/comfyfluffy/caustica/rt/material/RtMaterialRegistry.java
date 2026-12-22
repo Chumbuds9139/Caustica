@@ -76,6 +76,8 @@ public final class RtMaterialRegistry {
 
     private volatile Snapshot snapshot;
     private RtBuffer table;
+    /** What {@link #table} holds. The table itself is in video memory, where the CPU should only write. */
+    private ByteBuffer tableCopy;
     private long nextEpoch;
     private Map<Identifier, Integer> entityTextureIds = Map.of();
     private Map<Identifier, EntityTemplate> entityTemplates = Map.of();
@@ -243,17 +245,14 @@ public final class RtMaterialRegistry {
         if (byteSize > Integer.MAX_VALUE) {
             throw new IllegalStateException("RT material table exceeds mapped-buffer limit: " + byteSize);
         }
-        RtBuffer nextTable = ctx.createBuffer(byteSize, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                true, "material table");
+        ByteBuffer nextCopy = ByteBuffer.allocate((int) byteSize).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < headers.size(); i++) {
+            headers.get(i).write(record(nextCopy, i));
+        }
+        RtBuffer nextTable = ctx.createTableBuffer(byteSize, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                "material table");
         try {
-            ByteBuffer mapped = MemoryUtil.memByteBuffer(nextTable.mapped, (int) byteSize)
-                    .order(ByteOrder.nativeOrder());
-            for (int i = 0; i < headers.size(); i++) {
-                ByteBuffer entry = mapped.slice(i * MaterialHeaderData.BYTE_SIZE,
-                        MaterialHeaderData.BYTE_SIZE).order(ByteOrder.nativeOrder());
-                headers.get(i).write(entry);
-            }
-            nextTable.flush();
+            upload(nextTable, nextCopy, 0, headers.size());
         } catch (Throwable t) {
             nextTable.destroy();
             throw t;
@@ -284,6 +283,7 @@ public final class RtMaterialRegistry {
         nextDynamicId = headers.size();
         tableCapacity = recordCapacity;
         table = nextTable;
+        tableCopy = nextCopy;
         snapshot = next; // volatile publication: map and arrays are never mutated afterward
         if (oldTable != null) oldTable.destroy();
         long emissive = descriptions.stream().filter(desc -> desc.emissionSource() != RtMaterialDesc.EmissionSource.NONE)
@@ -346,9 +346,7 @@ public final class RtMaterialRegistry {
         if (table == null || materialId < 0 || materialId >= nextDynamicId) {
             throw new IllegalStateException("RT material is not available for alpha specialization: " + materialId);
         }
-        long sourceOffset = Math.multiplyExact((long) materialId, MaterialHeaderData.BYTE_SIZE);
-        ByteBuffer source = MemoryUtil.memByteBuffer(table.mapped + sourceOffset, MaterialHeaderData.BYTE_SIZE)
-                .order(ByteOrder.nativeOrder());
+        ByteBuffer source = record(tableCopy, materialId);
         if ((source.getInt(4) & FEATURE_STOCHASTIC_ALPHA) != 0) return materialId;
         Integer current = stochasticAlphaIds.get(materialId);
         if (current != null) return current;
@@ -356,13 +354,10 @@ public final class RtMaterialRegistry {
             throw new IllegalStateException("RT material header reserve exhausted");
         }
         int id = nextDynamicId++;
-        long targetOffset = Math.multiplyExact((long) id, MaterialHeaderData.BYTE_SIZE);
-        MemoryUtil.memCopy(table.mapped + sourceOffset, table.mapped + targetOffset,
-                MaterialHeaderData.BYTE_SIZE);
-        ByteBuffer target = MemoryUtil.memByteBuffer(table.mapped + targetOffset, MaterialHeaderData.BYTE_SIZE)
-                .order(ByteOrder.nativeOrder());
-        target.putInt(4, target.getInt(4) | FEATURE_STOCHASTIC_ALPHA);
-        table.flush(targetOffset, MaterialHeaderData.BYTE_SIZE);
+        ByteBuffer target = record(tableCopy, id);
+        target.put(0, source, 0, MaterialHeaderData.BYTE_SIZE);
+        target.putInt(4, source.getInt(4) | FEATURE_STOCHASTIC_ALPHA);
+        upload(table, tableCopy, id, 1);
         stochasticAlphaIds.put(materialId, id);
         return id;
     }
@@ -394,11 +389,8 @@ public final class RtMaterialRegistry {
                 sprite.getU0(), sprite.getV0(),
                 RtBlockMaterials.inverseExtent(sprite.getU1() - sprite.getU0()),
                 RtBlockMaterials.inverseExtent(sprite.getV1() - sprite.getV0()));
-        long offset = Math.multiplyExact((long) id, MaterialHeaderData.BYTE_SIZE);
-        ByteBuffer target = MemoryUtil.memByteBuffer(table.mapped + offset, MaterialHeaderData.BYTE_SIZE)
-                .order(ByteOrder.nativeOrder());
-        header.write(target);
-        table.flush(offset, MaterialHeaderData.BYTE_SIZE);
+        header.write(record(tableCopy, id));
+        upload(table, tableCopy, id, 1);
         entitySpriteIds.put(key, id);
         return stochasticAlpha ? withStochasticAlpha(id) : id;
     }
@@ -413,10 +405,24 @@ public final class RtMaterialRegistry {
         entityFallbackId = 0;
         nextDynamicId = 0;
         tableCapacity = 0;
+        tableCopy = null;
         if (table != null) {
             table.destroy();
             table = null;
         }
+    }
+
+    /** One record of a table copy. The size of a table is checked to fit an int when it is made. */
+    private static ByteBuffer record(ByteBuffer copy, int id) {
+        return copy.slice(id * MaterialHeaderData.BYTE_SIZE, MaterialHeaderData.BYTE_SIZE)
+                .order(ByteOrder.nativeOrder());
+    }
+
+    private static void upload(RtBuffer target, ByteBuffer copy, int firstId, int count) {
+        int offset = firstId * MaterialHeaderData.BYTE_SIZE;
+        int length = count * MaterialHeaderData.BYTE_SIZE;
+        MemoryUtil.memByteBuffer(target.mapped + offset, length).put(copy.array(), offset, length);
+        target.flush(offset, length);
     }
 
     private static int index(RtMaterials.Profile profile, boolean glass, boolean emitting) {
