@@ -236,7 +236,6 @@ public PathSegment tracePrimary(PathSegment seg,
 
 [shader("raygeneration")]
 void main() {
-    worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
