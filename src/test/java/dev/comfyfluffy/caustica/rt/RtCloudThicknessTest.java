@@ -162,7 +162,7 @@ final class RtCloudThicknessTest {
 
         assertTrue(body.contains("float rel = yInDeck - base;"),
                 "the density must measure height above the formation's own base");
-        assertTrue(body.contains("if (rel <= 0.0 || rel >= thickness)"),
+        assertTrue(body.contains("if (rel <= 0.0) {") && body.contains("if (rel >= thickness) {"),
                 "the density must be zero outside the formation's own thickness");
         assertTrue(body.contains("float heightFraction = rel / thickness;"),
                 "the vertical profile must be normalised by the formation's own thickness");

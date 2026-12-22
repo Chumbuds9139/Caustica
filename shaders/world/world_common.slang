@@ -355,8 +355,7 @@ public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
 
 // F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting): each removes one
 // piece of work so the test can show what a cheaper scheme for it could save at most. The image is wrong
-// while one is set. The *_TWICE probes instead evaluate a piece twice (the same value, averaged with
-// itself), so the image stays right and the added time is what that piece costs.
+// while one is set.
 // The cloud deck split three ways, by who sees it (see cloudProbeSkips):
 //   NO_CAMERA_CLOUDS:     camera rays: the sky they reach and the stretch to their first hit.
 //   NO_REFLECTION_CLOUDS: later full-tier rays: clear reflections and refractions.
@@ -367,11 +366,12 @@ public static const uint FEATURE_PROBE_NO_REFLECTION_CLOUDS = 2097152u;
 public static const uint FEATURE_PROBE_NO_BOUNCE_CLOUDS = 4194304u;
 public static const uint FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608u;
 //   NO_CLOUD_LIGHT_MARCH: volumetric samples skip their march toward the sun (lit as if unshadowed).
-//   CLOUD_3D_NOISE_TWICE: the volumetric density's 3D shape, lobe and detail noise, every sample.
-//   CLOUD_COVERAGE_TWICE: the volumetric density's 2D coverage field, every sample.
+// The two shadow rays fog fires (the scatter is then lit as if nothing blocked it):
+//   NO_FOG_SUN_RAY:       from a point on every full-tier segment toward the sun or moon.
+//   NO_FOG_LAMP_RAY:      from a point on every full-tier segment toward the lamp RIS chose at its end.
 public static const uint FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432u;
-public static const uint FEATURE_PROBE_CLOUD_3D_NOISE_TWICE = 67108864u;
-public static const uint FEATURE_PROBE_CLOUD_COVERAGE_TWICE = 134217728u;
+public static const uint FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864u;
+public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
 //   CHEAP_REFLECTION_CLOUDS: later full-tier rays (clear reflections and refractions) march the deck at
 //   the cheap tier, as bounced light does (a candidate scheme, not a removal: the image changes a little).
 public static const uint FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS = 268435456u;

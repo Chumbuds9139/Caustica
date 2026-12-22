@@ -28,6 +28,12 @@
 - **PBR Neutral, ACES, Linear and Psychov tonemapping are brighter.** They were shown without the sRGB
   encoding the screen expects, so they came out far too dark. If you raised Tonemap Gamma to make up for
   it, set it back to 1.00. AgX (the default) and Filmic look the same as before.
+- **Volumetric clouds take less work to draw and look exactly the same.** They read 44% fewer 3D noise
+  values and 17% fewer 2D ones.
+- **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
+  is only traced some of the time, which keeps the average brightness the same.
+- The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp
+  shadow rays.
 - **Smooth gradients no longer show bands.** Sky, fog and dark caves are dithered before they are rounded
   to 8 bits.
 

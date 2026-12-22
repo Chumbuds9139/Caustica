@@ -104,7 +104,7 @@ final class RtFogShaderRegressionTest {
         String risBlock = slice(source, "Fog in-scatter from the very light", "if (nrdEnabled()) {");
         assertTrue(risBlock.contains("fogEmitterScatter(worldPush, ro, rd, payload.hitT,"),
                 "emitter fog must integrate the segment that reached this shading point");
-        assertTrue(risBlock.contains("r.pos, r.lnrm, r.le, r.area)"),
+        assertTrue(risBlock.contains("r.pos, r.lnrm, r.le, r.area, "),
                 "emitter fog must sample the reservoir's winner, not re-select a light");
         assertTrue(risBlock.contains("fogE *= fogSegThroughput;"),
                 "emitter fog must weight by the segment-entry throughput, not the post-fog one");

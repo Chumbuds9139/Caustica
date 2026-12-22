@@ -178,6 +178,15 @@ public final class RtPerfSweep {
             tests.add(new Variant("probe: reflection clouds at the cheap march", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS));
         }
+        // Never split before: which part of the fog costs the time, its ray toward the sun or the one toward
+        // a lamp. What neither removes is the scattering itself.
+        if (fog) {
+            tests.add(new Variant("probe: fog without its sun shadow ray", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_SUN_RAY));
+            tests.add(new Variant("probe: fog without its lamp shadow ray", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_LAMP_RAY));
+            tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
+        }
         // The most anything further could win: the clouds switched off outright.
         if (clouds) {
             tests.add(new Variant("clouds off", false, () -> CausticaConfig.Rt.Composite.CLOUDS.set(false)));
