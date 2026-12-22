@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RtFogShaderRegressionTest {
     private static final Path REPO_ROOT = repoRoot();
     private static final Path FOG = REPO_ROOT.resolve("shaders/world/fog.slang");
+    private static final Path SUN_MAP = REPO_ROOT.resolve("shaders/world/sunmap.slang");
     private static final Path WORLD_RGEN = REPO_ROOT.resolve("shaders/world/world.rgen.slang");
     private static final Path PRIMARY_RGEN = REPO_ROOT.resolve("shaders/world/world_primary.rgen.slang");
     private static final Path WORLD_COMMON = REPO_ROOT.resolve("shaders/world/world_common.slang");
@@ -64,25 +65,50 @@ final class RtFogShaderRegressionTest {
     }
 
     /**
-     * God-ray occlusion must come from a real shadow ray through the BVH, gated to the full tier.
-     * A cheap-tier (diffuse continuation) sun ray would re-light cave air the primary correctly
-     * found dark — a leak in disguise — and an unoccluded "optimisation" removes the whole point.
+     * God-ray occlusion must come from real rays through the BVH, gated to the full tier: from the sun map,
+     * or from a shadow ray where there is none. An unoccluded "optimisation" removes the whole point: it
+     * lights cave air.
      */
     @Test
-    void sunInScatterIsOccludedByAShadowRayOnTheFullTierOnly() throws IOException {
+    void sunInScatterIsOccludedOnTheFullTierAndAbsentOnTheCheapOne() throws IOException {
         String source = Files.readString(FOG);
         String body = slice(source, "public FogVolume fogSegment(",
                 "public float3 fogEmitterScatter(");
         assertInOrder(body,
+                "if (highQuality && sunMapActive(push)) {",
+                "return fogSunlit(",
                 "if (highQuality) {",
-                "VisibilityResult shadow = visibility(",
+                "float3 sunVis = visibility(",
                 "if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {",
                 "v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,");
+        assertTrue(slice(source, "FogVolume fogSunlit(", "float3 fogSunColor(").contains("* path.at(push, "),
+                "every step of the march must be weighted by what the sun map says about it");
     }
 
     /**
-     * There is no leak-prevention structure and that is load-bearing: fog occlusion is the shadow
-     * ray, nothing else. If someone reintroduces a voxel/froxel density grid in here, this test
+     * The sun map holds no history: pass A traces every one of its rays again in every frame. A map kept for
+     * longer would leave light hanging in the air after a door closes, and lag behind anything that moves.
+     */
+    @Test
+    void sunMapIsTracedAnewEveryFrameAndOnlySoftensLightNobodyLooksAt() throws IOException {
+        assertInOrder(Files.readString(PRIMARY_RGEN),
+                "if (sunMapActive(worldPush)) {",
+                "for (uint texel = pixelIndex; texel < SUN_MAP_TEXELS; texel += baseRecordCount) {",
+                "traceSunMapTexel(texel);");
+        String writer = slice(Files.readString(SUN_MAP), "public void traceSunMapTexel(", "public struct SunMapPath");
+        assertFalse(writer.contains("ConstPtr<uint2>"), "a texel must not depend on what the map held before");
+        // Its shadows are as soft as its grid is coarse, so a surface the player looks at keeps its own ray.
+        assertInOrder(slice(Files.readString(WORLD_RGEN), "float3 sunOnSurface(", "void tracePath("),
+                "if (blurred && !underwater && sunMapActive(worldPush)",
+                "&& sunMapOnSurface(worldPush, hitPos, side,",
+                "VisibilityResult shadow = surfaceVisibility(");
+        assertTrue(Files.readString(WORLD_RGEN).contains("sunOnSurface(hitPos, n, lightDir, path.scatteredRough, "),
+                "only a path that has scattered off a diffuse or rough surface counts as blurred");
+    }
+
+    /**
+     * There is no leak-prevention structure and that is load-bearing: fog occlusion is traced light,
+     * nothing else. If someone reintroduces a voxel/froxel density grid in here, this test
      * is where the argument has to be re-made in the header comment, not quietly in a PR.
      */
     @Test
@@ -156,15 +182,19 @@ final class RtFogShaderRegressionTest {
      * Weather and tint are single-source lanes, not new fog state: rain rides worldPush.weather
      * behind the same feature flag the sky gates it with, thickens the one density coefficient at
      * BOTH scatter sites (so darkening and glow cannot disagree), and dims only the celestial
-     * sunVis — the shadow ray stays the occlusion authority for everything geometry can see.
+     * light — traced rays stay the occlusion authority for everything geometry can see.
      */
     @Test
     void weatherAndBiomeTintRideTheSharedLanes() throws IOException {
         String source = Files.readString(FOG);
         String body = slice(source, "public FogVolume fogSegment(", "public float3 fogEmitterScatter(");
         assertInOrder(body,
-                "sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * rain;",
-                "float3 lightTerm = fogTintNow(push) * phase * sun * ((1.0 - FOG_RAIN_SUN_DIM * rain) * scattered);");
+                "sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);",
+                "return fogSunlit(push, originBlock, dir, d, sigmaS, seed);",
+                "float3 lightTerm = fogSunColor(push, dir) * scattered;");
+        assertTrue(slice(source, "float3 fogSunColor(", "public FogVolume fogSegment(").contains(
+                        "return fogTintNow(push) * phase * push.lightRadiance.xyz * (1.0 - FOG_RAIN_SUN_DIM * fogRain(push));"),
+                "with and without the sun map the sunlit air has one colour, dimmed by the rain");
         assertTrue(source.contains("worldFeature(push, FEATURE_WEATHER_LIGHTING) ? saturate(push.weather.x) : 0.0"),
                 "fog rain must ride the sky's weather lane behind the sky's feature flag");
         String emitter = source.substring(source.indexOf("public float3 fogEmitterScatter("));

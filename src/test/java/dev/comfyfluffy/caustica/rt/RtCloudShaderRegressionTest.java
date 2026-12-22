@@ -84,17 +84,13 @@ final class RtCloudShaderRegressionTest {
     @Test
     void directLightingAppliesCloudShadowOnlyAfterSceneVisibilitySurvives() throws IOException {
         String source = Files.readString(WORLD_RGEN);
-        String frontNeeBlock = slice(source, "float cloudShadow = 1.0;", "float activeSss");
-        String sssBlock = slice(source, "VisibilityResult shadowBack", "// Preserve all local lighting");
-
-        assertInOrder(frontNeeBlock,
-                "float3 vis = shadow.transmittance;",
-                "if (max(vis.r, max(vis.g, vis.b)) > 0.0) {",
-                "cloudShadow = cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);");
-        assertInOrder(sssBlock,
-                "float3 visB = shadowBack.transmittance;",
-                "if (max(visB.r, max(visB.g, visB.b)) > 0.0) {",
-                "if (!cloudShadowReady) {");
+        assertInOrder(slice(source, "float3 sunOnSurface(", "void tracePath("),
+                "light = shadow.transmittance;",
+                "if (max(light.r, max(light.g, light.b)) > 0.0) {",
+                "light *= cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);");
+        // Both sides of a surface get their sunlight there, so a cloud shades one like the other.
+        assertTrue(source.contains("float3 vis = sunOnSurface(hitPos, n, lightDir, "));
+        assertTrue(source.contains("float3 visB = sunOnSurface(hitPos, -n, lightDir, "));
     }
 
     /**

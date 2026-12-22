@@ -1,33 +1,26 @@
 // Volumetric fog: a participating-air term integrated over each path SEGMENT, lit by the
 // celestial body and — through the caller's emitter samples — by the block lights themselves.
-// No world-space grid, no per-light splatting, no CPU upload: the entire medium is the four
-// lanes of worldPush.fogParams, and the only new state is the shadow rays this file borrows.
+// The entire medium is the four lanes of worldPush.fogParams: no density grid, no per-light
+// splatting, no CPU upload.
 //
 // WHY THE SEGMENT AND NOT A VOXEL GRID. A fog volume stored in world space answers "what does
 // the camera ray see" and nothing else: reflections, refractions and indirect bounces either
 // miss the fog entirely or need the same march re-run per ray, and light injected into voxels
 // rescales the frame cost with the light count. Inside the path integral, fog is a property of
-// the ray's travel between two hits, so every ray kind gets it from one code path, and the two
-// expensive questions — transmittance along the segment (the medium block in world.rgen already
-// applies Beer-Lambert per segment) and "what occludes the light here" (the shadow rays the
-// renderer already casts for surface shading) — are answered with data the pass holds anyway.
-// This is the Quake II RTX / Frostbite approach: closed-form Beer-Lambert per segment with a
-// handful of light samples, and temporal accumulation in place of march density.
+// the ray's travel between two hits, so every ray kind gets it from one code path.
 //
-// LEAKS ARE WHAT THE SHADOW SAMPLE IS FOR. There is deliberately no leak-prevention structure
-// (no sealed-room detection, no heightmap of sky, no occupancy grid): the in-scatter sample
-// point fires one ordinary visibility() ray toward the sun through the real BVH, so cave air,
-// the far side of a mountain and the shade of a cloud each get zero sun in-scatter from the same
-// test the ground uses — fog can never disagree with a surface shadow, and torch cones are
-// occluded by the same geometry that occludes the torch's light on the receiver.
+// WHERE THE SUN REACHES is the expensive question, and it is the same one for every path: the
+// sun map (sunmap.slang) answers it from rays traced through the real BVH at the start of this very
+// frame. There is deliberately no other leak prevention (no sealed-room detection, no heightmap of
+// sky): cave air, the far side of a mountain and the shade of a cloud get no sunlight because no
+// sunray got there. A lamp's cone has its own shadow ray, blocked by the same geometry that blocks
+// the lamp's light on the receiver.
 //
 // QUALITY TIERS. The full tier (rays the player looks along: camera and specular bounces, i.e.
-// showCelestial) pays one jittered sun-shadow sample per segment plus, at emitter-shaded
-// receivers, one short ray for the fog's own view of the winning light. The cheap tier (diffuse
-// continuations) keeps only the Beer-Lambert darkening and NO in-scatter. Unoccluded in-scatter
-// at bounce depth would re-light cave air that the primary ray correctly found dark — a leak
-// wearing the disguise of a performance option — while pure transmittance at bounces is what
-// the denoised GI cannot resolve differently anyway.
+// showCelestial) marches through the sun map in FOG_SUN_STEPS steps and, at emitter-shaded
+// receivers, pays one short ray for the fog's own view of the winning light. The cheap tier (diffuse
+// continuations) keeps only the Beer-Lambert darkening and NO in-scatter: the little light that the air
+// between two bounces adds is not worth its lookups.
 //
 // Like clouds.slang this module takes the WorldPush explicitly at every entry point. Unlike
 // clouds.slang it is imported by the raygen passes only (never by world.rmiss — the sky/miss
@@ -41,6 +34,7 @@ import math;
 import trace;
 import medium;
 import clouds;
+import sunmap;
 
 // ---- Tuning. Sliders ride worldPush.fogParams: x = density fraction, y = HG anisotropy,
 // z = integration distance (blocks), w = height falloff scale (blocks; 0 = uniform).
@@ -63,11 +57,14 @@ public static const float FOG_DEFAULT_FAR = 160.0;
 // full slider density, everything above decays exp(-dy / H). Pools mist into valleys and lets
 // mountain tops and flight clear it, with no occlusion structure to maintain.
 public static const float FOG_HEIGHT_BASE_Y = 90.0;
-// Quadrature steps used for the height profile, full tier / cheap tier (see the cloud march
-// budget for the same split). The uniform case needs no steps at all — closed form.
+// Steps of a segment lit by the sun map, one lookup each. More of them would only make thin shafts a little
+// less grainy: 16 leave a tenth less noise than 8.
+public static const int   FOG_SUN_STEPS = 8;
+// Quadrature steps used for the height profile where no sun map lights the segment, full tier / cheap tier
+// (see the cloud march budget for the same split). The uniform case needs no steps at all — closed form.
 public static const int   FOG_PROFILE_STEPS = 6;
 public static const int   FOG_PROFILE_STEPS_CHEAP = 2;
-// The sun-occlusion sample is taken at a stratified point FOG_SAMPLE_MIN..(MIN+SPAN) along the
+// Without a sun map the occlusion sample is taken at a stratified point FOG_SAMPLE_MIN..(MIN+SPAN) along the
 // segment. Not 0..1: an endpoint sample degenerates to "the receiver's own shadow test" at
 // d -> 0 and double-uses the surface's contact, where self-intersection bias lives.
 public static const float FOG_SAMPLE_MIN = 0.12;
@@ -148,13 +145,48 @@ public float fogHeightFactor(WorldPush push, float yBlock) {
     return exp(-max(0.0, yWorld - FOG_HEIGHT_BASE_Y) / H);
 }
 
+// One segment marched front to back, each step lit by what the sun map says about a random point in it.
+FogVolume fogSunlit(WorldPush push, float3 originBlock, float3 dir, float d, float sigmaS, inout uint seed) {
+    FogVolume v;
+    v.transmittance = 1.0;
+    float3 lit = float3(0.0, 0.0, 0.0);
+    SunMapPath path = sunMapPath(push, originBlock, dir);
+    float stepLen = d / float(FOG_SUN_STEPS);
+    float tau = sigmaS * FOG_EXTINCTION_SCALE * stepLen;
+    float along = rndf(seed);
+    float2 across = float2(rndf(seed), rndf(seed));
+    for (int i = 0; i < FOG_SUN_STEPS; i++) {
+        float dens = fogHeightFactor(push, originBlock.y + dir.y * (float(i) + 0.5) * stepLen);
+        float kept = v.transmittance * exp(-tau * dens);
+        lit += (v.transmittance - kept) * path.at(push, (float(i) + along) * stepLen, across);
+        v.transmittance = kept;
+        across = frac(across + float2(0.7548777, 0.5698403)); // spreads the picks evenly over the texels
+    }
+    v.scatter = fogSunColor(push, dir) * (FOG_ALBEDO * lit);
+    return v;
+}
+
+// The light the fog scatters along `dir` per unit it scatters at all, where the sun reaches it.
+//
+// Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so the fog never argues
+// with the sky about whether the sun is out. Geometry stays the only occlusion authority for clear-weather
+// clouds and mountains.
+//
+// Forward peak toward the sun, same convention as the SSS term: the ray direction and the light direction align
+// when the eye looks INTO the light, and the shafts open up there.
+float3 fogSunColor(WorldPush push, float3 dir) {
+    float phase = hg(saturate(dot(dir, push.lightDir.xyz)), push.fogParams.y);
+    return fogTintNow(push) * phase * push.lightRadiance.xyz * (1.0 - FOG_RAIN_SUN_DIM * fogRain(push));
+}
+
 // ---- Celestial in-scatter over one segment.
 //
 // Returns the same {scatter, transmittance} pair the cloud block composites with, and is applied
 // the same way: scatter at the segment's entry throughput, then the transmittance darkens
 // whatever the path finds further on. Origin is block-space (the space hitPos/ro live in).
 //
-// The uniform case is a closed form — zero steps, zero rays beyond the one occlusion sample:
+// Where the sun map lights the segment, fogSunlit does all of this. The rest is for the cheap tier, which needs
+// no light, and for a frame without the map. There the uniform case is a closed form:
 //   T(d) = exp(-sigma_t d),  ∫₀ᵈ T = (1 - T(d)) / sigma_t.
 // With a height profile the integral degrades to a front-to-back midpoint quadrature, stepping
 // the transmittance like cloudMarch does, because a straight segment across an exponential
@@ -165,8 +197,7 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     v.scatter = float3(0.0, 0.0, 0.0);
     v.transmittance = 1.0;
     float sigmaS = push.fogParams.x * FOG_SIGMA_MAX;
-    float rain = fogRain(push);
-    sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * rain;
+    sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);
     float d = min(maxDistance, fogFarBlocks(push));
     float3 sun = push.lightRadiance.xyz;
     // Degenerate segment, fog off, or no celestial light to scatter (the Nether and the End
@@ -174,6 +205,9 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     // gate that skips the sun NEE, kept deliberately so fog and sunlight can never disagree).
     if (sigmaS <= 0.0 || d <= 0.0 || max(sun.x, max(sun.y, sun.z)) <= 0.0) {
         return v;
+    }
+    if (highQuality && sunMapActive(push)) {
+        return fogSunlit(push, originBlock, dir, d, sigmaS, seed);
     }
     float sigmaT = sigmaS * FOG_EXTINCTION_SCALE;
 
@@ -197,33 +231,20 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
         }
     }
 
-    // The god-ray march, at its cheapest honest size: one shadow sample at a stratified point
-    // along the segment per full-tier ray, accumulating into the TAA history over frames.
+    // Without the sun map: one shadow ray from a random point of the segment.
     //
-    // Sunlight is scattered in ONLY on the full tier, and that is not an optimisation: in-scatter is
-    // useless without its occlusion test. A cheap-tier segment that scattered the unshadowed
-    // sun would paint full daylight into cave air the primary ray correctly found dark — every
-    // diffuse bounce adding the entire celestial column. The cheap tier is therefore pure
-    // Beer-Lambert darkening, exactly as the QUALITY TIERS header promises; v.scatter stays 0
-    // and callers folding `L += throughput * v.scatter` become no-ops there for free.
+    // Sunlight is scattered in ONLY on the full tier: in-scatter is useless without its occlusion test. A
+    // cheap-tier segment that scattered the unshadowed sun would paint full daylight into cave air the
+    // primary ray correctly found dark — every diffuse bounce adding the entire celestial column. The
+    // cheap tier is therefore pure Beer-Lambert darkening, as the QUALITY TIERS header promises;
+    // v.scatter stays 0 and callers folding `L += throughput * v.scatter` become no-ops there for free.
     if (highQuality) {
-        // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so
-        // the fog never argues with the sky about whether the sun is out. Geometry (the shadow
-        // ray below) stays the only occlusion authority for clear-weather clouds and mountains.
-        //
-        // Forward peak toward the sun, same convention as the SSS term: the ray direction and the
-        // light direction align when the eye looks INTO the light, and the shafts open up there.
         // Unjittered: the shaft edge stays temporally rock-stable while the surface penumbra
         // softens from its own quad sampling — a jittered fog edge against a soft surface shadow
         // is how "cone lit but ground dark" flicker starts.
-        float phase = hg(saturate(dot(dir, push.lightDir.xyz)), push.fogParams.y);
-        float3 lightTerm = fogTintNow(push) * phase * sun * ((1.0 - FOG_RAIN_SUN_DIM * rain) * scattered);
+        float3 lightTerm = fogSunColor(push, dir) * scattered;
         float tS = d * (FOG_SAMPLE_MIN + rndf(seed) * FOG_SAMPLE_SPAN);
-        float3 sunVis = float3(1.0, 1.0, 1.0);
-        if (!worldFeature(push, FEATURE_PROBE_NO_FOG_SUN_RAY)) {
-            VisibilityResult shadow = visibility(originBlock + dir * tS, push.lightDir.xyz, 10000.0);
-            sunVis = shadow.transmittance;
-        }
+        float3 sunVis = visibility(originBlock + dir * tS, push.lightDir.xyz, 10000.0).transmittance;
         if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {
             // `worldPush`, not `push`: the ray lies in between, and this reads the settings again.
             v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,

@@ -163,6 +163,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
+            RtComposite.probeNoSunMap = false;
             RtAccel.probeTerrainOnly = false;
             RtAccel.probeSolidCutouts = false;
         };
@@ -192,8 +193,12 @@ public final class RtPerfSweep {
         tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
         if (fog) {
-            tests.add(new Variant("probe: fog without its sun shadow ray", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_SUN_RAY));
+            // What the sun map saves (shown as time added), for bounced light alone and then for the fog as well,
+            // whose rays cost 5.1 ms on 2026-12-22. The second row also saves the time the map itself takes.
+            tests.add(new Variant("bounced sunlight with shadow rays, as before", false,
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_BOUNCE_SUN_RAYS));
+            tests.add(new Variant("fog and bounced sunlight with shadow rays, as before", false,
+                    () -> RtComposite.probeNoSunMap = true));
             tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
         }
         // The most anything further could win: the clouds switched off outright.

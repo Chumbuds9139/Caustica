@@ -19,6 +19,7 @@ import segment;
 import water;
 import trace;
 import guides;
+import sunmap;
 
 public PathSegment tracePrimary(PathSegment seg,
                                 DevicePtr<PackedPathSegment> queue,
@@ -259,6 +260,12 @@ void main() {
         DevicePtr<float4> skyCache = DevicePtr<float4>(worldPush.skyCacheAddr);
         for (uint texel = pixelIndex; texel < SKY_CACHE_W * SKY_CACHE_H; texel += baseRecordCount) {
             skyCache[texel] = traceSkyCacheTexel(worldPush.camOffset, skyCacheTexelDir(texel));
+        }
+    }
+    // And the sun map, for the fog and for surfaces only bounced light shows.
+    if (sunMapActive(worldPush)) {
+        for (uint texel = pixelIndex; texel < SUN_MAP_TEXELS; texel += baseRecordCount) {
+            traceSunMapTexel(texel);
         }
     }
     // Fill the camera cloud buffer (FEATURE_HALF_RES_CAMERA_CLOUDS) the same way: the leading threads each
