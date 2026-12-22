@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -133,12 +134,16 @@ public final class RtPerfSweep {
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
+        // Rain closes the cloud deck and makes the ground reflect it, so two reports only compare in the same weather.
+        ClientLevel level = Minecraft.getInstance().level;
+        String weather = level == null ? "unknown" : level.getThunderLevel(1.0f) > 0.0f ? "thunder"
+                : level.getRainLevel(1.0f) > 0.0f ? "rain" : "clear";
         String modVersion = FabricLoader.getInstance().getModContainer(CausticaMod.MOD_ID)
                 .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
         context = String.format(Locale.ROOT, "Caustica " + modVersion + ", bounces %d, samples per pixel %d, RIS candidates %d, "
-                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s", bounces, spp, ris, cloudText,
+                + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s", bounces, spp, ris, cloudText,
                 fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
-                ser ? "on" : "off");
+                ser ? "on" : "off", weather);
         restore = () -> {
             CausticaConfig.Rt.Composite.MAX_BOUNCES.set(bounces);
             CausticaConfig.Rt.Composite.SPP.set(spp);

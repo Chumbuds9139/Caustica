@@ -33,7 +33,7 @@
 - **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
-  and test builds also their build number and commit. The F8 report names the build it ran on.
+  and test builds also their build number and commit. The F8 report names the build it ran on and the weather.
 - The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp
   shadow rays.
 - **Smooth gradients no longer show bands.** Sky, fog and dark caves are dithered before they are rounded
