@@ -36,6 +36,29 @@ public property WorldPush worldPush {
     get { return ConstPtr<WorldPush>(pc.worldPushAddr)[0]; }
 }
 
+// The camera ray through this pixel. It is reconstructed from two unprojected points (near and far plane) rather
+// than assuming the eye is at the origin, because Minecraft bakes view bobbing into the projection. Both passes
+// ask here, so pass B places a surface pass A found exactly where pass A saw it.
+public struct CameraRay {
+    public float3 origin;
+    public float3 dir;
+    public float2 ndc; // jittered
+};
+
+public CameraRay cameraRay() {
+    float2 size = float2(DispatchRaysDimensions().xy);
+    float2 uv = (float2(DispatchRaysIndex().xy) + 0.5) / size;
+    CameraRay ray;
+    ray.ndc = (uv + worldPush.jitter / size) * 2.0 - 1.0;
+    float4 nearH = mul(worldPush.invViewProj, float4(ray.ndc.x, ray.ndc.y, 1.0, 1.0));
+    float4 farH = mul(worldPush.invViewProj, float4(ray.ndc.x, ray.ndc.y, 0.0, 1.0));
+    float3 nearP = nearH.xyz / nearH.w;
+    float3 farP = farH.xyz / farH.w;
+    ray.origin = nearP + worldPush.camOffset;
+    ray.dir = normalize(farP - nearP);
+    return ray;
+}
+
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.
 public static Payload payload = {};

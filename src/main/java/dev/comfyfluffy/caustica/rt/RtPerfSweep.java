@@ -184,6 +184,9 @@ public final class RtPerfSweep {
                 () -> RtAccel.probeTerrainOnly = true));
         tests.add(new Variant("probe: leaves and plants solid (no alpha test)", false,
                 () -> RtAccel.probeSolidCutouts = true));
+        // What handing the first surface from the primary pass to the indirect one saves (shown as time added).
+        tests.add(new Variant("camera ray traced in both passes, as before", false,
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_RETRACE_CAMERA_RAY));
         tests.add(new Variant("probe: surfaces without sun shadow rays", false,
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_SUN_RAY));
         tests.add(new Variant("probe: surfaces without lamp shadow rays", false,

@@ -29,7 +29,14 @@ public struct PathSegment {
     // water transmittance, which can underflow on long grazing rays; keeping the branch weight in its own
     // lane lets Pass B restore the missing prefix in-scatter without dividing by a clamped transmittance.
     public float prefixScatterWeight;
+    public uint cameraHit;      // CAMERA_HIT_*: what pass A already found along this segment
 };
+
+// Pass A traces the camera ray first, and what it found is what pass B's first step needs, so the ray is not
+// traced again. A surface is handed over whole (storeCameraSurface); for the sky pass B only runs the miss shader.
+public static const uint CAMERA_HIT_UNKNOWN = 0u; // not a camera ray, or not handed over: trace it
+public static const uint CAMERA_HIT_SKY = 1u;
+public static const uint CAMERA_HIT_SURFACE = 2u;
 
 public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, MediumStack medium,
                             float rayConeWidth, float rayConeSpread, uint seed,
@@ -45,6 +52,7 @@ public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, Medi
     s.bounce = bounce;
     s.showCelestial = showCelestial;
     s.prefixScatterWeight = 0.0;
+    s.cameraHit = CAMERA_HIT_UNKNOWN;
     return s;
 }
 // field is a uint, so Std430DataLayout gives this an exact 48-byte stride.
@@ -119,6 +127,7 @@ public PackedPathSegment packPathSegment(PathSegment seg, uint nextRecord) {
     p.seed = seg.seed;
     p.pathFlags = (uint(seg.bounce) & 15u)
             | (seg.showCelestial ? 1u << 8u : 0u)
+            | (seg.cameraHit << 9u)
             // Bits 11..26 carry the 16-bit UNORM prefix-scatter Fresnel weight.
             | ((uint(round(saturate(seg.prefixScatterWeight) * 65535.0)) & 0xffffu) << 11u);
     p.nextRecord = nextRecord;
@@ -131,11 +140,53 @@ public PathSegment unpackPathSegment(PackedPathSegment p) {
             unpackRgb9e5(p.throughput), unpackMediumStack(p.medium), cone.x, cone.y, p.seed,
             int(p.pathFlags & 15u), (p.pathFlags & (1u << 8u)) != 0u);
     seg.prefixScatterWeight = float((p.pathFlags >> 11u) & 0xffffu) / 65535.0;
+    seg.cameraHit = (p.pathFlags >> 9u) & 3u;
     return seg;
 }
 
 public PathSegment loadPathSegment(uint recordIndex) {
     return unpackPathSegment(ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[recordIndex]);
+}
+
+// The queue holds two records per pixel: the segment itself, then this one for the second branch of a split.
+public uint secondRecordIndex() {
+    uint2 dimensions = DispatchRaysDimensions().xy;
+    uint2 pix = DispatchRaysIndex().xy;
+    return (dimensions.y + pix.y) * dimensions.x + pix.x;
+}
+
+// The surface a camera ray ended on (the module-level payload), kept in the pixel's second record, which only a
+// split uses otherwise. Same size as a segment, field for field, so nothing is lost on the way.
+struct PackedSurface {
+    uint4 a;
+    uint4 b;
+    uint4 c;
+};
+
+public void storeCameraSurface() {
+    PackedSurface s;
+    s.a = uint4(packHalf2(float2(payload.albedo.xy)), packHalf2(float2(payload.albedo.z, payload.normal.x)),
+                packHalf2(float2(payload.normal.yz)), asuint(payload.hitT));
+    s.b = uint4(packHalf2(float2(payload.motionPrev.xy)), packHalf2(float2(payload.motionPrev.z, payload.f0.x)),
+                packHalf2(float2(payload.f0.yz)), payload.flags);
+    s.c = uint4(payload.roughMetal, payload.emissionSss, payload.iorTransmission, payload.rayCone);
+    DevicePtr<PackedSurface>(pc.pathQueueAddr)[secondRecordIndex()] = s;
+}
+
+public void loadCameraSurface() {
+    PackedSurface s = ConstPtr<PackedSurface>(pc.pathQueueAddr)[secondRecordIndex()];
+    half2 split = half2(unpackHalf2(s.a.y));
+    payload.albedo = half3(half2(unpackHalf2(s.a.x)), split.x);
+    payload.normal = half3(split.y, half2(unpackHalf2(s.a.z)));
+    payload.hitT = asfloat(s.a.w);
+    split = half2(unpackHalf2(s.b.y));
+    payload.motionPrev = half3(half2(unpackHalf2(s.b.x)), split.x);
+    payload.f0 = half3(split.y, half2(unpackHalf2(s.b.z)));
+    payload.flags = s.b.w;
+    payload.roughMetal = s.c.x;
+    payload.emissionSss = s.c.y;
+    payload.iorTransmission = s.c.z;
+    payload.rayCone = s.c.w;
 }
 
 // ---- What a path keeps while its rays are under way.
@@ -177,6 +228,10 @@ public struct PathFlags {
     public property int firstBounce {
         get { return int((bits >> 16u) & 15u); }
         set { bits = (bits & ~(15u << 16u)) | ((uint(newValue) & 15u) << 16u); }
+    }
+    public property uint cameraHit { // CAMERA_HIT_*
+        get { return (bits >> 20u) & 3u; }
+        set { bits = (bits & ~(3u << 20u)) | (newValue << 20u); }
     }
 };
 

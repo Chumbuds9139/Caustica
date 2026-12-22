@@ -380,6 +380,8 @@ public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
 //   NO_SURFACE_LAMP_RAY:  toward the lamp RIS chose.
 public static const uint FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912u;
 public static const uint FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824u;
+// Pass B traces the camera ray again instead of taking the surface pass A found. Same picture.
+public static const uint FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered

@@ -329,6 +329,7 @@ public final class RtComposite {
     static final int FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728;
     static final int FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912;
     static final int FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824;
+    static final int FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
     // The sky cache's buffer: world_common.slang's SKY_CACHE_W x SKY_CACHE_H float4 texels.
