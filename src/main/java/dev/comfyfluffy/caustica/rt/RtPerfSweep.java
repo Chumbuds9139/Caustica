@@ -133,7 +133,9 @@ public final class RtPerfSweep {
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
-        context = String.format(Locale.ROOT, "bounces %d, samples per pixel %d, RIS candidates %d, "
+        String modVersion = FabricLoader.getInstance().getModContainer(CausticaMod.MOD_ID)
+                .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
+        context = String.format(Locale.ROOT, "Caustica " + modVersion + ", bounces %d, samples per pixel %d, RIS candidates %d, "
                 + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s", bounces, spp, ris, cloudText,
                 fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
                 ser ? "on" : "off");
