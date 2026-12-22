@@ -39,16 +39,13 @@ public static const float RESTIR_SPATIAL_M_CAP = 2.0;
 // lake or a lit cave reaches hundreds. This only keeps the number finite. What stops fireflies is the
 // brightness limit below, applied to the light a sample brings and not to how rarely it is picked.
 public static const float RESTIR_MAX_W = 1.0e6;
-public static const float RESTIR_MIN_PHAT = 1.0e-4;
+public static const float RESTIR_MIN_PHAT = 1.0e-6; // far below what the exposure can lift out of black
 // GGX alpha from which RIS carries a surface's specular reflection of block emitters. Exactly one of two
 // estimators may do it: RIS here, or the BSDF-sampled ray that hits the emitter and gathers its emission.
 // Adding both doubled every lamp highlight on rough metal. A wide lobe rarely sends its one ray to a small
 // lamp, so RIS is less noisy there; a tight one makes RIS samples spike while the ray finds the lamp. Offline
 // renders put the crossover near 0.05 for one lamp and near 0.1 for a wall of them; METAL (0.09) takes RIS.
 public static const float EMITTER_NEE_MIN_ALPHA = 0.08;
-// Minimum importance floor to avoid aggressive discard of emissive samples like Shroomlight
-// (prevents black spots / flicker from reservoirs dropping low-luma but valid emitters).
-public static const float RESTIR_PHAT_EMISSIVE_FLOOR = 5.0e-3;
 // Brightest reflected light one sample may bring, at an emitter scale of 1.
 public static const float RESTIR_MAX_SAMPLE_LUMINANCE = 16.0;
 public static const float RESTIR_JACOBIAN_MIN = 0.2;
@@ -147,19 +144,14 @@ public float3 evalSampleContribSplit(float3 sp, float3 lnrm, float3 le, float ar
         contrib = outDiff;
     }
     float rawPhat = luminance(contrib);
-    // If facing away and no SSS, this is truly unlit -> keep zero to allow culling.
-    // Floor only applies when there is some front-facing contribution (even tiny) to avoid
-    // aggressive discard of dim but valid emissives (Shroomlight fix).
     if (rawPhat <= 0.0) {
-        phat = 0.0;
         outDiff = float3(0.0, 0.0, 0.0);
         outSpec = float3(0.0, 0.0, 0.0);
-        return float3(0.0,0.0,0.0);
+        return float3(0.0, 0.0, 0.0);
     }
-    // Minimum importance floor: prevents aggressive discard of emissive samples like
-    // Shroomlight / Redstone Lamp that may have low NDL but still carry visible energy.
-    float emissiveFloor = luminance(le) * 0.01 * saturate(area / max(dist2, 1.0));
-    phat = max(rawPhat, max(RESTIR_MIN_PHAT, max(emissiveFloor * 0.1, RESTIR_PHAT_EMISSIVE_FLOOR)));
+    // The importance is the light itself. A floor used to stand here; it made every light of a dim place
+    // equally important, so the picks there were near random and the grain a third stronger.
+    phat = max(rawPhat, RESTIR_MIN_PHAT);
     return contrib;
 }
 
@@ -518,10 +510,6 @@ public bool restirValidJacobian(Reservoir source, float3 hitPos, float3 n) {
 // stands for source.M candidates, therefore its resampling weight is pHat_current * W * M. All three
 // factors are bounded before entering the stream; invalid Jacobians and near-zero targets are discarded
 // rather than allowed to manufacture a huge reciprocal weight in finalization.
-//
-// Fix for Shroomlight flicker / burned faces: instead of hard rejecting targets below MIN_PHAT
-// (which caused aggressive discard and black spots), clamp to a small floor. This guarantees a minimum
-// importance weight so emissive blocks keep contributing and don't flicker.
 public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
                  float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
                  float rough, bool twoSided, float sss, inout uint seed) {
@@ -532,13 +520,7 @@ public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
     float target;
     evalSampleContrib(source.pos, source.lnrm, source.le, source.area,
             hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss, target);
-    // Emissive floor instead of hard discard to avoid black/burned flicker (Shroomlight fix)
-    float floorPhat = max(RESTIR_MIN_PHAT, RESTIR_PHAT_EMISSIVE_FLOOR);
-    if (!(target >= floorPhat)) {
-        // If target is tiny but emitter is strong, keep it with floor to prevent aggressive discard
-        if (target <= 0.0 && luminance(source.le) < 0.01) return; // truly behind face and dim
-        target = floorPhat;
-    }
+    if (!(target > 0.0)) return;
     // The source's W belongs to the source's place; here it may at most reach the brightness limit.
     float w = min(target * sourceW, restirMaxSampleLuminance()) * acceptedM;
     if (!(w > 0.0)) return;
