@@ -52,9 +52,7 @@ public struct PackedPathSegment {
     public float3 ro;
     public uint rd;
     public uint throughput;
-    public uint currentExtinction;
-    public uint outerExtinction;
-    public uint mediumIors;
+    public PackedMediumStack medium;
     public uint rayCone;
     public uint seed;
     public uint pathFlags;
@@ -116,15 +114,11 @@ public PackedPathSegment packPathSegment(PathSegment seg, uint nextRecord) {
     p.ro = seg.ro;
     p.rd = packUnorm16x2(octEncode(seg.rd));
     p.throughput = packRgb9e5(seg.throughput);
-    p.currentExtinction = packRgb9e5(seg.medium.current.extinction);
-    p.outerExtinction = packRgb9e5(seg.medium.outer.extinction);
-    p.mediumIors = packHalf2(float2(seg.medium.current.ior, seg.medium.outer.ior));
+    p.medium = packMediumStack(seg.medium);
     p.rayCone = packHalf2(float2(seg.rayConeWidth, seg.rayConeSpread));
     p.seed = seg.seed;
     p.pathFlags = (uint(seg.bounce) & 15u)
             | (seg.showCelestial ? 1u << 8u : 0u)
-            | (seg.medium.current.water ? 1u << 9u : 0u)
-            | (seg.medium.outer.water ? 1u << 10u : 0u)
             // Bits 11..26 carry the 16-bit UNORM prefix-scatter Fresnel weight.
             | ((uint(round(saturate(seg.prefixScatterWeight) * 65535.0)) & 0xffffu) << 11u);
     p.nextRecord = nextRecord;
@@ -132,26 +126,126 @@ public PackedPathSegment packPathSegment(PathSegment seg, uint nextRecord) {
 }
 
 public PathSegment unpackPathSegment(PackedPathSegment p) {
-    float2 iors = unpackHalf2(p.mediumIors);
-    Medium current;
-    current.ior = iors.x;
-    current.extinction = unpackRgb9e5(p.currentExtinction);
-    current.water = (p.pathFlags & (1u << 9u)) != 0u;
-    Medium outer;
-    outer.ior = iors.y;
-    outer.extinction = unpackRgb9e5(p.outerExtinction);
-    outer.water = (p.pathFlags & (1u << 10u)) != 0u;
-    MediumStack medium;
-    medium.current = current;
-    medium.outer = outer;
     float2 cone = unpackHalf2(p.rayCone);
     PathSegment seg = makePathSegment(p.ro, octDecode(unpackUnorm16x2(p.rd)),
-            unpackRgb9e5(p.throughput), medium, cone.x, cone.y, p.seed,
+            unpackRgb9e5(p.throughput), unpackMediumStack(p.medium), cone.x, cone.y, p.seed,
             int(p.pathFlags & 15u), (p.pathFlags & (1u << 8u)) != 0u);
     seg.prefixScatterWeight = float((p.pathFlags >> 11u) & 0xffffu) / 65535.0;
     return seg;
 }
 
-// Walk only the visually-primary dielectric chain. The terminal non-dielectric/miss trace is repeated
-// by the indirect pass, so the returned record describes the state immediately BEFORE that trace.
-// This keeps closest-hit payload data out of the queue and, critically, writes the record before any
+public PathSegment loadPathSegment(uint recordIndex) {
+    return unpackPathSegment(ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[recordIndex]);
+}
+
+// ---- What a path keeps while its rays are under way.
+//
+// The GPU cannot hold registers during a trace. Whatever a raygen still needs afterwards is written to memory
+// before the ray and read back after it, for every pixel and every ray, so each value a path carries from one
+// bounce to the next costs time on all of them. The types below keep that set small: yes/no state shares one
+// word, the media travel packed the way the queue record packs them, and light goes straight into the pixel's
+// sums. When the bounce loop needs something new, prefer re-reading or recomputing it after the trace over
+// carrying it across.
+
+// The lobe a path's light belongs to, for NRD's two signals. The first surface that picks a direction decides it.
+public static const uint LOBE_OPEN = 0u; // nothing has picked yet; such light counts as diffuse
+public static const uint LOBE_DIFFUSE = 1u;
+public static const uint LOBE_SPECULAR = 2u;
+
+public struct PathFlags {
+    public uint bits;
+
+    bool has(uint bit) { return (bits & bit) != 0u; }
+    [mutating] void put(uint bit, bool on) { bits = on ? (bits | bit) : (bits & ~bit); }
+
+    // The next ray may see the sun and moon discs (see tracePath).
+    public property bool showCelestial { get { return has(1u); } set { put(1u, newValue); } }
+    // Lamp sampling at the previous vertex already covered the listed emitters this ray can hit.
+    public property bool emittersSampled { get { return has(2u); } set { put(2u, newValue); } }
+    // A diffuse or rough lobe has blurred what the path sees from here on.
+    public property bool scatteredRough { get { return has(4u); } set { put(4u, newValue); } }
+    // The path still owes its first lamp-lit surface the ReSTIR estimate.
+    public property bool restirPending { get { return has(8u); } set { put(8u, newValue); } }
+    // One of the paths that warm the SHaRC cache.
+    public property bool updatesSharc { get { return has(16u); } set { put(16u, newValue); } }
+    // The next hit's distance is the one NRD wants for this path's lobe.
+    public property bool awaitsHitDistance { get { return has(32u); } set { put(32u, newValue); } }
+    public property uint lobe {
+        get { return (bits >> 8u) & 3u; }
+        set { bits = (bits & ~(3u << 8u)) | (newValue << 8u); }
+    }
+    public property int firstBounce {
+        get { return int((bits >> 16u) & 15u); }
+        set { bits = (bits & ~(15u << 16u)) | ((uint(newValue) & 15u) << 16u); }
+    }
+};
+
+// MediumStack in three words, exactly as PackedPathSegment stores it. An index of refraction is never negative,
+// so its sign says whether that medium is water.
+public struct PackedMediumStack {
+    public uint currentExtinction;
+    public uint outerExtinction;
+    public uint iors;
+
+    public bool inWater() { return (iors & 0x8000u) != 0u; }
+};
+
+public PackedMediumStack packMediumStack(MediumStack stack) {
+    PackedMediumStack p;
+    p.currentExtinction = packRgb9e5(stack.current.extinction);
+    p.outerExtinction = packRgb9e5(stack.outer.extinction);
+    p.iors = packHalf2(float2(stack.current.ior, stack.outer.ior))
+            | (stack.current.water ? 0x8000u : 0u) | (stack.outer.water ? 0x80000000u : 0u);
+    return p;
+}
+
+public MediumStack unpackMediumStack(PackedMediumStack p) {
+    float2 iors = abs(unpackHalf2(p.iors));
+    MediumStack stack;
+    stack.current.ior = iors.x;
+    stack.current.extinction = unpackRgb9e5(p.currentExtinction);
+    stack.current.water = p.inWater();
+    stack.outer.ior = iors.y;
+    stack.outer.extinction = unpackRgb9e5(p.outerExtinction);
+    stack.outer.water = (p.iors & 0x80000000u) != 0u;
+    return stack;
+}
+
+// Light gathered by all paths of one pixel, summed per lobe because NRD filters the two apart. The picture is
+// their total, so no third sum is carried for it.
+public struct PixelLight {
+    public float3 diffuse;
+    public float3 specular;
+    public uint hitDistances; // packHalf2: nearest first-bounce hit of each lobe, 0 = no data (REBLUR's convention)
+
+    [mutating] public void add(float3 radiance, uint lobe) {
+        if (lobe == LOBE_SPECULAR) {
+            specular += radiance;
+        } else {
+            diffuse += radiance;
+        }
+    }
+
+    // For a surface that has not picked the path's lobe yet: each part goes to its own sum.
+    [mutating] public void add(float3 diffusePart, float3 specularPart, uint lobe) {
+        if (lobe == LOBE_OPEN) {
+            diffuse += diffusePart;
+            specular += specularPart;
+        } else {
+            add(diffusePart + specularPart, lobe);
+        }
+    }
+
+    [mutating] public void addHitDistance(float hitT, uint lobe) {
+        if (hitT <= 0.0) {
+            return;
+        }
+        float2 nearest = unpackHalf2(hitDistances);
+        if (lobe == LOBE_SPECULAR) {
+            nearest.y = nearest.y > 0.0 ? min(nearest.y, hitT) : hitT;
+        } else {
+            nearest.x = nearest.x > 0.0 ? min(nearest.x, hitT) : hitT;
+        }
+        hitDistances = packHalf2(nearest);
+    }
+};

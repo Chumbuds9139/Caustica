@@ -82,7 +82,7 @@ public Reservoir resEmpty() {
 
 // Unshadowed contribution of a fixed light sample point at surface (hitPos,n,v); out p-hat = its
 // luminance (the resampling target). Evaluated from the UNBIASED hitPos — SURF_BIAS is applied only to
-// the shadow-ray origin in shadeReservoir, on whichever side the survivor sample lands. Three receiver
+// the shadow-ray origin in traceLamp, on whichever side the survivor sample lands. Three receiver
 // modes share one target function because they are mutually exclusive per candidate:
 //   - front hemisphere (ndl>0): the same Lambert(+GGX) BRDF split the sun NEE uses;
 //   - twoSided (particles): billboards have no back face, ndl=abs(ndl) folds both sides into the front;
@@ -493,8 +493,10 @@ public bool restirConnectionGeometry(float3 samplePos, float3 sampleNormal,
 }
 
 public bool restirValidJacobian(Reservoir source, float3 hitPos, float3 n) {
-    float sourceGeometry;
-    float currentGeometry;
+    // Set here although both are out parameters: `||` may leave the second one unwritten, and a value the
+    // compiler cannot prove dead is carried around the whole bounce loop.
+    float sourceGeometry = 0.0;
+    float currentGeometry = 0.0;
     if (!restirConnectionGeometry(source.pos, source.lnrm,
             source.sourcePos, source.sourceNormal, sourceGeometry)
             || !restirConnectionGeometry(source.pos, source.lnrm,
@@ -670,36 +672,69 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     return result;
 }
 
-// Shade a finalized reservoir: recompute the survivor's contribution at (hitPos,n,v), cast ONE shadow
-// ray, and return throughput-free radiance contrib*vis*W. The one ray serves whichever term fired for
-// the survivor (front BRDF, twoSided billboard, or SSS backscatter) — the origin is biased toward the
-// sample's side of the surface.
-public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                      float3 F0, float rough, bool twoSided, float sss) {
+// A finalized reservoir's lamp as seen from the receiver, ready for its shadow ray. Everything that can be
+// settled before the ray is settled here, because whatever is needed after it has to be stored while it is
+// under way (see PathFlags in segment.slang).
+public struct LampShot {
+    public float3 light;  // what the receiver returns, free of throughput, if nothing is in the way; 0 = no ray
+    public float3 target; // the point on the lamp
+    public uint info;     // the specular share of `light` per channel, 10-bit UNORM each, and LAMP_SHOT_REUSED
+
+    public float3 specularShare() {
+        return float3(info & 0x3ffu, (info >> 10u) & 0x3ffu, (info >> 20u) & 0x3ffu) / 1023.0;
+    }
+};
+// The reservoir went through ReSTIR reuse: its light is bounded after the shadow ray.
+public static const uint LAMP_SHOT_REUSED = 0x80000000u;
+
+// `splitLobes` also works out how much of the light is specular, for a surface whose light NRD filters per lobe.
+public LampShot aimLamp(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
+                 float3 F0, float rough, bool twoSided, float sss, bool splitLobes) {
+    LampShot shot;
+    shot.light = float3(0.0, 0.0, 0.0);
+    shot.target = s.pos;
+    shot.info = 0u;
     if (s.W <= 0.0 || s.phat <= 0.0) {
-        return float3(0.0, 0.0, 0.0);
+        return shot;
     }
     float phat;
-    float3 contrib = evalSampleContrib(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
-            diffAlb, F0, rough, twoSided, sss, phat);
+    float3 diffPart;
+    float3 specPart;
+    float3 contrib = evalSampleContribSplit(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
+            diffAlb, F0, rough, twoSided, sss, phat, diffPart, specPart);
     if (phat <= 0.0) {
+        return shot;
+    }
+    shot.light = contrib * (s.restir != 0u ? min(s.W, RESTIR_MAX_W) : s.W);
+    if (splitLobes) {
+        uint3 share = uint3(saturate(specPart / max(contrib, 1.0e-20)) * 1023.0 + 0.5);
+        shot.info = share.x | (share.y << 10u) | (share.z << 20u);
+    }
+    if (s.restir != 0u) {
+        shot.info |= LAMP_SHOT_REUSED;
+    }
+    return shot;
+}
+
+// Fire the shot's ONE shadow ray and return the light that arrives, still free of throughput. The one ray serves
+// whichever term fired for the lamp (front BRDF, twoSided billboard, or SSS backscatter) — the origin is biased
+// toward the lamp's side of the surface.
+public float3 traceLamp(LampShot shot, float3 hitPos, float3 n) {
+    if (max(shot.light.x, max(shot.light.y, shot.light.z)) <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     // Pick the shadow-ray origin on the sample's side of the surface FIRST, then measure the ray from
     // that origin — measuring dist from hitPos while tracing from the biased origin shifts the ray tip
     // up to SURF_BIAS*ndl toward the emitter plane, beating the 0.001*dist stop-short margin for lights
     // closer than ~SURF_BIAS/0.001 blocks -> shadow ray hits the emitter's own face -> per-texel black.
-    float side = dot(n, s.pos - hitPos) >= 0.0 ? 1.0 : -1.0;
+    float side = dot(n, shot.target - hitPos) >= 0.0 ? 1.0 : -1.0;
     float3 origin = hitPos + side * n * SURF_BIAS;
-    float3 toL = s.pos - origin;
+    float3 toL = shot.target - origin;
     float dist = length(toL);
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
-    VisibilityResult shadow = surfaceVisibility(origin, toL / dist, dist * 0.999,
-            FEATURE_PROBE_NO_SURFACE_LAMP_RAY);
-    float3 vis = shadow.transmittance;
-    float appliedW = s.restir != 0u ? min(s.W, RESTIR_MAX_W) : s.W;
-    float3 shaded = contrib * vis * appliedW;
-    if (s.restir != 0u) {
+    float3 shaded = shot.light * surfaceVisibility(origin, toL / dist, dist * 0.999,
+            FEATURE_PROBE_NO_SURFACE_LAMP_RAY).transmittance;
+    if ((shot.info & LAMP_SHOT_REUSED) != 0u) {
         // Last-line firefly suppression after visibility and target re-evaluation. This catches the case
         // where a capped p-hat was selected but the full RGB contribution at the final receiver is much
         // larger. Hue is preserved by scaling all channels together.
@@ -711,54 +746,6 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, flo
         }
     }
     return shaded;
-}
-
-// NRD-only twin of shadeReservoir: the SAME winning-sample estimate (identical shadow ray, W cap and
-// firefly clamp), but with the diffuse/specular terms split for REBLUR_DIFFUSE_SPECULAR. Kept as a
-// separate entry point so the ordinary path keeps calling shadeReservoir untouched.
-public void shadeReservoirSplit(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                      float3 F0, float rough, bool twoSided, float sss,
-                      out float3 outDiff, out float3 outSpec) {
-    outDiff = float3(0.0, 0.0, 0.0);
-    outSpec = float3(0.0, 0.0, 0.0);
-    if (s.W <= 0.0 || s.phat <= 0.0) {
-        return;
-    }
-    float phat;
-    float3 diffPart;
-    float3 specPart;
-    evalSampleContribSplit(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
-            diffAlb, F0, rough, twoSided, sss, phat, diffPart, specPart);
-    if (phat <= 0.0) {
-        return;
-    }
-    // Same origin/measure/shadow sequence as shadeReservoir — see the comments there; the two must
-    // stay in lockstep or the split estimate diverges from the ordinary one.
-    float side = dot(n, s.pos - hitPos) >= 0.0 ? 1.0 : -1.0;
-    float3 origin = hitPos + side * n * SURF_BIAS;
-    float3 toL = s.pos - origin;
-    float dist = length(toL);
-    VisibilityResult shadow = surfaceVisibility(origin, toL / dist, dist * 0.999,
-            FEATURE_PROBE_NO_SURFACE_LAMP_RAY);
-    float3 vis = shadow.transmittance;
-    float appliedW = s.restir != 0u ? min(s.W, RESTIR_MAX_W) : s.W;
-    outDiff = diffPart * vis * appliedW;
-    outSpec = specPart * vis * appliedW;
-    if (s.restir != 0u) {
-        // Same luminance clamp as shadeReservoir, applied proportionally so the split keeps the hue.
-        float shadedLuminance = luminance(outDiff + outSpec);
-        if (!(shadedLuminance >= 0.0)) {
-            outDiff = float3(0.0, 0.0, 0.0);
-            outSpec = float3(0.0, 0.0, 0.0);
-            return;
-        }
-        float maxLuminance = restirMaxSampleLuminance();
-        if (shadedLuminance > maxLuminance) {
-            float scale = maxLuminance / shadedLuminance;
-            outDiff *= scale;
-            outSpec *= scale;
-        }
-    }
 }
 
 // Analytic held-item light (WorldPush.handLight): xyz position in the rebased space, w packed

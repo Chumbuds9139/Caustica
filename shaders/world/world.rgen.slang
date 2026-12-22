@@ -33,30 +33,76 @@ import clouds;
 import fog;
 import sharc;
 
-// First-bounce lobe decomposition for NRD (REBLUR_DIFFUSE_SPECULAR): alongside the combined
-// radiance L, accumulates per-lobe radiance (outLdiff/outLspec) and the first-bounce hit distance
-// per lobe (0 = lobe not traced / no data, REBLUR's convention). Every term added to L lands in
-// exactly one of the two accumulators, so L == outLdiff + outLspec remains bit-exact and the
-// ordinary (non-NRD) output is untouched. The lobe a path belongs to is decided once: dielectric
+// Per-frame path limits, read from the settings where they are used (see worldPush in world_core.slang).
+int bounceCap() { return int(worldPush.maxBounces & 0xFFu); }
+// Bits 8-15: the last diffuse bounce that still sees entities and block entities (entities.gi-bounces).
+int entityBounceCap() { return int((worldPush.maxBounces >> 8u) & 0xFFu); }
+// FEATURE_EARLY_ROULETTE (a video option, on by default) starts roulette at the first bounce at any
+// bounce count. Unbiased either way; the later start only trades frame time for less multi-bounce noise.
+int rouletteStart() { return (bounceCap() <= 3 || worldFeature(worldPush, FEATURE_EARLY_ROULETTE)) ? 1 : 2; }
+uint samplesPerPixel() { return max(worldPush.spp, 1u); }
+// RIS emitter NEE: direct lighting from block emitters is active when lights are published and the
+// candidate count is non-zero. Off => emitters are gathered only on path hits (legacy behaviour).
+bool lampSamplingOn() { return worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0; }
+
+// Camera rays, mirror chains and the first few diffuse bounces see everything; deeper diffuse bounces skip
+// entities and block entities (CULL_SECONDARY_FAR, see trace.slang).
+uint secondaryCull(PathFlags path, int bounce) {
+    return (path.showCelestial || bounce <= entityBounceCap()) ? CULL_SECONDARY : CULL_SECONDARY_FAR;
+}
+
+// Quality tier of the sky, clouds and fog the current ray sees. FEATURE_SIMPLE_ROUGH_REFLECTION_SKY (a video
+// option, on by default): once the path has scattered off a diffuse or rough lobe, its later specular rays take
+// the cheap tier, because the lobe has already blurred away the detail the full tier resolves.
+bool fullMedia(PathFlags path) {
+    return path.showCelestial
+            && !(path.scatteredRough && worldFeature(worldPush, FEATURE_SIMPLE_ROUGH_REFLECTION_SKY));
+}
+
+// Direct-hit emission of the surface in the payload, free of throughput. It is the material HDR baseline
+// (EMISSIVE_STRENGTH * JSON override, baked in Java) times the runtime scale of its kind, so terrain blocks and
+// dynamic entities can be adjusted independently from the options menu.
+float3 payloadEmittedLight() {
+    return float3(payload.albedo) * payloadEmission()
+            * max(payloadDynamicEntity() ? worldPush.lightScales.y : worldPush.lightScales.x, 0.0);
+}
+
+// The path tracer: resumes one queued continuation and adds what it gathers to the pixel's sums.
+//
+// Light is summed per lobe for NRD (REBLUR_DIFFUSE_SPECULAR), together with the first-bounce hit distance of
+// each lobe. Every term lands in exactly one of the two sums and the picture is their total, so the ordinary
+// (non-NRD) output does not depend on the split. The lobe a path belongs to is decided once: dielectric
 // segments are specular from the start; an opaque shading point classifies by its chosen
-// continuation lobe; until then (camera prefix, sky) the diffuse bucket is the catch-all.
-public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
-                 bool restirEligiblePath, bool restirOwner, float restirSampleScale,
-                 uint2 dimensions,
-                 out float3 outLdiff, out float3 outLspec,
-                 out float outHitDiff, out float outHitSpec) {
-    float3 L = float3(0.0, 0.0, 0.0);
-    float3 Ldiff = float3(0.0, 0.0, 0.0);
-    float3 Lspec = float3(0.0, 0.0, 0.0);
-    float hitDiff = 0.0;
-    float hitSpec = 0.0;
-    // channel: 0 = not yet classified (diffuse catch-all), 1 = diffuse path, 2 = specular path.
-    int channel = seg.bounce > 0 ? 2 : 0;
+// continuation lobe; until then (camera prefix, sky) the diffuse sum is the catch-all.
+//
+// Mind what is still needed after a trace. All of it is stored while the ray is under way and loaded again, on
+// every bounce of every pixel (see PathFlags in segment.slang), so settings are re-read, flags share a word and
+// each surface term is added the moment it is known.
+void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
+    // Nothing of the pixel's previous path may leak into this one: its shadow rays see the full scene again
+    // (narrowed per bounce below), and no first-person surface is being shaded yet (see visibility()).
+    gv_secondaryCull = CULL_SECONDARY;
+    payload = makeRadiancePayload(0u, 0u);
+    PathSegment seg = loadPathSegment(recordIndex);
     // Segments split off a dielectric start mid-flight: their first trace inside this call IS the
     // specular continuation hop, so its hit distance feeds the specular channel.
-    int pendingHitChannel = seg.bounce > 0 ? 2 : 0;
+    PathFlags path;
+    path.bits = 0u;
+    path.firstBounce = seg.bounce;
+    path.lobe = seg.bounce > 0 ? LOBE_SPECULAR : LOBE_OPEN;
+    path.awaitsHitDistance = seg.bounce > 0;
+    // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
+    // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
+    // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
+    // would be a double-counted firefly. Reset true on every specular/water bounce, false on a diffuse one.
+    path.showCelestial = seg.showCelestial;
+    // Whether the previous vertex's RIS already sampled the block emitters this ray can hit, so a listed
+    // emitter it lands on must not add its emission again. True after a diffuse bounce and after a specular
+    // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA); false for camera rays, water and
+    // glass, tighter lobes and entities, whose emitter reflections come from the traced ray alone.
+    path.emittersSampled = !seg.showCelestial;
+    path.scatteredRough = !seg.showCelestial;
     float3 ro = seg.ro;
-    float3 rd = seg.rd;
     float3 throughput = seg.throughput;
 
     // ---- Cloud over the prefix Pass A already consumed.
@@ -96,8 +142,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             if (fogEnabled(worldPush) && !cameraSubmerged()) {
                 FogVolume preFog = fogSegment(worldPush, worldPush.camOffset, toStart / prefixDist,
                                               prefixDist, seed, seg.showCelestial);
-                L += throughput * preFog.scatter;
-                Lspec += throughput * preFog.scatter;
+                light.add(throughput * preFog.scatter, LOBE_SPECULAR);
                 throughput *= preFog.transmittance;
             }
             // Pass A has already attenuated the camera-to-interface prefix before it queued this
@@ -108,10 +153,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             // circles / concentric contours at a camera-dependent path length).
             if (cameraSubmerged()) {
                 float branchWeight = saturate(seg.prefixScatterWeight);
-                float3 prefixWaterScatter = waterHazeScattering(toStart / prefixDist, prefixDist)
-                        * branchWeight;
-                L += prefixWaterScatter;
-                Lspec += prefixWaterScatter;
+                light.add(waterHazeScattering(toStart / prefixDist, prefixDist) * branchWeight, LOBE_SPECULAR);
             }
             // Atmospheric clouds are not part of an underwater camera prefix: integrating the deck
             // through water produced a hard horizon seam / dark tile when rays split at the surface.
@@ -119,29 +161,25 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             if (!cameraSubmerged() && !cloudProbeSkips(worldPush, true, true)) {
                 CloudVolume pre = cloudSegment(worldPush, float3(0.0, 0.0, 0.0), toStart / prefixDist,
                                                prefixDist, cloudSkyAmbient(worldPush), seg.showCelestial);
-                L += throughput * pre.scatter;
-                Lspec += throughput * pre.scatter;
+                light.add(throughput * pre.scatter, LOBE_SPECULAR);
                 throughput *= pre.transmittance;
             }
         }
     }
-    float rayConeWidth = seg.rayConeWidth;
-    float rayConeSpread = max(seg.rayConeSpread, RAY_CONE_MIN_SPREAD);
-    int maxBounces = int(worldPush.maxBounces & 0xFFu);
-    // Bits 8-15: the last diffuse bounce that still sees entities and block entities (entities.gi-bounces).
-    int entityGiBounces = int((worldPush.maxBounces >> 8u) & 0xFFu);
-    // FEATURE_EARLY_ROULETTE (a video option, on by default) starts roulette at the first bounce at any
-    // bounce count. Unbiased either way; the later start only trades frame time for less multi-bounce noise.
-    int rrStart = (maxBounces <= 3 || worldFeature(worldPush, FEATURE_EARLY_ROULETTE)) ? 1 : 2;
-    // RIS emitter NEE: direct lighting from block emitters is active when lights are published and the
-    // candidate count is non-zero. Off => emitters are gathered only on path hits (legacy behaviour).
-    bool risOn = worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0;
+    // The rest of the record, read again here because the prefix above may have fired a ray.
+    PathSegment start = loadPathSegment(recordIndex);
+    float3 rd = start.rd;
+    uint rayCone = packHalf2(float2(start.rayConeWidth, max(start.rayConeSpread, RAY_CONE_MIN_SPREAD)));
+    // The medium the segment starts in. For the camera segment that is water when the eye is submerged
+    // (so the first ray already carries the right relative index and absorption); for a segment split off
+    // a dielectric it is whatever the parent was travelling through.
+    PackedMediumStack mediumWords = packMediumStack(start.medium);
     // The explicit pc.restirMode uniform chooses the final-color estimator. On the first stable receiver
-    // of leaf 0, sample 0 shades the ReSTIR reservoir and is scaled by SPP; sibling SPP paths skip ONLY
-    // that receiver. Consequently frame averaging contains one full ReSTIR estimate rather than one
+    // of the camera segment, sample 0 shades the ReSTIR reservoir and is scaled by SPP; sibling SPP paths skip
+    // ONLY that receiver. Consequently frame averaging contains one full ReSTIR estimate rather than one
     // ReSTIR estimate diluted by (SPP-1) legacy RIS estimates. Deeper/random paths remain ordinary RIS.
-    bool restirPathOn = restirEligiblePath && restirEnabled() && risOn;
-    bool restirReceiverPending = restirPathOn;
+    bool restirOwner = sampleIndex == 0u;
+    path.restirPending = sampleIndex < samplesPerPixel() && restirEnabled() && lampSamplingOn();
     // SHaRC back-propagation state: the last vertices that wrote cache entries, with the path
     // throughput at registration (see sharc.slang). Every new shaded vertex, a sky miss and a
     // cache-hit termination push their outgoing radiance back into these entries, which is what
@@ -150,55 +188,22 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
     // Update sparsity (NVIDIA's sparse Update pass): only a fraction of paths warms the cache, and
     // a selected path updates at every vertex so each entry's samples stay complete. Evaluated once
     // per path from the freshly mixed seed, so SPP samples and split leaves gate independently.
-    bool sharcUpdatePath = sharcEnabled() && sharcReady(worldPush)
+    path.updatesSharc = sharcEnabled() && sharcReady(worldPush)
             && sharcPathSelected(worldPush, seed);
     // Independent light-proposal RNG. Screen-space coherent selection is intentionally deferred until
     // there is a real presampled RIS tile buffer; direct sharing made tile-shaped lighting noise visible.
     // Measured: making a 16x16 tile share this seed recovers at most 1.3ms, so a future pool should share
     // the POOL rather than the seed — the win is in removing dependent loads, not in coherence.
+    uint2 pix = DispatchRaysIndex().xy;
     uint proposalSeed = pix.x * 1973u + pix.y * 9277u + 26699u
             ^ worldPush.frameIndex * 2654435761u ^ sampleIndex * 2246822519u;
     proposalSeed = pcg(proposalSeed);
-    // The medium the segment starts in. For the camera segment that is water when the eye is submerged
-    // (so the first ray already carries the right relative index and absorption); for a segment split off
-    // a dielectric it is whatever the parent was travelling through.
-    MediumStack medium = seg.medium;
-    bool waterWaves = waterWavesEnabled(); // animated geometric water waves
-    // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
-    // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
-    // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
-    // would be a double-counted firefly. Reset true on every specular/water bounce, false on a diffuse one.
-    bool showCelestial = seg.showCelestial;
-    // Whether the previous vertex's RIS already sampled the block emitters this ray can hit, so a listed
-    // emitter it lands on must not add its emission again. True after a diffuse bounce and after a specular
-    // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA); false for camera rays, water and
-    // glass, tighter lobes and entities, whose emitter reflections come from the traced ray alone.
-    bool emittersSampled = !seg.showCelestial;
-    // FEATURE_SIMPLE_ROUGH_REFLECTION_SKY (a video option, on by default): once the path has scattered off
-    // a diffuse or rough lobe, its later specular rays take the cheap sky/cloud/fog tier, because the lobe
-    // has already blurred away the detail the full tier resolves. Off, mediaFull below is showCelestial.
-    bool simpleRoughSky = worldFeature(worldPush, FEATURE_SIMPLE_ROUGH_REFLECTION_SKY);
-    bool scatteredRough = !seg.showCelestial;
-    // Pass B treats every hit it sees as one indirect-depth step, regardless of material or selected
-    // continuation lobe. Deliberately start at zero instead of seg.bounce: the first hit of either
-    // queued split branch is still the primary-terminal shading point. Hits 0 and 1 retain SSS; RIS
-    // remains active with its full configured candidate count at every hit. Pass A's primary/interface
-    // prefix is outside this SSS quality budget.
-    int indirectDepth = 0;
-    gv_secondaryCull = CULL_SECONDARY; // a new path starts with the full scene; set per bounce below
-    for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
-        // Camera rays, mirror chains and the first entityGiBounces diffuse bounces see everything; deeper
-        // diffuse bounces skip entities and block entities (CULL_SECONDARY_FAR, see trace.slang).
-        uint secondaryCull = (showCelestial || bounce <= entityGiBounces)
-                ? CULL_SECONDARY : CULL_SECONDARY_FAR;
-        // Quality tier of the sky, clouds and fog this ray sees (see simpleRoughSky above).
-        bool mediaFull = showCelestial && !(simpleRoughSky && scatteredRough);
-        gv_cheapMedia = showCelestial && !mediaFull;
-        bool cameraRay = bounce == 0 && seg.bounce == 0;
-        gv_cameraRay = cameraRay;
+    for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++) {
+        gv_cheapMedia = path.showCelestial && !fullMedia(path);
+        gv_cameraRay = bounce == 0; // a path that starts beyond an interface begins at a later bounce
         // Same back-face skip as pass A's trace of this ray (camera inside a solid block). It runs
         // through the ordinary trace below: the re-traces need the payload straight after each hit.
-        gv_skipTerrainBackFaces = cameraRay && cameraInSolidBlock();
+        gv_skipTerrainBackFaces = gv_cameraRay && cameraInSolidBlock();
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
         // Primary (bounce 0) is the camera ray (CULL_PRIMARY): sees particles but not the first-person
@@ -208,28 +213,29 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         if (!rayTraceable(ro, rd)) {
             break;
         }
+        uint cullMask = bounce == 0 ? CULL_PRIMARY : secondaryCull(path, bounce);
+        float2 cone = unpackHalf2(rayCone);
 #ifdef CAUSTICA_ENABLE_EXT_SER
         // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
         // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
-        uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
+        uint pathPhaseHint = bounce >= bounceCap() ? 2u : (bounce >= rouletteStart() ? 1u : 0u);
         // Diagnostic split: only the first serBounces bounces take the hit-object path (15 = all of them).
         uint serBounces = (worldPush.featureFlags >> SER_BOUNCES_SHIFT) & SER_BOUNCES_MASK;
         if (!gv_skipTerrainBackFaces && (serBounces == SER_BOUNCES_MASK || uint(bounce) < serBounces)) {
-            traceRadianceReordered(bounce == 0 ? CULL_PRIMARY : secondaryCull, ro, 0.0, rd, 10000.0,
-                                   showCelestial, medium.current.water, rayConeWidth, rayConeSpread,
-                                   pathPhaseHint);
+            traceRadianceReordered(cullMask, ro, 0.0, rd, 10000.0,
+                                   path.showCelestial, mediumWords.inWater(), cone.x, cone.y, pathPhaseHint);
         } else {
-            traceRadiance(bounce == 0 ? CULL_PRIMARY : secondaryCull, ro, 0.0, rd, 10000.0,
-                          showCelestial, medium.current.water, rayConeWidth, rayConeSpread);
+            traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
+                          path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
         }
 #else
-        traceRadiance(bounce == 0 ? CULL_PRIMARY : secondaryCull, ro, 0.0, rd, 10000.0,
-                      showCelestial, medium.current.water, rayConeWidth, rayConeSpread);
+        traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
+                      path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
 #endif
         gv_cameraRay = false;
         gv_skipTerrainBackFaces = false;
         // The point this ray reaches is shaded with the same view of the scene it was found with.
-        gv_secondaryCull = secondaryCull;
+        gv_secondaryCull = secondaryCull(path, bounce);
 
         if (bounce == 0) {
             // Camera rays only: the viewmodel is masked out of every other ray type, so only the primary
@@ -242,14 +248,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // First-bounce hit distance capture: the trace we just ran is the continuation hop whose
         // distance REBLUR wants for the lobe that spawned it. A miss leaves the distance at 0 —
         // REBLUR's "no data" value, which it treats as a skipped lobe rather than zero distance.
-        if (pendingHitChannel != 0 && payload.hitT >= 0.0) {
-            if (pendingHitChannel == 1) {
-                hitDiff = payload.hitT;
-            } else {
-                hitSpec = payload.hitT;
-            }
-            pendingHitChannel = 0;
+        if (path.awaitsHitDistance && payload.hitT >= 0.0) {
+            light.addHitDistance(payload.hitT, path.lobe);
+            path.awaitsHitDistance = false;
         }
+        MediumStack medium = unpackMediumStack(mediumWords);
+        bool mediaFull = fullMedia(path);
 
         if (payload.hitT < 0.0) {
             // world.rmiss writes sky radiance (gradient + sun/moon disc + stars) into payload.albedo. The
@@ -289,19 +293,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                         : lerp(1.0, skyFog.transmittance, 1.0 - FOG_ALBEDO);
                 sky = sky * skyKept + skyFog.scatter;
             }
-            L += throughput * sky;
-            if (channel == 2) {
-                Lspec += throughput * sky;
-            } else {
-                Ldiff += throughput * sky;
-            }
+            light.add(throughput * sky, path.lobe);
             // SHaRC: the sky is a real light source for every earlier path vertex. Propagating it
             // back teaches their voxels the sky ambient their continuation rays would find — this is
             // NVIDIA's SharcUpdateMiss. Only diffuse continuations propagate: a showCelestial
             // segment's sky contains the sun/moon disc (it is rendered into specular reflections),
             // and diffuse receivers already get that light from NEE — feeding the disc into the
             // cache would inject exactly the fireflies the disc-gating exists to prevent.
-            if (sharcUpdatePath && !showCelestial) {
+            if (path.updatesSharc && !path.showCelestial) {
                 sharcPropagateToPath(worldPush, sharcState, ro, sky, throughput);
             }
             break;
@@ -318,13 +317,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             // bounded and blue-biased; because it is proportional to lightRadiance, this term fades
             // into darkness at night instead of creating the old glowing blue water.
             if (medium.current.water && cameraSubmerged()) {
-                float3 waterFogContribution = waterHazeScattering(rd, payload.hitT);
-                L += throughput * waterFogContribution;
-                if (channel == 2) {
-                    Lspec += throughput * waterFogContribution;
-                } else {
-                    Ldiff += throughput * waterFogContribution;
-                }
+                light.add(throughput * waterHazeScattering(rd, payload.hitT), path.lobe);
             }
             throughput *= mediumTransmittance;
         }
@@ -337,20 +330,16 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // reflections, refractions and the cave's dark in exactly the places the surface shadows
         // do — there is no second fog world to keep in sync.
         //
-        // fogSegThroughput: the path's throughput at this segment's START. A segment's own
-        // in-scatter must be weighted by everything the path travelled through BEFORE it, not by
-        // the segment's own darkening; the emitter term below accumulates at shading time (the
-        // light sample only exists then) and must not silently pick up this segment's fog T.
-        float3 fogSegThroughput = throughput;
+        // segmentKept: the share of the light behind it that this segment's fog and clouds let through. A
+        // segment's own in-scatter must be weighted by everything the path travelled through BEFORE it, not
+        // by the segment's own darkening; the emitter term below accumulates at shading time (the light
+        // sample only exists then) and divides this share out again, so it never picks up this segment's T.
+        float segmentKept = 1.0;
         if (fogEnabled(worldPush) && fogAppliesHere(medium)) {
             FogVolume segFog = fogSegment(worldPush, ro, rd, payload.hitT, seed, mediaFull);
-            L += throughput * segFog.scatter;
-            if (channel == 2) {
-                Lspec += throughput * segFog.scatter;
-            } else {
-                Ldiff += throughput * segFog.scatter;
-            }
+            light.add(throughput * segFog.scatter, path.lobe);
             throughput *= segFog.transmittance;
+            segmentKept = segFog.transmittance;
         }
 
         // Cloud crossed on the way to this hit. The deck is a real volume in the world, so a ray that
@@ -364,26 +353,30 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // it is the same kind of thing: a participating medium along this segment. Being in the path
         // integral rather than at a display seam is what makes it correct in reflections and
         // refractions too.
-        if (!cloudProbeSkips(worldPush, cameraRay, mediaFull)) {
+        if (!cloudProbeSkips(worldPush, bounce == 0, mediaFull)) {
             // showCelestial marks the rays whose clouds are seen directly (camera + specular bounces),
             // so it selects the full march; diffuse continuations take the cheap one — see cloudSegment.
             CloudVolume segCloud = cloudSegment(worldPush, ro - worldPush.camOffset, rd,
                                                 payload.hitT, cloudSkyAmbient(worldPush),
-                                                cloudFullTier(worldPush, cameraRay, mediaFull));
-            L += throughput * segCloud.scatter;
-            if (channel == 2) {
-                Lspec += throughput * segCloud.scatter;
-            } else {
-                Ldiff += throughput * segCloud.scatter;
-            }
+                                                cloudFullTier(worldPush, bounce == 0, mediaFull));
+            light.add(throughput * segCloud.scatter, path.lobe);
             throughput *= segCloud.transmittance;
+            segmentKept *= segCloud.transmittance;
         }
 
         float3 n = payload.normal; // oriented toward the incoming ray by the closest-hit
         float3 hitPos = ro + rd * payload.hitT;
-        rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
+        // A hit hands the cone it was traced with back in the payload, so it need not be kept separately.
+        float2 hitCone = unpackHalf2(payload.rayCone);
+        float rayConeWidth = max(hitCone.x + hitCone.y * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
+        float rayConeSpread = hitCone.y;
         uint material = payloadMaterial();
-        int hitDepth = indirectDepth++;
+        // Pass B treats every hit it sees as one indirect-depth step, regardless of material or selected
+        // continuation lobe. Deliberately counted from the segment's first bounce: the first hit of either
+        // queued split branch is still the primary-terminal shading point. Hits 0 and 1 retain SSS; RIS
+        // remains active with its full configured candidate count at every hit. Pass A's primary/interface
+        // prefix is outside this SSS quality budget.
+        int hitDepth = bounce - path.firstBounce;
 
         // ---- Dielectric interface: water, stained glass, ice. ONE handler and one behaviour — every
         // dielectric is a volume. Fresnel from the relative index across the face, then reflect or
@@ -398,7 +391,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
             // A dielectric has no local shading term. At the path cap its continuation cannot be traced,
             // so avoid computing an unused Fresnel choice, medium update, and roulette step.
-            if (bounce >= maxBounces) {
+            if (bounce >= bounceCap()) {
                 break;
             }
             bool isWater = material == MATERIAL_WATER;
@@ -411,6 +404,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             // world-stable: rebased hit XZ plus the pushed anchor (terrain origin mod 4096) survives
             // the per-move terrain rebase.
             float3 geometricNormal = n; // unrippled; ray origins offset along this
+            bool waterWaves = waterWavesEnabled(); // animated geometric water waves
             WaterWaves waterSurf = flatWaterWaves(hitPos, payload.hitT, geometricNormal);
             if (isWater && waterWaves) {
                 float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
@@ -455,17 +449,19 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 } else {
                     mediumPop(medium);
                 }
+                mediumWords = packMediumStack(medium);
             }
             // A dielectric interface IS the specular event for this path: from here on everything
             // belongs to the specular channel, and the next trace's hit distance is the specular hit
             // distance REBLUR wants (measured from the interface).
-            if (channel == 0) {
-                channel = 2;
-                pendingHitChannel = 2;
+            if (path.lobe == LOBE_OPEN) {
+                path.lobe = LOBE_SPECULAR;
+                path.awaitsHitDistance = true;
             }
-            showCelestial = true; // specular interface: the continuation ray may see the sun/moon disc
-            emittersSampled = false;
-            if (bounce >= rrStart) {
+            path.showCelestial = true; // specular interface: the continuation ray may see the sun/moon disc
+            path.emittersSampled = false;
+            rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
+            if (bounce >= rouletteStart()) {
                 float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
                 if (rndf(seed) > q) {
                     break;
@@ -482,8 +478,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         if (material == MATERIAL_PARTICLE) {
             // Particles shade diffuse-only (no specular term exists for billboards), so an
             // unclassified path hitting one becomes a diffuse path here.
-            if (channel == 0) {
-                channel = 1;
+            if (path.lobe == LOBE_OPEN) {
+                path.lobe = LOBE_DIFFUSE;
             }
             float3 albedo = payload.albedo;
 
@@ -503,13 +499,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 // clear water rather than opaque blue pixels; background transport stays refracted.
                 float3 dropTint = float3(0.92, 0.96, 0.98);
                 float weatherSheet = lerp(0.0025, 0.018, saturate(worldPush.sunDir.w));
-                float3 glint = throughput * dropTint * weatherSheet * coverage;
-                L += glint;
-                if (channel == 2) {
-                    Lspec += glint;
-                } else {
-                    Ldiff += glint;
-                }
+                light.add(throughput * dropTint * weatherSheet * coverage, path.lobe);
 
                 // Procedural micro-lens displacement; the irregular phase moves with world position
                 // and the shared animation clock, avoiding the fixed blue streak look of vanilla
@@ -551,19 +541,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                         0.009 * refractStrength * sin(phaseX + phaseZ), bendZ));
                 throughput *= 1.0 - 0.035 * coverage * saturate(refractStrength);
                 ro = hitPos + rd * 0.035;
-                showCelestial = false;
+                rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
+                path.showCelestial = false;
                 continue;
             }
 
             float particleEmission = payloadEmission();
             if (particleEmission > 0.0) {
-                float3 particleGlow = throughput * albedo * particleEmission * max(worldPush.lightScales.y, 0.0);
-                L += particleGlow;
-                if (channel == 2) {
-                    Lspec += particleGlow;
-                } else {
-                    Ldiff += particleGlow;
-                }
+                light.add(throughput * albedo * particleEmission * max(worldPush.lightScales.y, 0.0), path.lobe);
             }
 
             float3 lightDir = worldPush.lightDir.xyz;
@@ -590,13 +575,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                     // double-dark when ray-traced clouds were enabled.
                     vis *= cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
                     if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                        float3 particleNee = throughput * albedo * INV_PI * worldPush.lightRadiance.xyz * ndl * vis;
-                        L += particleNee;
-                        if (channel == 2) {
-                            Lspec += particleNee;
-                        } else {
-                            Ldiff += particleNee;
-                        }
+                        light.add(throughput * albedo * INV_PI * worldPush.lightRadiance.xyz * ndl * vis, path.lobe);
                     }
                 }
             }
@@ -611,13 +590,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                         + lightningIrradiance(handOrigin, hitPos, n, true)
                         + max(worldPush.nightVision.xyz, float3(0.0, 0.0, 0.0));
                 if (max(particleSpecialIrr.x, max(particleSpecialIrr.y, particleSpecialIrr.z)) > 0.0) {
-                    float3 particleSpecial = throughput * albedo * INV_PI * particleSpecialIrr;
-                    L += particleSpecial;
-                    if (channel == 2) {
-                        Lspec += particleSpecial;
-                    } else {
-                        Ldiff += particleSpecial;
-                    }
+                    light.add(throughput * albedo * INV_PI * particleSpecialIrr, path.lobe);
                 }
             }
 
@@ -626,10 +599,10 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             // RIS direct lighting from block emitters (lava, glowstone, torches, ...) — same reservoir
             // sampler as terrain/entities, but two-sided: a billboard has no back face, so light
             // striking either side of the quad should still land (matches the sun/moon NEE above).
-            if (risOn) {
-                bool shadeWithRestir = restirReceiverPending && restirOwner;
-                bool skipSiblingRis = restirReceiverPending && !restirOwner;
-                restirReceiverPending = false;
+            if (lampSamplingOn()) {
+                bool shadeWithRestir = path.restirPending && restirOwner;
+                bool skipSiblingRis = path.restirPending && !restirOwner;
+                path.restirPending = false;
                 if (!skipSiblingRis) {
                     uint freshCandidates = shadeWithRestir
                             ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
@@ -638,45 +611,35 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                             float3(0.0, 0.0, 0.0), 1.0, true, 0.0, freshCandidates,
                             seed, proposalSeed);
                     if (shadeWithRestir) {
-                        r = restirSpatiotemporal(r, pix, dimensions, hitPos, payload.motionPrev,
+                        r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
                                 n, v, rd, albedo, float3(0.0, 0.0, 0.0),
                                 1.0, true, 0.0, seed);
                     }
-                    float estimatorScale = shadeWithRestir ? restirSampleScale : 1.0;
-                    float3 particleRis = throughput * shadeReservoir(r, hitPos, n, v, rd, albedo,
-                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0) * estimatorScale;
-                    L += particleRis;
+                    LampShot shot = aimLamp(r, hitPos, n, v, rd, albedo,
+                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, false);
                     // twoSided shading has no specular term — the whole estimate is diffuse.
-                    if (channel == 2) {
-                        Lspec += particleRis;
-                    } else {
-                        Ldiff += particleRis;
-                    }
+                    light.add(throughput * traceLamp(shot, hitPos, n)
+                            * (shadeWithRestir ? float(samplesPerPixel()) : 1.0), path.lobe);
                 }
             }
 
-            if (bounce >= maxBounces) {
+            if (bounce >= bounceCap()) {
                 break;
             }
             throughput *= albedo;
             ro = hitPos + n * SURF_BIAS;
             rd = cosineDir(n, seed);
-            rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            showCelestial = false; // diffuse receiver: direct sun/moon was handled by NEE above
-            emittersSampled = true;
-            scatteredRough = true;
+            rayCone = packHalf2(float2(rayConeWidth, max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD)));
+            path.showCelestial = false; // diffuse receiver: direct sun/moon was handled by NEE above
+            path.emittersSampled = true;
+            path.scatteredRough = true;
             continue;
         }
 
         float3 albedo = payload.albedo;
-        // SHaRC needs the surface's OWN incoming light (emission + NEE + RIS + hand light + SSS) to
-        // warm the cache, so capture the accumulated path radiance before the first local term lands.
-        // localAdded / throughput below recovers a path-independent environment estimate.
-        float3 surfaceLightBaseline = L;
-        // What this vertex adds to L that a cache entry must not hold (see the update block below):
-        // sharcNotSurface is no light of this surface at all, sharcListedEmission belongs to the arriving ray.
-        float3 sharcNotSurface = float3(0.0, 0.0, 0.0);
-        float3 sharcListedEmission = float3(0.0, 0.0, 0.0);
+        // The light this surface itself sends back along the ray (emission + NEE + RIS + hand light + SSS), free
+        // of the path's throughput: what a SHaRC entry holds. Every term goes into the pixel's sums and in here.
+        float3 ownLight = float3(0.0, 0.0, 0.0);
         // Boat interior fix: detect dynamic entity (boat, minecart) early for two-sided lighting
         bool isDynamicEntityEarly = payloadDynamicEntity();
         // LabPBR SSS strength (0 when the material has none, or when the player turned SSS off:
@@ -690,8 +653,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // direction pair, zw the NEE light-position pair. Reading the tile costs one word and does not
         // touch the PCG stream, so with no tile published every call site below keeps its exact old
         // draw order — the tile-absent path stays bit-identical to the white-noise renderer.
+        // The BSDF pair is read again further down: a word from the tile is cheaper than a value kept alive
+        // across the shadow rays in between.
         bool blueNoiseOn = blueNoiseEnabled();
-        float4 blueNoise = blueNoiseTexel(uint2(pix), uint(bounce) * 17u + sampleIndex * 131u);
+        uint blueNoiseSalt = uint(bounce) * 17u + sampleIndex * 131u;
+        float4 blueNoise = blueNoiseTexel(pix, blueNoiseSalt);
 
         // Material split. Metals tint F0 by albedo and have no diffuse lobe; dielectrics use a fixed
         // 0.04 F0, sourced from the chit (LabPBR custom/metal F0, or the dielectric default it applies).
@@ -713,18 +679,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // the scene. The emitter gate mirrors the regular emission term below: a portal that RIS
         // samples as a light source is not double-counted on continuations RIS already covered.
         if ((payload.flags & PAYLOAD_END_PORTAL_UNLIT) != 0u) {
-            float emission = payloadEmission();
-            bool gateEmitter = risOn && payloadEmitterInList();
-            if (emission > 0.0 && (!gateEmitter || !emittersSampled)) {
-                float emissionScale = isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x;
-                float3 emissive = throughput * albedo * emission * max(emissionScale, 0.0);
-                L += emissive;
-                // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal.
-                if (channel == 2) {
-                    Lspec += emissive;
-                } else {
-                    Ldiff += emissive;
-                }
+            // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal.
+            if (!(lampSamplingOn() && payloadEmitterInList() && path.emittersSampled)) {
+                light.add(throughput * payloadEmittedLight(), path.lobe);
             }
             break;
         }
@@ -745,28 +702,23 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // back the entry its own previous vertex just wrote (self-feedback / energy gain).
         if (sharcEnabled() && sharcReady(worldPush)
                 && bounce >= int(worldPush.sharcParams2.x)
-                && channel != 2
+                && path.lobe != LOBE_SPECULAR
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0
-                && !restirReceiverPending
+                && !path.restirPending
                 && payload.hitT > worldPush.sharcParams.x * SHARC_CELL_DIAGONAL) {
-            gv_sharcDbgQueried = 1u;
+            gv_sharcDbg |= SHARC_DBG_QUERIED;
             float3 sharcCached;
             float sharcSamples;
             if (sharcQuery(worldPush, hitPos, n, sharcCached, sharcSamples)) {
                 // Entries leave out the emission of listed emitters: RIS at the previous vertex already
                 // sampled it for almost every ray that gets here. Add it back for the rest.
-                if (!emittersSampled && risOn && payloadEmitterInList()) {
-                    sharcCached += albedo * payloadEmission()
-                            * max(isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x, 0.0);
+                if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
+                    sharcCached += payloadEmittedLight();
                 }
-                gv_sharcDbgHit = 1u;
-                gv_sharcDbgCount = max(gv_sharcDbgCount, sharcSamples);
-                float3 sharcGi = throughput * sharcCached * worldPush.sharcParams.y;
-                L += sharcGi;
-                // Cached GI is the diffuse lobe's tail; even an unclassified (channel 0) split-leaf
-                // vertex reached here via its diffuse continuation.
-                Ldiff += sharcGi;
+                sharcDebugHit(sharcSamples);
+                // Cached GI is the diffuse lobe's tail.
+                light.add(throughput * sharcCached * worldPush.sharcParams.y, LOBE_DIFFUSE);
                 // Feed the cached tail back one hop so upstream voxels learn multi-bounce GI
                 // (NVIDIA's cache resampling), then stop tracing this path.
                 sharcPropagateToPath(worldPush, sharcState, hitPos, sharcCached, throughput);
@@ -781,27 +733,19 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // primary ray, dielectric bounces and tight specular lobes still add it, since no emitter NEE
         // happened along those. Emitters NOT in the light buffer (sparse/sub-threshold footprints, entities) are
         // never NEE-sampled, so they always gather — bit-identical to the no-NEE path, no energy lost.
-        // Emission is the material HDR baseline (EMISSIVE_STRENGTH * JSON override, baked in Java).
-        // Apply the runtime global scale here so terrain blocks and dynamic entities can be adjusted
-        // independently from the options menu.
-        float emission = payloadEmission();
         // One gate drives both the RIS call below and the direct-hit emission suppression here. They must
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
-        bool gateEmitter = risOn && payloadEmitterInList();
-        if (emission > 0.0 && (!gateEmitter || !emittersSampled)) {
-            float emissionScale = isDynamicEntityEarly ? worldPush.lightScales.y : worldPush.lightScales.x;
-            float3 emissive = throughput * albedo * emission * max(emissionScale, 0.0);
-            L += emissive;
-            if (gateEmitter) {
-                sharcListedEmission = emissive;
-            }
+        bool gateEmitter = lampSamplingOn() && payloadEmitterInList();
+        if (payloadEmission() > 0.0 && (!gateEmitter || !path.emittersSampled)) {
+            float3 emissive = payloadEmittedLight();
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
-            if (channel == 2) {
-                Lspec += emissive;
-            } else {
-                Ldiff += emissive;
+            light.add(throughput * emissive, path.lobe);
+            // A listed emitter's own emission belongs to the arriving ray, not to the cache entry (see the
+            // update block below, which picks it up again from the payload).
+            if (!gateEmitter) {
+                ownLight += emissive;
             }
         }
 
@@ -851,13 +795,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
                 // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
                 // so it applies to the whole NEE term (diffuse + specular).
-                if (medium.current.water && waterWaves && shadow.waterHitT > 0.0) {
+                if (medium.current.water && shadow.waterHitT > 0.0 && waterWavesEnabled()) {
                     vis *= waterCaustic(p + lightDir * shadow.waterHitT, lightDir, shadow.waterHitT);
                 }
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
-                    // terms: their sum is the brdf the combined path always used (bit-identical L), and
-                    // the split is what the NRD per-lobe signal needs.
+                    // terms: an unclassified primary hit hands each to its own lobe's sum.
                     float3 brdfDiff = diffAlb * INV_PI;
                     float3 h = normalize(lightDir + v);
                     float ndh = max(0.0, dot(n, h));
@@ -867,121 +810,22 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                     float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
                     float3 F = fresnelSchlick(vdh, F0);
                     float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
-                    float3 brdf = brdfDiff + brdfSpec;
-                    float3 nee = throughput * brdf * worldPush.lightRadiance.xyz * ndl * vis;
-                    L += nee;
-                    if (channel == 0) {
-                        // Unclassified primary hit: split direct light by BRDF lobe.
-                        Ldiff += throughput * brdfDiff * worldPush.lightRadiance.xyz * ndl * vis;
-                        Lspec += throughput * brdfSpec * worldPush.lightRadiance.xyz * ndl * vis;
-                    } else if (channel == 1) {
-                        Ldiff += nee;
-                    } else {
-                        Lspec += nee;
-                    }
+                    float3 arriving = worldPush.lightRadiance.xyz * ndl * vis;
+                    light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
+                    ownLight += (brdfDiff + brdfSpec) * arriving;
                 }
-            }
-        }
-
-        // Analytic held-item light: direct NEE toward the luminous item in the player's hand
-        // (WorldPush.handLight). Held items never enter the RIS emitter buffer, so without this
-        // term their captured flame lights the scene through rare indirect bounce hits only —
-        // a torch in hand would barely brighten the blocks in front of it. Lambertian only; the
-        // flame itself still gathers as ordinary emissive geometry on direct hit. Two-sided for
-        // dynamic entities, mirroring the celestial NDL convention above. Night vision's fill light rides
-        // the same term, on surfaces a camera or mirror ray reached only (see nightVisionIrradiance).
-        float3 specialIrr = handLightIrradiance(p, hitPos, n, isDynamicEntityEarly)
-                + lightningIrradiance(p, hitPos, n, isDynamicEntityEarly);
-        if (showCelestial && worldPush.nightVision.w > 0.0) {
-            float3 nightFill = nightVisionIrradiance(p, n, seed);
-            specialIrr += nightFill;
-            sharcNotSurface += throughput * diffAlb * INV_PI * nightFill;
-        }
-        if (max(specialIrr.x, max(specialIrr.y, specialIrr.z)) > 0.0) {
-            float3 specialNee = throughput * diffAlb * INV_PI * specialIrr;
-            L += specialNee;
-            if (channel == 2) {
-                Lspec += specialNee;
-            } else {
-                Ldiff += specialNee;
             }
         }
 
         float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
 
-        // Boat interior fix: dynamic entities (boats, minecarts) have concave interior faces
-        // where a single-sided NDL would be negative, causing black interior. Reuse early flag.
-        bool twoSidedEmitter = isDynamicEntityEarly; // fix boat interior + minecart
-
-        // Emitter direct lighting. In ReSTIR mode the owner sample shades the reused reservoir here and
-        // sibling SPP samples omit this one receiver, so frame averaging contains the ReSTIR result rather
-        // than silently blending it back toward RIS. OFF and deeper vertices execute the original RIS path.
-        // Front lobe + SSS backlighting still share one shadow ray.
-        if (risOn) {
-            bool shadeWithRestir = restirReceiverPending && restirOwner;
-            bool skipSiblingRis = restirReceiverPending && !restirOwner;
-            restirReceiverPending = false;
-            if (!skipSiblingRis) {
-                uint freshCandidates = shadeWithRestir
-                        ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
-                        : worldPush.risCandidates;
-                Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
-                        activeSss, freshCandidates, seed, proposalSeed);
-                if (shadeWithRestir) {
-                    r = restirSpatiotemporal(r, pix, dimensions, hitPos, payload.motionPrev,
-                            n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss, seed);
-                }
-                float estimatorScale = shadeWithRestir ? restirSampleScale : 1.0;
-                float3 ris = throughput * shadeReservoir(r, hitPos, n, v, rd, diffAlb, F0, rough,
-                        twoSidedEmitter, activeSss) * estimatorScale;
-                L += ris;
-                // Fog in-scatter from the very light the reservoir just shaded the surface with —
-                // same sample, same estimator scale, no second light selection anywhere, which is
-                // the whole trick that keeps cost flat at five hundred torches. The term fires its
-                // own short shadow ray from the fog's quadrature point instead of reusing the
-                // receiver's, so a wall between the flame and the MIDDLE of the segment cannot leak
-                // the cone (fog.slang). Emission-family light rides the diffuse bucket, matching
-                // the direct-hit emission convention above, and the pre-fog segment throughput
-                // keeps it from eating this segment's own darkening twice.
-                if (fogEnabled(worldPush) && fogAppliesHere(medium) && mediaFull
-                        && r.W > 0.0 && r.phat > 0.0) {
-                    float3 fogE = fogEmitterScatter(worldPush, ro, rd, payload.hitT,
-                            r.pos, r.lnrm, r.le, r.area, fogSegThroughput * estimatorScale,
-                            luminance(L), seed) * estimatorScale;
-                    fogE *= fogSegThroughput;
-                    L += fogE;
-                    sharcNotSurface += fogE;
-                    if (channel == 2) {
-                        Lspec += fogE;
-                    } else {
-                        Ldiff += fogE;
-                    }
-                }
-                if (nrdEnabled()) {
-                    if (channel == 0) {
-                        // Unclassified primary hit: split the reservoir estimate by BRDF lobe. Costs a
-                        // second shadow ray, so it only runs on the NRD path.
-                        float3 risDiff;
-                        float3 risSpec;
-                        shadeReservoirSplit(r, hitPos, n, v, rd, diffAlb, F0, rough,
-                                twoSidedEmitter, activeSss, risDiff, risSpec);
-                        Ldiff += throughput * risDiff * estimatorScale;
-                        Lspec += throughput * risSpec * estimatorScale;
-                    } else if (channel == 1) {
-                        Ldiff += ris;
-                    } else {
-                        Lspec += ris;
-                    }
-                }
-            }
-        }
-
         // Thin-surface SSS transmission. Light entering from the back face scatters through toward the
         // viewer via a forward-biased HG phase (leaves/grass backlit by the sun glow when you look
         // through them toward the light source). Shadow ray fires from the back face to avoid
         // self-occlusion. cosT = dot(lightDir, rd): rd tracks the ray toward the sun when the sun is
-        // behind the slab, giving cosT ≈ 1 → forward-scatter peak.
-        if (sss > 0.0 && celestialLit && hitDepth <= MAX_SSS_INDIRECT_DEPTH) {
+        // behind the slab, giving cosT ≈ 1 → forward-scatter peak. It follows the front-face NEE directly so
+        // that the sampled sun direction and cloud shadow they share do not have to outlive the lamp rays.
+        if (activeSss > 0.0 && celestialLit) {
             float backNdl = max(0.0, dot(-n, lightDir));
             if (backNdl > 0.0) {
                 VisibilityResult shadowBack = surfaceVisibility(hitPos - n * SURF_BIAS, lightDir, 10000.0,
@@ -998,22 +842,88 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                     visB *= cloudShadow;
                     // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
                     // flicker with the same light bands as the floor around it.
-                    if (medium.current.water && waterWaves && shadowBack.waterHitT > 0.0) {
+                    if (medium.current.water && shadowBack.waterHitT > 0.0 && waterWavesEnabled()) {
                         visB *= waterCaustic(hitPos + lightDir * shadowBack.waterHitT,
                                              lightDir, shadowBack.waterHitT);
                     }
                     if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
                         float cosT = dot(lightDir, rd);
-                        float3 sssTerm = throughput * diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * backNdl * worldPush.lightRadiance.xyz * visB;
-                        L += sssTerm;
                         // Back-face transmission is a diffuse-scattering event.
-                        if (channel == 2) {
-                            Lspec += sssTerm;
-                        } else {
-                            Ldiff += sssTerm;
-                        }
+                        float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(cosT, SSS_G) * backNdl
+                                * worldPush.lightRadiance.xyz * visB;
+                        light.add(throughput * sssTerm, path.lobe);
+                        ownLight += sssTerm;
                     }
                 }
+            }
+        }
+
+        // Analytic held-item light: direct NEE toward the luminous item in the player's hand
+        // (WorldPush.handLight). Held items never enter the RIS emitter buffer, so without this
+        // term their captured flame lights the scene through rare indirect bounce hits only —
+        // a torch in hand would barely brighten the blocks in front of it. Lambertian only; the
+        // flame itself still gathers as ordinary emissive geometry on direct hit. Two-sided for
+        // dynamic entities, mirroring the celestial NDL convention above. Night vision's fill light rides
+        // the same term, on surfaces a camera or mirror ray reached only (see nightVisionIrradiance).
+        float3 specialIrr = handLightIrradiance(p, hitPos, n, isDynamicEntityEarly)
+                + lightningIrradiance(p, hitPos, n, isDynamicEntityEarly);
+        ownLight += diffAlb * INV_PI * specialIrr;
+        if (path.showCelestial && worldPush.nightVision.w > 0.0) {
+            specialIrr += nightVisionIrradiance(p, n, seed); // no light of this surface, so a cache entry leaves it out
+        }
+        if (max(specialIrr.x, max(specialIrr.y, specialIrr.z)) > 0.0) {
+            light.add(throughput * diffAlb * INV_PI * specialIrr, path.lobe);
+        }
+
+        // Boat interior fix: dynamic entities (boats, minecarts) have concave interior faces
+        // where a single-sided NDL would be negative, causing black interior. Reuse early flag.
+        bool twoSidedEmitter = isDynamicEntityEarly; // fix boat interior + minecart
+
+        // Emitter direct lighting. In ReSTIR mode the owner sample shades the reused reservoir here and
+        // sibling SPP samples omit this one receiver, so frame averaging contains the ReSTIR result rather
+        // than silently blending it back toward RIS. OFF and deeper vertices execute the original RIS path.
+        // Front lobe + SSS backlighting still share one shadow ray.
+        if (lampSamplingOn()) {
+            bool shadeWithRestir = path.restirPending && restirOwner;
+            bool skipSiblingRis = path.restirPending && !restirOwner;
+            path.restirPending = false;
+            if (!skipSiblingRis) {
+                uint freshCandidates = shadeWithRestir
+                        ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
+                        : worldPush.risCandidates;
+                Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
+                        activeSss, freshCandidates, seed, proposalSeed);
+                if (shadeWithRestir) {
+                    r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
+                            n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss, seed);
+                }
+                float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;
+                LampShot shot = aimLamp(r, hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss,
+                        path.lobe == LOBE_OPEN && nrdEnabled());
+                // Fog in-scatter from the very light the reservoir is about to shade the surface with —
+                // same sample, same estimator scale, no second light selection anywhere, which is
+                // the whole trick that keeps cost flat at five hundred torches. The term fires its
+                // own short shadow ray from the fog's quadrature point instead of reusing the
+                // receiver's, so a wall between the flame and the MIDDLE of the segment cannot leak
+                // the cone (fog.slang). Emission-family light rides the diffuse bucket, matching
+                // the direct-hit emission convention above, and the pre-fog segment throughput
+                // keeps it from eating this segment's own darkening twice.
+                //
+                // It comes before the surface's own ray because it needs the whole lamp; the surface only
+                // needs the light and the point it already took from it. What the lamp would add to the surface
+                // counts as gathered light, so the cone is judged against the lit pixel.
+                if (fogEnabled(worldPush) && fogAppliesHere(medium) && mediaFull
+                        && r.W > 0.0 && r.phat > 0.0) {
+                    float3 fogSegThroughput = segmentKept > 0.0 ? throughput / segmentKept : float3(0.0, 0.0, 0.0);
+                    float3 gathered = light.diffuse + light.specular + throughput * shot.light * estimatorScale;
+                    light.add(fogEmitterScatter(worldPush, ro, rd, payload.hitT,
+                            r.pos, r.lnrm, r.le, r.area, fogSegThroughput * estimatorScale,
+                            luminance(gathered), seed), path.lobe);
+                }
+                float3 lamp = traceLamp(shot, hitPos, n) * estimatorScale;
+                float3 lampSpecular = lamp * shot.specularShare();
+                light.add(throughput * (lamp - lampSpecular), throughput * lampSpecular, path.lobe);
+                ownLight += lamp;
             }
         }
 
@@ -1029,8 +939,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // early bounces. The old write-side restriction to bounce < startBounce left the cells that
         // queries actually look up (deep, non-camera-visible surfaces) permanently cold, which is
         // why the debug view showed a wall of red. The written value is the vertex's own outgoing
-        // radiance: everything the path added since surfaceLightBaseline (emission + NEE/RIS + hand
-        // light + SSS), demodulated by the path throughput. That light is also back-propagated into
+        // radiance (ownLight: emission + NEE/RIS + hand light + SSS). That light is also back-propagated into
         // the previous vertices' entries, so each entry converges toward the full outgoing radiance
         // of its surface — the direct-plus-indirect quantity the query above replaces a vertex with.
         //
@@ -1039,23 +948,21 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         // vision's fill, and a listed emitter's own emission, which RIS at the querying path's previous
         // vertex has already sampled. The earlier vertices do get that emission: it was only added at all
         // when no RIS had covered it.
-        if (sharcUpdatePath && !exactSpecular) {
-            float3 localAdded = L - surfaceLightBaseline - sharcNotSurface;
-            if (max(throughput.r, max(throughput.g, throughput.b)) > 1.0e-3
-                    && !any(isnan(localAdded)) && !any(isinf(localAdded))) {
-                float3 localOut = localAdded / throughput;
-                sharcPropagateToPath(worldPush, sharcState, hitPos, localOut, throughput);
-                uint sharcIndex;
-                float3 ownOut = max(localOut - sharcListedEmission / throughput, 0.0);
-                if (sharcWrite(worldPush, hitPos, n, ownOut, sharcIndex)) {
-                    sharcRegisterPathVertex(sharcState, sharcIndex, hitPos, throughput);
-                }
+        if (path.updatesSharc && !exactSpecular) {
+            float3 outgoing = ownLight;
+            if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
+                outgoing += payloadEmittedLight();
+            }
+            sharcPropagateToPath(worldPush, sharcState, hitPos, outgoing, throughput);
+            uint sharcIndex = SHARC_INVALID_INDEX;
+            if (sharcMeasures(throughput) && sharcWrite(worldPush, hitPos, n, ownLight, sharcIndex)) {
+                sharcRegisterPathVertex(worldPush, sharcState, sharcIndex, hitPos, throughput);
             }
         }
 
         // Preserve all local lighting at the terminal hit, but do not sample a continuation that the
         // bounce loop cannot trace.
-        if (bounce >= maxBounces) {
+        if (bounce >= bounceCap()) {
             break;
         }
 
@@ -1064,6 +971,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         float ps = exactSpecular && luminance(diffAlb) <= 1.0e-6
                        ? 1.0
                        : clamp(luminance(F0) / (luminance(F0) + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
+        blueNoiseOn = blueNoiseEnabled();
+        blueNoise = blueNoiseTexel(pix, blueNoiseSalt);
         if (rndf(seed) < ps) {
             float3 l;
             if (exactSpecular) {
@@ -1087,19 +996,19 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             }
             ro = p;
             rd = l;
-            showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
+            path.showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
             // Whether RIS above carried this lobe's emitters. Never on entities: their two-sided estimate is
             // diffuse only (see evalSampleContribSplit).
-            emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA && !twoSidedEmitter;
+            path.emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA && !twoSidedEmitter;
             if (rough > MIRROR_MEDIA_MAX_ALPHA) {
-                scatteredRough = true; // a lobe this wide blurs the sky's detail away (see simpleRoughSky)
+                path.scatteredRough = true; // a lobe this wide blurs the sky's detail away (see fullMedia)
             }
             // First-bounce decomposition: the lobe chosen at the unclassified primary hit decides the
-            // channel everything from here on belongs to, and the next trace's hit distance is that
-            // lobe's hit distance for REBLUR. Deeper bounces keep the channel they inherited.
-            if (channel == 0) {
-                channel = 2;
-                pendingHitChannel = 2;
+            // sum everything from here on belongs to, and the next trace's hit distance is that
+            // lobe's hit distance for REBLUR. Deeper bounces keep the lobe they inherited.
+            if (path.lobe == LOBE_OPEN) {
+                path.lobe = LOBE_SPECULAR;
+                path.awaitsHitDistance = true;
             }
         } else {
             throughput *= diffAlb / (1.0 - ps);
@@ -1107,18 +1016,19 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             rd = blueNoiseOn ? cosineDir(n, blueNoise.x, blueNoise.y)
                              : cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
-            emittersSampled = true;
-            scatteredRough = true;
-            if (channel == 0) {
-                channel = 1;
-                pendingHitChannel = 1;
+            path.showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
+            path.emittersSampled = true;
+            path.scatteredRough = true;
+            if (path.lobe == LOBE_OPEN) {
+                path.lobe = LOBE_DIFFUSE;
+                path.awaitsHitDistance = true;
             }
         }
+        rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
 
         // Russian roulette on deeper bounces: survive with prob = max channel, rescale survivors.
         // Standard path tracing - no forced boost, let natural indirect do the work.
-        if (bounce >= rrStart) {
+        if (bounce >= rouletteStart()) {
             float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
             if (rndf(seed) > q) {
                 break;
@@ -1126,12 +1036,22 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             throughput /= q;
         }
     }
-    // Every term was classified into exactly one accumulator, so the split is exact.
-    outLdiff = Ldiff;
-    outLspec = Lspec;
-    outHitDiff = hitDiff;
-    outHitSpec = hitSpec;
-    return L;
+}
+
+// The queue record of this pixel's camera segment (leaf 0) or of the branch it split off (leaf 1);
+// PATH_NO_NEXT when there is none. Looked up from the pixel each time instead of being carried through the paths.
+uint pathRecord(uint leaf) {
+    uint2 dimensions = DispatchRaysDimensions().xy;
+    uint2 pix = DispatchRaysIndex().xy;
+    uint record = pix.y * dimensions.x + pix.x;
+    if (leaf > 0u) {
+        // The queue holds two records per pixel; nextRecord is range-checked before it addresses the queue.
+        record = ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[record].nextRecord;
+        if (record >= 2u * dimensions.x * dimensions.y) {
+            record = PATH_NO_NEXT;
+        }
+    }
+    return record;
 }
 
 [shader("raygeneration")]
@@ -1147,49 +1067,23 @@ void main() {
     if (debugViewId(pc.debugViewPacked) != 0u && debugViewId(pc.debugViewPacked) != SHARC_DEBUG_VIEW_ID) {
         return; // pass A owns guide visualization output
     }
-    int2 pix = int2(dispatchIndex);
-    uint spp = max(worldPush.spp, 1u);
     // SHaRC debug view state, aggregated over every sample and split leaf this pixel traced.
-    gv_sharcDbgQueried = 0u;
-    gv_sharcDbgHit = 0u;
-    gv_sharcDbgCount = 0.0;
-    ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
-    float3 frameRadiance = float3(0.0, 0.0, 0.0);
-    float3 frameDiff = float3(0.0, 0.0, 0.0);
-    float3 frameSpec = float3(0.0, 0.0, 0.0);
-    // Per-lobe hit distance across samples: min of the finite values (NRD's own front-end averaging
-    // for specular hit distances is a min; 0 is reserved for "no data" and skipped).
-    float frameHitDiff = 0.0;
-    float frameHitSpec = 0.0;
-    uint recordIndex = pixelIndex;
-    for (uint leaf = 0u; leaf < MAX_PATH_SEGMENTS; ++leaf) {
-        PackedPathSegment packed = queue[recordIndex];
-        PathSegment segment = unpackPathSegment(packed);
-        for (uint s = 0u; s < spp; ++s) {
-            float3 sampleDiff;
-            float3 sampleSpec;
-            float sampleHitDiff;
-            float sampleHitSpec;
-            frameRadiance += tracePath(segment, uint2(pix), s + leaf * spp,
-                    leaf == 0u, leaf == 0u && s == 0u, float(spp), dimensions,
-                    sampleDiff, sampleSpec, sampleHitDiff, sampleHitSpec);
-            frameDiff += sampleDiff;
-            frameSpec += sampleSpec;
-            if (sampleHitDiff > 0.0) {
-                frameHitDiff = frameHitDiff > 0.0 ? min(frameHitDiff, sampleHitDiff) : sampleHitDiff;
-            }
-            if (sampleHitSpec > 0.0) {
-                frameHitSpec = frameHitSpec > 0.0 ? min(frameHitSpec, sampleHitSpec) : sampleHitSpec;
-            }
-        }
-        // The queue holds two records per pixel. nextRecord was loaded before this leaf's samples were
-        // traced, so it is range-checked before it addresses the queue.
-        if (packed.nextRecord == PATH_NO_NEXT || packed.nextRecord >= 2u * dimensions.x * dimensions.y) {
+    gv_sharcDbg = 0u;
+    PixelLight light;
+    light.diffuse = float3(0.0, 0.0, 0.0);
+    light.specular = float3(0.0, 0.0, 0.0);
+    light.hitDistances = 0u;
+    // One counter for segments and samples alike: it lives across every trace of the pixel.
+    for (uint sampleIndex = 0u; sampleIndex < MAX_PATH_SEGMENTS * samplesPerPixel(); ++sampleIndex) {
+        uint record = pathRecord(sampleIndex / samplesPerPixel());
+        if (record == PATH_NO_NEXT) {
             break;
         }
-        recordIndex = packed.nextRecord;
+        tracePath(record, sampleIndex, light);
     }
-    float3 radiance = frameRadiance / float(spp);
+    int2 pix = int2(DispatchRaysIndex().xy);
+    uint spp = samplesPerPixel();
+    float3 radiance = (light.diffuse + light.specular) / float(spp);
 
     // Sanitize the combined radiance every downstream consumer reads. A single non-finite sample
     // (a 0/0 or inf-inf from some BSDF corner surviving the walk) would be written into outImage
@@ -1220,10 +1114,10 @@ void main() {
     // the first-class replacement for the temporary red/green overlay used to diagnose the cache.
     if (debugViewId(pc.debugViewPacked) == SHARC_DEBUG_VIEW_ID) {
         float3 sharcDbg;
-        if (gv_sharcDbgHit != 0u) {
-            float warm = clamp(gv_sharcDbgCount / 8.0, 0.0, 1.0);
+        if ((gv_sharcDbg & SHARC_DBG_HIT) != 0u) {
+            float warm = clamp(float(gv_sharcDbg & SHARC_DBG_COUNT_MASK) / 8.0, 0.0, 1.0);
             sharcDbg = lerp(float3(0.05, 0.30, 0.05), float3(0.10, 1.00, 0.10), warm);
-        } else if (gv_sharcDbgQueried != 0u) {
+        } else if ((gv_sharcDbg & SHARC_DBG_QUERIED) != 0u) {
             sharcDbg = float3(0.55, 0.04, 0.04);
         } else {
             sharcDbg = float3(0.12, 0.12, 0.14);
@@ -1238,8 +1132,8 @@ void main() {
         // (NaN/Inf) samples become black with "no data" rather than poisoning the denoiser's history.
         // The undenoised firefly clamp above deliberately does NOT apply here — REBLUR's own
         // anti-firefly pass owns that job on the denoised path, and clamping twice would darken it.
-        float3 diffRad = frameDiff / float(spp);
-        float3 specRad = frameSpec / float(spp);
+        float3 diffRad = light.diffuse / float(spp);
+        float3 specRad = light.specular / float(spp);
         if (any(isnan(diffRad)) || any(isinf(diffRad))) {
             diffRad = float3(0.0, 0.0, 0.0);
         }
@@ -1293,8 +1187,9 @@ void main() {
 
         // viewZ was written at the primary hit by Pass A (sky = 1e6 = INF for NRD).
         float viewZ = gViewZ[pix];
-        float normHitDiff = frameHitDiff > 0.0 ? nrdNormHitDist(frameHitDiff, viewZ, rough) : 0.0;
-        float normHitSpec = frameHitSpec > 0.0 ? nrdNormHitDist(frameHitSpec, viewZ, rough) : 0.0;
+        float2 hitDistances = unpackHalf2(light.hitDistances);
+        float normHitDiff = hitDistances.x > 0.0 ? nrdNormHitDist(hitDistances.x, viewZ, rough) : 0.0;
+        float normHitSpec = hitDistances.y > 0.0 ? nrdNormHitDist(hitDistances.y, viewZ, rough) : 0.0;
         gNrdDiff[pix] = float4(nrdLinearToYCoCg(diffRad), normHitDiff);
         gNrdSpec[pix] = float4(nrdLinearToYCoCg(specRad), normHitSpec);
     }

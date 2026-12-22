@@ -147,23 +147,25 @@ public float4 traceCameraCloudTexel(float3 origin, float3 dir) {
     return float4(float3(payload.albedo), float(payload.normal.x));
 }
 
+// The state a radiance ray tells its hit or miss shader. `rayInWater` is the CURRENT medium's water state: the
+// miss shader uses it to keep the above-water cloud deck and the lightning bolt out of rays that have not left
+// the water column yet.
+public uint radianceFlags(bool showCelestial, bool rayInWater, bool cheapMedia) {
+    return (showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u)
+            | (rayInWater && worldPush.underwaterEffects.w > 0.0 ? PAYLOAD_RAY_IN_WATER : 0u)
+            | (cheapMedia ? PAYLOAD_CHEAP_MEDIA : 0u)
+            | (gv_cameraRay ? PAYLOAD_CAMERA_RAY : 0u);
+}
+
 void traceRadianceMiss(uint missIndex, uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
-    // `rayInWater` is the CURRENT medium's water state: the miss shader uses it to keep the above-water
-    // cloud deck and the lightning bolt out of rays that have not left the water column yet.
-    uint flags = (showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u)
-            | (rayInWater && worldPush.underwaterEffects.w > 0.0 ? PAYLOAD_RAY_IN_WATER : 0u)
-            | (gv_cheapMedia ? PAYLOAD_CHEAP_MEDIA : 0u)
-            | (gv_cameraRay ? PAYLOAD_CAMERA_RAY : 0u);
-    uint rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
-    bool skipBackFaces = gv_skipTerrainBackFaces;
-    payload = makeRadiancePayload(flags | (skipBackFaces ? PAYLOAD_SKIP_TERRAIN_BACK_FACES : 0u), rayCone);
+    payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia)
+            | (gv_skipTerrainBackFaces ? PAYLOAD_SKIP_TERRAIN_BACK_FACES : 0u),
+            packHalf2(float2(rayConeWidth, rayConeSpread)));
     TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
             SBT_RADIANCE, SBT_STRIDE_BUCKET, missIndex,
             makeRay(ro, tmin, rd, tmax), payload);
-    if (skipBackFaces) {
-        traceBeyondTerrainBackFaces(missIndex, cullMask, ro, rd, tmax, flags, rayCone);
-    }
+    traceBeyondTerrainBackFaces(missIndex, ro, rd, tmax, rayInWater);
 }
 
 // The camera-in-solid back-face skip (PAYLOAD_SKIP_TERRAIN_BACK_FACES): while the last trace stopped on the back
@@ -172,15 +174,18 @@ void traceRadianceMiss(uint missIndex, uint cullMask, float3 ro, float tmin, flo
 // stays well under the mesher's 2e-4 coplanar offsets (an inset glass face, a grass overlay) so it cannot
 // jump a face sitting just behind the one skipped, and grows with t so it still advances far away. A ray
 // out of skips takes one last trace without the request, so it always ends on a real hit or a miss.
-void traceBeyondTerrainBackFaces(uint missIndex, uint cullMask, float3 ro, float3 rd, float tmax,
-                                 uint flags, uint rayCone) {
+//
+// Closest-hit reports a back face only when asked, and only camera rays ask, so the payload alone says whether
+// there is anything to do and the camera ray's own mask and flags are rebuilt here rather than kept.
+void traceBeyondTerrainBackFaces(uint missIndex, float3 ro, float3 rd, float tmax, bool rayInWater) {
     for (int i = 0; i < TERRAIN_BACK_FACE_MAX_SKIPS && payload.hitT >= 0.0
             && (payload.flags & PAYLOAD_TERRAIN_BACK_FACE) != 0u; i++) {
         // tmin may equal tmax (an empty interval just misses), never exceed it.
         float next = min(payload.hitT + 5.0e-5 + payload.hitT * 2.4e-7, tmax);
         bool last = i == TERRAIN_BACK_FACE_MAX_SKIPS - 1;
-        payload = makeRadiancePayload(flags | (last ? 0u : PAYLOAD_SKIP_TERRAIN_BACK_FACES), rayCone);
-        TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+        payload = makeRadiancePayload(radianceFlags(true, rayInWater, false)
+                | (last ? 0u : PAYLOAD_SKIP_TERRAIN_BACK_FACES), payload.rayCone);
+        TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_PRIMARY,
                 SBT_RADIANCE, SBT_STRIDE_BUCKET, missIndex,
                 makeRay(ro, next, rd, tmax), payload);
     }

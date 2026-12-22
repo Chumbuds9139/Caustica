@@ -114,12 +114,28 @@ final class RtShaderConstantMirrorTest {
                 "restirEnabled must require both the live mode and bound ping-pong buffers");
         assertTrue(java.contains("RtPushLimits.pack(restirMode(), RtMaterialRegistry.INSTANCE.recordLimit())).write(pushConstants)"),
                 "RtComposite must write restirMode into the world pipeline push constants every frame");
-        assertTrue(raygen.contains("bool shadeWithRestir = restirReceiverPending && restirOwner;")
+        assertTrue(raygen.contains("bool shadeWithRestir = path.restirPending && restirOwner;")
                         && raygen.contains("r = restirSpatiotemporal(r")
-                        && raygen.contains("shadeReservoir(r"),
+                        && raygen.contains("LampShot shot = aimLamp(r,")
+                        && raygen.contains("traceLamp(shot, hitPos, n)"),
                 "the selected ReSTIR reservoir must flow into the radiance added to final color");
-        assertTrue(raygen.contains("skipSiblingRis") && raygen.contains("restirSampleScale"),
+        assertTrue(raygen.contains("skipSiblingRis")
+                        && raygen.contains("float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;"),
                 "SPP averaging must not dilute ReSTIR with legacy RIS at the same receiver");
+    }
+
+    /**
+     * The settings record is half a kilobyte. Held in a variable it stays alive across every trace, and the GPU
+     * stores and reloads it for every ray of every pixel. Nothing would look wrong; frames would just be slower.
+     */
+    @Test
+    void settingsAreReadAtTheirPointOfUseInsteadOfCarriedAcrossTraces() throws IOException {
+        assertTrue(Files.readString(WORLD_CORE).contains("public property WorldPush worldPush {"),
+                "worldPush must stay a property that reads the settings buffer");
+        for (Path raygen : new Path[] {WORLD_RGEN, WORLD_RGEN.resolveSibling("world_primary.rgen.slang")}) {
+            assertFalse(Pattern.compile("\\bWorldPush\\s+\\w+\\s*=").matcher(Files.readString(raygen)).find(),
+                    raygen.getFileName() + " must not copy the whole settings record into a variable");
+        }
     }
 
     /**

@@ -61,10 +61,18 @@ public struct SharcEntry {
 // that actually queries the cache — owns the output; see world.rgen's main().
 public static const uint SHARC_DEBUG_VIEW_ID = 13u;
 
-// Per-pixel SHaRC debug state, aggregated across SPP samples and split leaves by max/any.
-public static uint gv_sharcDbgQueried = 0u; // any cache query was attempted
-public static uint gv_sharcDbgHit = 0u;     // any query succeeded
-public static float gv_sharcDbgCount = 0.0; // sample count of the best hit (warmth of the entry)
+// Per-pixel SHaRC debug state, aggregated across SPP samples and split leaves by max/any. One word, because it
+// lives across every trace of the pixel (see PathFlags): the low half is the sample count of the best hit
+// (warmth of the entry), then a bit each for "a query was attempted" and "a query succeeded".
+public static uint gv_sharcDbg = 0u;
+public static const uint SHARC_DBG_COUNT_MASK = 0xFFFFu;
+public static const uint SHARC_DBG_QUERIED = 0x10000u;
+public static const uint SHARC_DBG_HIT = 0x20000u;
+
+public void sharcDebugHit(float sampleCount) {
+    uint count = max(gv_sharcDbg & SHARC_DBG_COUNT_MASK, min(uint(sampleCount), SHARC_DBG_COUNT_MASK));
+    gv_sharcDbg = (gv_sharcDbg & ~SHARC_DBG_COUNT_MASK) | count | SHARC_DBG_HIT;
+}
 
 // Path vertices remembered for back-propagation. NVIDIA tracks SHARC_PROPAGATION_DEPTH vertices;
 // two is their default with cache resampling and keeps the inline write cost bounded.
@@ -75,23 +83,33 @@ public static const uint SHARC_INVALID_INDEX = 0xFFFFFFFFu;
 // than one cell diagonal, which guarantees they cannot touch the previous vertex's own entry.
 public static const float SHARC_CELL_DIAGONAL = 1.7320508;
 
-public struct SharcPathState {
-    public uint v0Index;         // cache slot of the most recent registered vertex
-    public float3 v0Pos;         // its terrain-rebased position (distance guards only; hashing converts)
-    public float3 v0Throughput;  // path throughput when it was registered
-    public uint v1Index;         // second-most-recent registered vertex
-    public float3 v1Pos;
-    public float3 v1Throughput;
+// One registered vertex. It lives across every later trace of the path (see PathFlags), so it is kept in halves:
+// the position only feeds a distance guard against a cell size, and the throughput only a ratio.
+public struct SharcVertex {
+    public uint index;  // cache slot, SHARC_INVALID_INDEX for none
+    public uint posXy;  // packHalf2: position relative to the camera
+    public uint posZThroughputR;
+    public uint throughputGb;
 };
+
+public struct SharcPathState {
+    public SharcVertex v0; // the most recent registered vertex
+    public SharcVertex v1; // the one before it
+};
+
+SharcVertex sharcNoVertex() {
+    SharcVertex v;
+    v.index = SHARC_INVALID_INDEX;
+    v.posXy = 0u;
+    v.posZThroughputR = 0u;
+    v.throughputGb = 0u;
+    return v;
+}
 
 public SharcPathState sharcInitPath() {
     SharcPathState s;
-    s.v0Index = SHARC_INVALID_INDEX;
-    s.v0Pos = float3(0.0, 0.0, 0.0);
-    s.v0Throughput = float3(1.0, 1.0, 1.0);
-    s.v1Index = SHARC_INVALID_INDEX;
-    s.v1Pos = float3(0.0, 0.0, 0.0);
-    s.v1Throughput = float3(1.0, 1.0, 1.0);
+    s.v0 = sharcNoVertex();
+    s.v1 = sharcNoVertex();
     return s;
 }
 
@@ -345,6 +363,31 @@ public void sharcPropagate(WorldPush push, uint index, float3 value) {
     cache[index] = updated;
 }
 
+// Throughput below this in any channel measures nothing useful in that channel: the ratio between two such
+// values is noise, or 0/0. Paths that carry it neither write nor propagate.
+public static const float SHARC_MIN_THROUGHPUT = 1.0e-4;
+
+public bool sharcMeasures(float3 throughput) {
+    return min(throughput.r, min(throughput.g, throughput.b)) > SHARC_MIN_THROUGHPUT;
+}
+
+void sharcPropagateToVertex(WorldPush push, SharcVertex vertex, float3 posCamRel, float3 radianceValue,
+                            float3 throughput) {
+    if (vertex.index == SHARC_INVALID_INDEX) {
+        return;
+    }
+    float2 posZThroughputR = unpackHalf2(vertex.posZThroughputR);
+    float3 vertexPos = float3(unpackHalf2(vertex.posXy), posZThroughputR.x);
+    if (length(posCamRel - vertexPos) <= push.sharcParams.x * SHARC_CELL_DIAGONAL) {
+        return;
+    }
+    // Transport factor from the registered vertex to now. Clamped per channel: legitimate chains stay well
+    // below this, while a near-zero throughput channel would otherwise turn the ratio into an unusable spike.
+    float3 registered = float3(posZThroughputR.y, unpackHalf2(vertex.throughputGb));
+    float3 weight = clamp(throughput / registered, float3(0.0, 0.0, 0.0), float3(16.0, 16.0, 16.0));
+    sharcPropagate(push, vertex.index, radianceValue * weight);
+}
+
 // Pushes `radianceValue` (the outgoing radiance leaving `pos`, e.g. a shaded vertex's local light,
 // a sky miss, or a cache hit used as a terminal estimate) back into every registered path vertex.
 // NVIDIA's SharcUpdateHit/SharcUpdateMiss back-propagation: each earlier voxel learns the light
@@ -357,31 +400,19 @@ public void sharcPropagateToPath(WorldPush push, SharcPathState state,
     if (any(isnan(radianceValue)) || any(isinf(radianceValue))) {
         return;
     }
-    float minDist = push.sharcParams.x * SHARC_CELL_DIAGONAL;
-    if (state.v0Index != SHARC_INVALID_INDEX
-            && max(state.v0Throughput.r, max(state.v0Throughput.g, state.v0Throughput.b)) > 1.0e-4
-            && length(pos - state.v0Pos) > minDist) {
-        // Transport factor from the registered vertex to now. Clamped per channel: legitimate
-        // chains stay well below this, while a near-zero throughput channel would otherwise turn
-        // the ratio into an unusable spike.
-        float3 weight = clamp(throughput / state.v0Throughput, float3(0.0, 0.0, 0.0), float3(16.0, 16.0, 16.0));
-        sharcPropagate(push, state.v0Index, radianceValue * weight);
-    }
-    if (state.v1Index != SHARC_INVALID_INDEX
-            && max(state.v1Throughput.r, max(state.v1Throughput.g, state.v1Throughput.b)) > 1.0e-4
-            && length(pos - state.v1Pos) > minDist) {
-        float3 weight = clamp(throughput / state.v1Throughput, float3(0.0, 0.0, 0.0), float3(16.0, 16.0, 16.0));
-        sharcPropagate(push, state.v1Index, radianceValue * weight);
-    }
+    float3 posCamRel = pos - push.camOffset;
+    sharcPropagateToVertex(push, state.v0, posCamRel, radianceValue, throughput);
+    sharcPropagateToVertex(push, state.v1, posCamRel, radianceValue, throughput);
 }
 
-// Registers a freshly written vertex as a back-propagation target (most recent first).
-public void sharcRegisterPathVertex(inout SharcPathState state, uint index,
+// Registers a freshly written vertex as a back-propagation target (most recent first). The caller has checked
+// sharcMeasures(throughput), so no channel of it underflows a half.
+public void sharcRegisterPathVertex(WorldPush push, inout SharcPathState state, uint index,
                                     float3 pos, float3 throughput) {
-    state.v1Index = state.v0Index;
-    state.v1Pos = state.v0Pos;
-    state.v1Throughput = state.v0Throughput;
-    state.v0Index = index;
-    state.v0Pos = pos;
-    state.v0Throughput = throughput;
+    float3 posCamRel = pos - push.camOffset;
+    state.v1 = state.v0;
+    state.v0.index = index;
+    state.v0.posXy = packHalf2(posCamRel.xy);
+    state.v0.posZThroughputR = packHalf2(float2(posCamRel.z, throughput.r));
+    state.v0.throughputGb = packHalf2(throughput.gb);
 }
