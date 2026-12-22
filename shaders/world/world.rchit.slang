@@ -669,7 +669,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
 #if defined(CAUSTICA_CHIT_ENTITY)
     // Particle billboard: same geom-table/UV/bindless-atlas path as entities. Albedo is atlas texel *
     // per-particle colour; raygen treats material 2 as a primary-visible diffuse receiver with no
-    // emission or specular response. Reached only by the primary ray (instance mask 0x02). Cutout: rahit.
+    // specular response; flames, sparks, fireflies and the like add their own light (RtParticleGlow). Reached only by the primary ray (instance mask 0x02). Cutout: rahit.
     if ((InstanceID() & PARTICLE_BIT) != 0u) {
         uint idx = InstanceID() & IDX_MASK;
         uint4 hitLimits = ConstPtr<WorldPush>(pc.worldPushAddr)[0].hitTableLimits;
@@ -727,8 +727,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // The particle roughness lane is otherwise unused. Weather carries the same alpha coverage the
         // any-hit gate applied, so raygen can make accepted hits faint and transmit the scene behind.
         float particleCoverage = weatherSheet ? weatherCoverage : 1.0;
-        payloadSetPacked(payload, MATERIAL_PARTICLE, particleCoverage, 0.0, 0.0, 0.0,
-                1.0, 0.0, EMISSION_SOURCE_NONE);
+        // A glowing particle fades out through its alpha, which is otherwise only a cutout here.
+        float particleEmission = weatherSheet ? 0.0 : pr.normal.w * MATERIAL_DEFAULT_DYNAMIC_EMISSION_STRENGTH
+                * clamp(asfloat(pr.aux0) * particleTexel.a, 0.0, 1.0);
+        payloadSetPacked(payload, MATERIAL_PARTICLE, particleCoverage, 0.0, particleEmission, 0.0,
+                1.0, 0.0, particleEmission > 0.0 ? EMISSION_SOURCE_UNIFORM : EMISSION_SOURCE_NONE);
         // Rain sheets are tagged at capture (RtWeatherCapture) and shaded as translucent refractive
         // droplets in raygen — the path tracer's light response was visibly breaking them. Snow shares
         // the capture and coverage rules but not the optics: it is a diffuse scatterer, so it carries

@@ -477,7 +477,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
 
         // Particles (material == 2): camera-facing receiver billboard. The instance mask keeps particles
         // off secondary rays, so this only fires at bounce 0; they receive direct light and one diffuse
-        // path continuation into the scene, but never appear in shadows/reflections/GI or emit radiance.
+        // path continuation into the scene, but never appear in shadows/reflections/GI. A glowing particle's
+        // own light is seen by the camera only and lights nothing around it.
         if (material == MATERIAL_PARTICLE) {
             // Particles shade diffuse-only (no specular term exists for billboards), so an
             // unclassified path hitting one becomes a diffuse path here.
@@ -552,6 +553,17 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
                 ro = hitPos + rd * 0.035;
                 showCelestial = false;
                 continue;
+            }
+
+            float particleEmission = payloadEmission();
+            if (particleEmission > 0.0) {
+                float3 particleGlow = throughput * albedo * particleEmission * max(worldPush.lightScales.y, 0.0);
+                L += particleGlow;
+                if (channel == 2) {
+                    Lspec += particleGlow;
+                } else {
+                    Ldiff += particleGlow;
+                }
             }
 
             float3 lightDir = worldPush.lightDir.xyz;

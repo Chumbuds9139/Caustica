@@ -1272,6 +1272,10 @@ public final class RtEntities {
                     // use the same neutral droplet tint, stochastic alpha and thin-lens refraction.
                     capture.currentPrimFlags = isRainImpactParticle(p)
                             ? RtEntityCapture.PRIM_FLAG_WEATHER : 0;
+                    Vec3 particlePos = p.getBoundingBox().getCenter();
+                    particleCapture.setGlow(RtParticleGlow.ambientBlockLight(p, mc.level,
+                            particlePos.x, particlePos.y, particlePos.z),
+                            RtParticleGlow.scale(p), RtParticleGlow.glowsInFullLight(p));
                     try {
                         for (SingleQuadParticle.Layer layer : particleScratch.layers()) {
                             capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForAtlas(layer.textureAtlasLocation());
@@ -1279,6 +1283,7 @@ public final class RtEntities {
                             particleCapture.flush();
                         }
                     } finally {
+                        particleCapture.setGlow(-1, 0.0f, false);
                         capture.currentPrimFlags = 0;
                     }
                     int vertAfter = capture.verts.size() / 3;
