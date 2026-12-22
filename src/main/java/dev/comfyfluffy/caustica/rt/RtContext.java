@@ -41,6 +41,7 @@ import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.accel.RtScratchPool;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
+import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.function.Consumer;
 
@@ -73,6 +74,9 @@ public final class RtContext {
     private final long updateAfterBindCombinedImageSamplerLimit;
     private final float timestampPeriodNanos;
     private long commandPool;
+    // Tables are made on the render thread.
+    private int tablesCreated;
+    private int tablesInSystemMemory;
 
     private RtContext(VulkanDevice device, long vma, int handleSize, int baseAlign, int handleAlign,
                       int maxSbtStride, int scratchAlign, long updateAfterBindCombinedImageSamplerLimit,
@@ -273,6 +277,41 @@ public final class RtContext {
     public RtBuffer createAsyncBuffer(long size, int usage, boolean hostVisible, String label) {
         return createBuffer(size, usage, hostVisible, label, true,
                 hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, 0L);
+    }
+
+    /**
+     * Create a mapped buffer for something the CPU writes and the rays read over and over: a table, the
+     * frame's parameters, a mob's triangles. It gets video memory the CPU can reach while there is room in
+     * it. Ordinary mapped buffers are system memory, which the GPU reads across the bus and, because the
+     * CPU could change it at any time, does not keep in its large cache.
+     *
+     * <p>The mapping is for writing only, front to back: a read has to come back from the card. Whoever
+     * needs the contents again keeps a copy.
+     */
+    public RtBuffer createTableBuffer(long size, int usage, String label) {
+        return createAlignedTableBuffer(size, usage, label, 0L);
+    }
+
+    /** {@link #createTableBuffer} with a device address aligned for its consumer. */
+    public RtBuffer createAlignedTableBuffer(long size, int usage, String label, long addressAlignment) {
+        RtBuffer table = createBuffer(size, usage, true, label, false,
+                Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, addressAlignment);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer flags = stack.mallocInt(1);
+            Vma.vmaGetAllocationMemoryProperties(vma, table.allocation, flags);
+            tablesCreated++;
+            if ((flags.get(0) & VK10.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0 && tablesInSystemMemory++ == 0) {
+                CausticaMod.LOGGER.info("RT tables: {} went to system memory, no video memory the CPU can reach was left",
+                        label);
+            }
+        }
+        return table;
+    }
+
+    /** Where the tables have gone since the start, for the performance report. */
+    public String tablePlacement() {
+        return tablesInSystemMemory == 0 ? "video memory"
+                : tablesInSystemMemory + " of " + tablesCreated + " in system memory";
     }
 
     /** Create a transient, persistently mapped upload buffer optimized for sequential host writes. */

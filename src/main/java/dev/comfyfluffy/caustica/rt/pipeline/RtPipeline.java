@@ -531,8 +531,8 @@ public final class RtPipeline {
                 throw new UnsupportedOperationException("SBT stride " + stride + " exceeds maxShaderGroupStride "
                         + Integer.toUnsignedLong(ctx.maxShaderGroupStride()));
             }
-            RtBuffer sbt = ctx.createAlignedBuffer(stride * groupCount,
-                    VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR, true,
+            RtBuffer sbt = ctx.createAlignedTableBuffer(stride * groupCount,
+                    VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR,
                     label + " shader binding table", ctx.shaderGroupBaseAlignment());
             for (int g = 0; g < groupCount; g++) {
                 MemoryUtil.memCopy(MemoryUtil.memAddress(handles) + (long) g * handleSize, sbt.mapped + g * stride, handleSize);

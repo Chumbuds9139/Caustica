@@ -6,7 +6,10 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -85,5 +88,39 @@ class RtSectionTableOwnershipTest {
         assertEquals(-1, table.removePublished(resident, published, second), "only once");
         assertEquals(1, table.instanceList.size());
         assertTrue(resident.containsKey(1L));
+    }
+
+    /** The hit shaders read these entries as five 64-bit words (Section in world_common.slang). */
+    @Test
+    void entriesAreLaidOutAsTheShadersReadThemAndClearedWithTheirSection() {
+        RtSectionTable table = new RtSectionTable();
+        Long2ObjectOpenHashMap<SectionGeom> resident = new Long2ObjectOpenHashMap<>();
+        LongOpenHashSet published = new LongOpenHashSet();
+        SectionGeom first = geom(1L);
+        SectionGeom second = geom(2L);
+        SectionGeom third = geom(3L);
+        for (SectionGeom geom : new SectionGeom[]{first, second, third}) {
+            publish(table, resident, published, geom);
+            table.write(geom.slot, 0x1000L + geom.slot, 0x2000L + geom.slot, new int[]{0, 5, 7, -2}, 9);
+        }
+        assertArrayEquals(new long[]{0x1001L, 0x2001L, 5L << 32, 0xFFFFFFFE_00000007L, 9L}, table.entry(1));
+
+        table.removePublished(resident, published, first);
+        table.removePublished(resident, published, second);
+        SectionGeom next = geom(4L);
+        publish(table, resident, published, next); // takes the slot the second section gave back
+        assertEquals(1, next.slot);
+        table.write(next.slot, 0x3000L, 0x4000L, new int[4], 2);
+        table.clearFreedSlots();
+        assertArrayEquals(new long[5], table.entry(0), "nothing points at the memory of a section that left");
+        assertArrayEquals(new long[]{0x3000L, 0x4000L, 0L, 0L, 2L}, table.entry(1));
+        assertEquals(0x1002L, table.entry(2)[0]);
+        assertFalse(table.hasPendingClears());
+
+        table.removePublished(resident, published, third);
+        assertNull(table.reset(), "no generation was ever made here");
+        assertEquals(0, table.slotLimit());
+        assertFalse(table.hasPendingClears());
+        assertEquals(0, table.allocateSlot());
     }
 }
