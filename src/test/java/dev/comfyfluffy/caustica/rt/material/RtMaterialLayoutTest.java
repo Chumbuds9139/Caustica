@@ -25,7 +25,7 @@ final class RtMaterialLayoutTest {
         assertEquals(3, data.getInt(0));
         assertEquals(5, data.getInt(4));
         assertEquals(7, data.getInt(8));
-        assertEquals(11, data.getInt(12));
+        assertEquals(11.0f, data.getFloat(12));
         assertEquals(0.01f, data.getFloat(16));
         assertEquals(7.0f, data.getFloat(40));
         assertEquals(0.1f, data.getFloat(48));

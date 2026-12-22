@@ -641,6 +641,12 @@ public static const uint TERRAIN_PRIM_RAIN_BIOME = 64u;
 // back, is left out of the mesh. The spectator's view through solid blocks, which passes the backs of
 // ordinary faces, must stop at it from either side.
 public static const uint TERRAIN_PRIM_TWO_SIDED = 128u;
+// Bit 8: glow rather than matter. Light goes through (alpha.slang): flames kept half of their own light in and
+// cast shadows. Only for the cutout bucket, whose triangles rays ask about.
+public static const uint TERRAIN_PRIM_LIGHT_PASSES = 256u;
+// Bit 9: seen from its front only, as a rasterizer that hides the backs of faces draws it. Vanilla's glow around
+// the head of a lit redstone torch is a box turned inside out. Cutout bucket only, like bit 8.
+public static const uint TERRAIN_PRIM_ONE_SIDED = 512u;
 // Prim.flags (entity prims): a vanilla rain/snow sheet captured by RtWeatherCapture, or one of
 // vanilla's little rain-impact/splash billboards. Shares the flags lane the portal tags use on terrain —
 // particles never carry portal tags, so the bit is unambiguous. It selects the weather COVERAGE rules:
@@ -700,7 +706,7 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 end-portal unlit, bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray.
+    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
     public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
@@ -724,10 +730,6 @@ public static const uint PAYLOAD_WEATHER = 512u;
 // billboard shading (white albedo, sun/moon NEE, RIS emitters, held light) and the background behind
 // it is left unbent — a snowflake does not act like a lens.
 public static const uint PAYLOAD_WEATHER_SNOW = 8192u;
-// End portal night-sky surface (set by world.rchit on both the terrain and the entity/block-entity
-// portal branches): raygen shades it fully UNLIT — only its own emission is added, then the path
-// ends. No NEE, no hand light, no RIS, no SHaRC and no indirect bounce, so no scene light (a
-// nearby torch, the sun, GI) can ever illuminate or reflect off the portal's starfield.
 // Set by world.rchit on the ray-traced first-person viewmodel (the geometry-table kind flag
 // ENTITY_GEOM_VIEWMODEL carried through). Two consumers, both about keeping the hand a *viewmodel*:
 // raygen's above-blocks overlay sets nothing else with it, and visibility() swaps to
@@ -772,7 +774,10 @@ public uint hitFaultTag(uint instanceId, uint geometryIndex, uint payloadFlags) 
     return (instanceId & 0xFFFFFFu) | ((geometryIndex & 3u) << 24u)
             | ((payloadFlags & PAYLOAD_REORDERED) != 0u ? HIT_FAULT_REORDERED : 0u);
 }
-public static const uint PAYLOAD_END_PORTAL_UNLIT = 1024u;
+// Set by world.rchit on what is light and no surface: the End portal's night sky (terrain and block entity) and
+// the glow around a redstone torch's head (TERRAIN_PRIM_ONE_SIDED). Raygen adds only its own emission, then the
+// path ends: no NEE, no hand light, no RIS, no SHaRC and no bounce, so nothing lights it or is mirrored in it.
+public static const uint PAYLOAD_UNLIT = 1024u;
 // Set by world.rchit on a terrain hit whose prim carries TERRAIN_PRIM_IN_LIGHT_BUFFER: this emitter is
 // RIS-sampled, so raygen gates its direct-hit emission on diffuse continuation rays (no double count).
 public static const uint PAYLOAD_EMITTER_IN_LIST = 128u;
@@ -867,7 +872,9 @@ public struct MaterialHeader {
     public uint model;
     public uint features;        // low feature bits; bits 24..31 = maximum valid material-page LOD
     public uint texturePage;
-    public uint extensionOffset; // zero when no optional extension record is present
+    // 0, or for an animated sprite that glows by its bright spots the luminance that counts as fully bright:
+    // the page has one mask for all of its frames, so up close the closest-hit judges the frame on show.
+    public float animatedGlow;
     public float4 materialUv; // packed-page uvMin.xy + uvExtent.xy
     public float4 albedoUv;   // vanilla atlas uvMin.xy + inverse uvExtent.xy
     public float4 params;  // roughness, metalness, IOR, transmission

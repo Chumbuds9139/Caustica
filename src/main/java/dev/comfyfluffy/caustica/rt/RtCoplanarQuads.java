@@ -43,6 +43,8 @@ public final class RtCoplanarQuads {
         public boolean twoSided;
         /** Result: another quad shows it. Not to be drawn, but if it glows its light counts. */
         public boolean lightOnly;
+        /** Result of {@link RtInsideOutBoxes#mark}: to be seen from its front only. */
+        public boolean insideOut;
         private int group;    // the first quad that shares this one's place
         private double middle; // the sum of all coordinates: a quick "not the same place"
 

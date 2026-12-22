@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
+import dev.comfyfluffy.caustica.rt.RtInsideOutBoxes;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -371,9 +372,10 @@ public final class RtEntityCapture implements VertexConsumer {
 
     /**
      * Sort out the quads of one block or item model that share a place ({@link RtCoplanarQuads}): the
-     * overlay on a grass block's side, the two sides of a plant. The model is everything captured since
-     * vertex {@code firstVertex}. ModelPart cubes do not come here: their flat parts are painted on one
-     * side only.
+     * overlay on a grass block's side, the two sides of a plant. The glow around a redstone torch's head
+     * ({@link RtInsideOutBoxes}) is left out: only terrain faces can be seen from one side alone. The model is
+     * everything captured since vertex {@code firstVertex}. ModelPart cubes do not come here: their flat parts
+     * are painted on one side only.
      */
     void resolveCoplanar(int firstVertex) {
         int count = verts.size() / 12 - firstVertex / 4;
@@ -408,12 +410,13 @@ public final class RtEntityCapture implements VertexConsumer {
             q.twoSided = q.lightOnly = false;
         }
         RtCoplanarQuads.resolve(modelQuads, count);
+        RtInsideOutBoxes.mark(modelQuads, count);
 
         // Write them back without the ones another quad now stands for.
         int kept = 0;
         for (int i = 0; i < count; i++) {
             RtCoplanarQuads.Quad q = modelQuads.get(i);
-            if (q.lightOnly) {
+            if (q.lightOnly || q.insideOut) {
                 continue;
             }
             int from = firstVertex + 4 * i, to = firstVertex + 4 * kept++;

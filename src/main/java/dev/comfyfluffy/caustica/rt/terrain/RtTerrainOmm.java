@@ -78,9 +78,10 @@ final class RtTerrainOmm {
      * @param cornerUv   per-triangle corner UVs in primitive order (6 floats/triangle)
      * @param ommSprites one sprite per triangle (null = unknown/fluid, uses UNKNOWN_OPAQUE), valid up to
      *                   {@code ommSpriteCount}
+     * @param prim       the triangles' TerrainPrim records: some rays pass even the opaque texels of a flame
      */
-    static RtAccel.OpacityMicromapInput buildInput(int triCount, float[] cornerUv,
-                                                   TextureAtlasSprite[] ommSprites, int ommSpriteCount) {
+    static RtAccel.OpacityMicromapInput buildInput(int triCount, float[] cornerUv, TextureAtlasSprite[] ommSprites,
+                                                   int ommSpriteCount, float[] prim) {
         // Two gates, deliberately separate: ommEnabled() is the DEVICE capability latched at RT
         // bring-up (the Vulkan feature cannot be enabled after device creation), while the config
         // value is read LIVE here — that is what lets the in-game toggle take effect at the next
@@ -109,12 +110,13 @@ final class RtTerrainOmm {
         int nullSpriteTris = 0;
         for (int t = 0; t < triCount; t++) {
             TextureAtlasSprite sprite = ommSprites[t];
+            boolean ask = RtTerrainMesher.someRaysPass(prim, t);
             if (sprite == null) {
                 nullSpriteTris++;
                 nullSpriteMicroTriangles += microCount;
                 continue;
             }
-            if (sprite.transparency().isOpaque()) {
+            if (sprite.transparency().isOpaque() && !ask) {
                 for (int m = 0; m < microCount; m++) {
                     writeOmmValue(data, t, bytesPerTriangle, m, OMM_FULLY_OPAQUE);
                 }
@@ -126,6 +128,9 @@ final class RtTerrainOmm {
             }
             OmmTriangleResult result = classifyTriangleCached(level, bytesPerTriangle, sprite, cornerUv, t);
             System.arraycopy(result.data(), 0, data, t * bytesPerTriangle, bytesPerTriangle);
+            if (ask) {
+                askWhereOpaque(data, t * bytesPerTriangle, bytesPerTriangle);
+            }
             OmmMicroCounts counts = result.counts();
             opaqueMicroTriangles += counts.opaque();
             transparentMicroTriangles += counts.transparent();
@@ -141,6 +146,13 @@ final class RtTerrainOmm {
         }
         byte[] triangles = RtAccel.opacityMicromapTriangles(triCount, level, bytesPerTriangle);
         return new RtAccel.OpacityMicromapInput(data, triangles, triCount, level, bytesPerTriangle);
+    }
+
+    /** Turn "opaque" into "ask the any-hit shader", four states of two bits each per byte. */
+    static void askWhereOpaque(byte[] data, int from, int count) {
+        for (int i = from; i < from + count; i++) {
+            data[i] |= (byte) ((data[i] & 0x55) << 1); // 01 -> 11; 00 and 11 stay
+        }
     }
 
     private static void recordOmmStatsDisabled() {

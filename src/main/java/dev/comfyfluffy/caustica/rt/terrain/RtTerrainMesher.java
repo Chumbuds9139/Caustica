@@ -5,6 +5,7 @@ import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
+import dev.comfyfluffy.caustica.rt.RtInsideOutBoxes;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
@@ -47,8 +48,10 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.MangroveRootsBlock;
 import net.minecraft.world.level.block.RenderShape;
@@ -86,6 +89,16 @@ final class RtTerrainMesher {
     static final int TERRAIN_PRIM_RAIN_BIOME = 64;
     /** This face also stands for the one vanilla draws on its back: see {@link RtCoplanarQuads}. */
     static final int TERRAIN_PRIM_TWO_SIDED = 128;
+    /** Glow, not matter: flames and the box around a redstone torch's head stop no light. */
+    static final int TERRAIN_PRIM_LIGHT_PASSES = 256;
+    /** Seen from its front only, as a rasterizer would: see {@link RtInsideOutBoxes}. */
+    static final int TERRAIN_PRIM_ONE_SIDED = 512;
+
+    /** Whether some rays go through this triangle even where its texture is opaque, by its TerrainPrim flags. */
+    static boolean someRaysPass(float[] prim, int triangle) {
+        int flags = Float.floatToRawIntBits(prim[triangle * RtMaterialAbi.TERRAIN_PRIM_FLOATS + 9]);
+        return (flags & (TERRAIN_PRIM_LIGHT_PASSES | TERRAIN_PRIM_ONE_SIDED)) != 0;
+    }
 
     /** Sprite classification for the two portal blocks. */
     private static final int PORTAL_NONE = 0;
@@ -161,7 +174,7 @@ final class RtTerrainMesher {
         Geom cutout = mesh.cutoutOrEmpty();
         RtAccel.OpacityMicromapInput ommInput =
                 RtTerrainOmm.buildInput(cutout.triCount(), cutout.cornerUv.elements(),
-                        cutout.ommSprites.elements(), cutout.ommSprites.size());
+                        cutout.ommSprites.elements(), cutout.ommSprites.size(), cutout.prim.elements());
         return new CpuSection(packSection(mesh, lights), ommInput);
     }
 
@@ -347,6 +360,7 @@ final class RtTerrainMesher {
         if (known == null) {
             blockRandom.setSeed(state.getSeed(pos));
             model.emitQuads(blockEmitter, region, pos, state, blockRandom, direction -> false);
+            RtInsideOutBoxes.mark(capture.pending, capture.pendingCount);
             float power = capture.pendingPower() * (state.is(Blocks.NETHER_PORTAL) ? PORTAL_SHARE : 1);
             known = power > 0.0f ? RtLightCollector.lampGain(power, state.getLightEmission()) : 0.0f;
             capture.discardBlock();
@@ -564,7 +578,7 @@ final class RtTerrainMesher {
             float[] v = new float[4];
             for (int i = 0; i < pendingCount; i++) {
                 PendingQuad q = pending.get(i);
-                if (q.translucent) { // glass never emits
+                if (q.translucent || q.insideOut) { // neither is ever a lamp
                     continue;
                 }
                 for (int k = 0; k < 4; k++) {
@@ -598,6 +612,7 @@ final class RtTerrainMesher {
             q.rainShelterDistance = rainShelterDistance;
             q.twoSided = holedKind != null;
             q.lightOnly = false;
+            q.insideOut = false;
 
             ChunkSectionLayer layer = quad.chunkLayer();
             q.cutout = layer != ChunkSectionLayer.SOLID;
@@ -628,11 +643,12 @@ final class RtTerrainMesher {
             }
             q.tr = tr; q.tg = tg; q.tb = tb;
 
-            q.emission = quad.emissive() ? 1f : (state != null ? state.getLightEmission() / 15f : 0f);
             TextureAtlasSprite sprite = spriteFinder.find(quad);
             q.sprite = sprite;
             q.texture = sprite;
+            q.flame = isFlame(state, sprite);
             q.materialId = materials.resolve(sprite, state, q.translucent);
+            q.emission = materials.faceLight(q.materialId, state, quad.emissive());
             // Portal blocks never take the translucent/glass path: the nether portal is a self-lit
             // animated swirl and the end portal shows the overworld's starfield over a black void,
             // both shaded by dedicated branches in world.rchit. Force them into the SOLID bucket
@@ -659,6 +675,13 @@ final class RtTerrainMesher {
                         ? materials.resolve(sprite, RtMaterials.Profile.DEFAULT, false, true)
                         : materials.resolve(sprite, RtMaterials.Profile.DEFAULT, false, false);
             }
+        }
+
+        /** The flames of a fire or campfire. They kept half of their own light in, and cast shadows. */
+        private static boolean isFlame(BlockState state, TextureAtlasSprite sprite) {
+            return state != null && (state.getBlock() instanceof BaseFireBlock
+                    || state.getBlock() instanceof CampfireBlock && sprite != null
+                            && sprite.contents().name().getPath().endsWith("_fire")); // not the logs
         }
 
         /** Classify a block sprite as a portal surface (nether swirl / end night sky), or PORTAL_NONE. */
@@ -724,6 +747,7 @@ final class RtTerrainMesher {
             }
             if (n >= 2 && n <= RESOLVE_CAP) {
                 RtCoplanarQuads.resolve(pending, n);
+                RtInsideOutBoxes.mark(pending, n);
             }
             for (int i = 0; i < n; i++) {
                 PendingQuad q = pending.get(i);
@@ -743,8 +767,10 @@ final class RtTerrainMesher {
             if (q.translucent) {
                 q.push(-TRANSLUCENT_INSET);
             }
+            // Rays only ask about triangles of the cutout bucket, so what they may pass goes there.
             Geom g = q.lightOnly ? cur.backs()
-                    : q.translucent ? cur.translucent() : (q.cutout ? cur.cutout() : cur.opaque());
+                    : q.translucent ? cur.translucent()
+                    : q.cutout || q.flame || q.insideOut ? cur.cutout() : cur.opaque();
             int base = g.verts.size() / 3;
             for (int k = 0; k < 4; k++) {
                 g.verts.add(q.x[k]);
@@ -791,9 +817,16 @@ final class RtTerrainMesher {
                 if (q.twoSided) {
                     flags |= TERRAIN_PRIM_TWO_SIDED;
                 }
+                if (q.flame) {
+                    flags |= TERRAIN_PRIM_LIGHT_PASSES;
+                }
+                if (q.insideOut) {
+                    flags |= TERRAIN_PRIM_LIGHT_PASSES | TERRAIN_PRIM_ONE_SIDED;
+                }
                 prim.add(Float.intBitsToFloat(flags)); // flags: portals, rain exposure, and surface class
                 prim.add(q.rainShelterDistance); // aux0: block-space distance to a rain-exposed surface
-                prim.add(lampGain); // aux1: read and cleared by RtLightCollector
+                // aux1: read and cleared by RtLightCollector
+                prim.add(q.insideOut ? RtLightCollector.GAIN_SEEN_ONLY : lampGain);
                 g.ommSprites.add(q.sprite);
             }
         }
@@ -850,6 +883,7 @@ final class RtTerrainMesher {
         boolean rainBiome;
         float rainShelterDistance;
         TextureAtlasSprite sprite;
+        boolean flame;
     }
 
     /** Append one triangle's 3 corner UVs (6 floats) from packed UVPairs. UVPair packs u in the high 32

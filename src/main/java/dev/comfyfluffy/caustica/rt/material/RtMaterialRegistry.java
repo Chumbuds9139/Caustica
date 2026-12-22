@@ -180,10 +180,11 @@ public final class RtMaterialRegistry {
             for (RtMaterials.Profile profile : SPRITE_PROFILES) {
                 for (boolean glass : new boolean[]{false, true}) {
                     for (boolean emitting : new boolean[]{false, true}) {
+                        boolean glows = emitting && !entry.darkPart();
                         int features = emitting ? baseFeatures : baseFeatures & ~FEATURE_HEURISTIC_EMISSION;
                         RtMaterialDesc desc = compileDesc(glass ? MODEL_DIELECTRIC : MODEL_OPAQUE, features,
-                                profile, emitting, false,
-                                variantSummary(features, emitting, entry, stats.uniformSummary()),
+                                profile, glows, false,
+                                variantSummary(features, glows, entry, stats.uniformSummary()),
                                 dielectricIor);
                         if (spriteWide != null) {
                             desc = spriteWide.rule.apply(desc);
@@ -201,10 +202,11 @@ public final class RtMaterialRegistry {
                 for (RtMaterials.Profile profile : SPRITE_PROFILES) {
                     for (boolean glass : new boolean[]{false, true}) {
                         for (boolean emitting : new boolean[]{false, true}) {
+                            boolean glows = emitting && !entry.darkPart();
                             int features = emitting ? baseFeatures : baseFeatures & ~FEATURE_HEURISTIC_EMISSION;
                             RtMaterialDesc base = compileDesc(glass ? MODEL_DIELECTRIC : MODEL_OPAQUE,
-                                    features, profile, emitting, false,
-                                    variantSummary(features, emitting, entry, stats.uniformSummary()),
+                                    features, profile, glows, false,
+                                    variantSummary(features, glows, entry, stats.uniformSummary()),
                                     dielectricIor);
                             RtMaterialDesc desc = compiled.rule.apply(base);
                             overrideVariants[index(profile, glass, emitting)] = headers.size();
@@ -536,7 +538,8 @@ public final class RtMaterialRegistry {
         int strength = Math.round(Math.min(MAX_EMISSION_STRENGTH, desc.emissionStrength())
                 * (EMISSION_STRENGTH_MASK / MAX_EMISSION_STRENGTH));
         packedFeatures |= strength << EMISSION_STRENGTH_SHIFT;
-        return new MaterialHeaderData(desc.model(), packedFeatures, entry.pageIndex(), 0,
+        return new MaterialHeaderData(desc.model(), packedFeatures, entry.pageIndex(),
+                desc.emissionSource() == RtMaterialDesc.EmissionSource.HEURISTIC_MASK ? entry.animatedGlow() : 0.0f,
                 new Float4(entry.materialU(), entry.materialV(), entry.materialDu(), entry.materialDv()),
                 new Float4(albedoU, albedoV, albedoInvDu, albedoInvDv),
                 new Float4(desc.roughness(), desc.metalness(), desc.ior(), desc.transmission()),
@@ -691,6 +694,19 @@ public final class RtMaterialRegistry {
         /** Emission summary grid matching this material's shaded emission source, or null when none. */
         public RtEmissionGrid emissionGrid(int materialId) {
             return grids.get(materialId);
+        }
+
+        /**
+         * Light level (0..1) of a block's face that has this material: full when the model itself says that the face
+         * glows, otherwise the block's, and none where the texture is not what glows of the block (the logs of a
+         * campfire, see RtEmissionSemantics). That zero matters: the closest-hit takes a light level on a material
+         * without emission for an entity's, and would let the whole face glow.
+         */
+        public float faceLight(int materialId, BlockState state, boolean emissiveFace) {
+            if (emissiveFace) return 1.0f;
+            boolean dark = materialId < descriptions.size() // later ids are entity textures, which have no such parts
+                    && material(materialId).emissionSource() == RtMaterialDesc.EmissionSource.NONE;
+            return state == null || dark ? 0.0f : state.getLightEmission() / 15.0f;
         }
 
         public int resolve(TextureAtlasSprite sprite, BlockState state, boolean glass) {

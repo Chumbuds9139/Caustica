@@ -413,12 +413,22 @@ ParallaxHit parallaxTrace(MaterialHeader header, float2 atlasUv, float lod, floa
     return hit;
 }
 
+// Texels darker than this share of the brightest do not glow: RtEmissionHeuristic.DARK_FLOOR.
+static const float GLOW_DARK_FLOOR = 0.1;
+
+// RtEmissionHeuristic.brightness: how bright a texel looks as a light.
+float glowBrightness(float3 texel) {
+    return 0.5 * (luminance(texel) + max(texel.r, max(texel.g, texel.b)));
+}
+
 // The sole terrain/entity material evaluation path. LabPBR categorical bytes have already been
 // decoded on the CPU; every sample below is a continuously filterable physical channel with semantic mips.
+// texel: the sprite's own colour, without tint.
 Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float3 albedo,
         float3 geometricNormal, float3 p0, float3 p1, float3 p2,
         float2 uv0, float2 uv1, float2 uv2, float3 vdir,
-        float fallbackRoughness, float fallbackMetalness, float fallbackEmission, bool allowSss) {
+        float fallbackRoughness, float fallbackMetalness, float fallbackEmission, bool allowSss,
+        float3 texel) {
     Surface surface;
     surface.normal = geometricNormal;
     surface.roughness = fallbackRoughness;
@@ -446,7 +456,13 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
         } else {
             // Eligibility is compiled from block-state semantics; the primitive's exact light level
             // supplies strength, while the page supplies only the normalized spatial mask.
-            surface.emission = surface0.b * fallbackEmission;
+            float mask = surface0.b;
+            if (header.animatedGlow > 0.0) {
+                float brightness = min(glowBrightness(texel) / header.animatedGlow, 1.0);
+                float shown = brightness >= GLOW_DARK_FLOOR ? brightness * brightness * brightness : 0.0;
+                mask = lerp(shown, mask, saturate(lod)); // from afar the mean over the frames, as in the page
+            }
+            surface.emission = mask * fallbackEmission;
         }
     }
     // Final HDR emission strength (EMISSIVE_STRENGTH baseline * any JSON multiplier), baked in Java at
@@ -845,7 +861,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             // keeps the ordinary lit surface above.
             if ((pr.flags & TERRAIN_PRIM_PORTAL_END) != 0u) {
                 payload.f0 = half3(0.0h, 0.0h, 0.0h);
-                payload.flags |= PAYLOAD_END_PORTAL_UNLIT;
+                payload.flags |= PAYLOAD_UNLIT;
             }
             if (viewmodelGeom) {
                 payload.flags |= PAYLOAD_VIEWMODEL;
@@ -903,12 +919,13 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             euvCoord = entityParallax.uv;
         }
         float4 entityTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(euvCoord, entityLod);
-        float3 baseAlbedo = applyEntityOverlay(srgbToLinear(entityTexel.rgb) * pr.tint.rgb, pr.flags);
+        float3 entityRgb = srgbToLinear(entityTexel.rgb);
+        float3 baseAlbedo = applyEntityOverlay(entityRgb * pr.tint.rgb, pr.flags);
         float3 albedo = material == MATERIAL_DIELECTRIC
                 ? lerp(float3(1.0, 1.0, 1.0), baseAlbedo, entityTexel.a) : baseAlbedo;
         Surface surface = evaluateMaterial(header, euvCoord, entityLod, albedo, n,
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2], vdir,
-                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE);
+                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE, entityRgb);
         // A column side wall is real geometry the normal map knows nothing about: it wins over the
         // mapped normal, which is authored for the face the column stands on.
         n = entityParallax.wall ? entityParallax.normal : surface.normal;
@@ -1046,7 +1063,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 glassAlbedo = lerp(float3(1.0, 1.0, 1.0), gtexRgb * tint, gtex.a);
         Surface glassSurface = evaluateMaterial(materialHeader, uv, blockLod, glassAlbedo, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-                materialHeader.params.x, materialHeader.params.y, 0.0, false);
+                materialHeader.params.x, materialHeader.params.y, 0.0, false, float3(0.0, 0.0, 0.0));
         n = glassSurface.normal;
         // Translucent blocks (glass, ice, …) are breakable too — apply the same overlay here, reusing
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
@@ -1115,14 +1132,15 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetDielectric(payload, MATERIAL_OPAQUE, entering);
         // Fully unlit: raygen adds only the portal's own emission and ends the path, so no scene
         // light (torch, sun, GI) can illuminate or reflect off the starfield.
-        payload.flags |= PAYLOAD_END_PORTAL_UNLIT;
+        payload.flags |= PAYLOAD_UNLIT;
         if ((terrainFlags & TERRAIN_PRIM_IN_LIGHT_BUFFER) != 0u) {
             payload.flags |= PAYLOAD_EMITTER_IN_LIST;
         }
         return;
     }
 
-    payload.albedo = half3(srgbToLinear(blockAlbedoAtlas.SampleLevel(uv, blockLod).rgb) * tint);
+    float3 blockRgb = srgbToLinear(blockAlbedoAtlas.SampleLevel(uv, blockLod).rgb);
+    payload.albedo = half3(blockRgb * tint);
     payload.hitT = RayTCurrent();
     payload.motionPrev = half3(0.0h, 0.0h, 0.0h); // static terrain: camera-only motion vector
 
@@ -1175,7 +1193,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     }
     Surface surface = evaluateMaterial(materialHeader, uv, blockLod, float3(payload.albedo), n,
             tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-            materialHeader.params.x, materialHeader.params.y, emission, nonSolid);
+            materialHeader.params.x, materialHeader.params.y, emission, nonSolid, blockRgb);
     // Rain creates a continuous water film. The much lower GGX alpha gives wet terrain sharp, clearly
     // visible sky/sun reflections; blending the mapped normal back toward the geometric face keeps dry
     // texture relief from making the wet highlight look chalky. This is a stylized single-layer
@@ -1211,6 +1229,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // RIS emitter-NEE membership: raygen gates this emitter's direct-hit emission term (RIS covers it).
     if ((pr.flags & TERRAIN_PRIM_IN_LIGHT_BUFFER) != 0u) {
         payload.flags |= PAYLOAD_EMITTER_IN_LIST;
+    }
+    // Lit by the torch's head right beside it, the glow around it threw bright red specks on the walls.
+    if ((pr.flags & TERRAIN_PRIM_ONE_SIDED) != 0u) {
+        payload.flags |= PAYLOAD_UNLIT;
     }
 #endif
 }
