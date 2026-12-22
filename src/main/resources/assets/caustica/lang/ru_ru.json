@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "Рисует объёмные облака с меньшим числом выборок. Примерно на 10% быстрее, выглядит почти так же.",
 	"caustica.options.rt.halfResCameraClouds": "Облака для камеры в половинном разрешении",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "Считает облака перед камерой в половинном разрешении. Чуть быстрее; края облаков чуть мягче.",
+	"caustica.options.rt.simpleReflectionClouds": "Простые облака в отражениях",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "Облака в воде, на мокрой земле, в металле и за стеклом считаются проще. Быстрее в дождь; отражённые облака могут быть чуть светлее.",
 	"caustica.options.rt.cloudThickness.blocks": "%s блоков",
 	"caustica.options.rt.cloudShadowStrength": "Тени от облаков",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "Насколько облака затеняют землю. 0% — без теней; 100% — могут полностью закрыть солнце.",

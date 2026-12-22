@@ -352,6 +352,9 @@ public static const uint FEATURE_SKY_CACHE = 524288u;
 // into cloudBufferAddr, and pass B's camera-ray sky misses blend the four nearest blocks instead of
 // marching their own (see cameraCloudBufferSample).
 public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
+// Later full-tier rays (clear reflections and refractions) march the deck at the cheap tier, as bounced
+// light does; a video option, off by default.
+public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 
 // F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting): each removes one
 // piece of work so the test can show what a cheaper scheme for it could save at most. The image is wrong
@@ -372,9 +375,6 @@ public static const uint FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608u;
 public static const uint FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432u;
 public static const uint FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864u;
 public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
-//   CHEAP_REFLECTION_CLOUDS: later full-tier rays (clear reflections and refractions) march the deck at
-//   the cheap tier, as bounced light does (a candidate scheme, not a removal: the image changes a little).
-public static const uint FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS = 268435456u;
 //   ALL_FOG_SUN_RAYS: every full-tier segment fires its sun ray, as before fogSunVisibility guessed any.
 public static const uint FEATURE_PROBE_ALL_FOG_SUN_RAYS = 536870912u;
 
@@ -418,9 +418,9 @@ public bool cloudProbeSkips(WorldPush push, bool cameraRay, bool fullTier) {
 }
 
 // Whether this ray marches the deck at the full tier: what the caller chose, except for the reflections
-// and refractions the F8 CHEAP_REFLECTION_CLOUDS row demotes.
+// and refractions FEATURE_SIMPLE_REFLECTION_CLOUDS demotes.
 public bool cloudFullTier(WorldPush push, bool cameraRay, bool fullTier) {
-    return fullTier && (cameraRay || !worldFeature(push, FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS));
+    return fullTier && (cameraRay || !worldFeature(push, FEATURE_SIMPLE_REFLECTION_CLOUDS));
 }
 
 // Sky cache layout: an equirectangular map, x = azimuth (wraps), y = polar angle from straight up. At

@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "少ないサンプル数でボリュメトリック雲を描きます。約1割速く、見た目はほぼ同じです。",
 	"caustica.options.rt.halfResCameraClouds": "ハーフ解像度のカメラ雲",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "直接見る雲を半分の解像度で計算します。少し速くなり、雲の縁がやや柔らかくなることがあります。",
+	"caustica.options.rt.simpleReflectionClouds": "反射の雲を簡略化",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "水面、濡れた地面、金属、ガラス越しに見える雲を簡単な計算にします。雨のときに速くなり、反射の雲が少し明るく見えることがあります。",
 	"caustica.options.rt.cloudThickness.blocks": "%s ブロック",
 	"caustica.options.rt.cloudShadowStrength": "雲の影",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "雲が地面の日光をどれだけ遮るか。0% で影なし、100% で太陽を完全に遮れます。",

@@ -131,6 +131,7 @@ public final class RtPerfSweep {
         boolean sharc = CausticaConfig.Rt.Sharc.ENABLED.value();
         boolean restir = CausticaConfig.Rt.Lights.RESTIR_SAMPLING.value();
         boolean halfResClouds = CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.value();
+        boolean simpleReflections = CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value();
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
@@ -157,6 +158,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Sharc.ENABLED.set(sharc);
             CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(restir);
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
+            CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
         };
         List<Variant> tests = new ArrayList<>();
@@ -166,15 +168,14 @@ public final class RtPerfSweep {
         // shadow, and the 3D noise and 2D coverage inside the density (2.5 and about 0 ms).
         // Also answered: the march toward the sun (3.5 ms, but fewer samples visibly flatten the clouds).
         // This round: the half-resolution camera clouds (now marched only near sky) against the camera
-        // clouds ceiling, and the clouds in clear reflections against a cheaper march for them.
+        // clouds ceiling, and the clouds in clear reflections against the simple ones.
         boolean marching = clouds && volumetric;
         if (marching) {
             tests.add(new Variant(halfResClouds ? "half-res camera clouds off" : "half-res camera clouds on",
                     false, () -> CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(!halfResClouds)));
         }
         // Probes: one piece of work removed (the image is wrong for that row), so the report shows what a
-        // cheaper scheme for exactly that piece could save at most, before anyone builds one. The cheap
-        // reflection row is a candidate scheme instead: the image changes a little.
+        // cheaper scheme for exactly that piece could save at most, before anyone builds one.
         if (clouds) {
             tests.add(new Variant("probe: clouds on camera rays skipped", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_CAMERA_CLOUDS));
@@ -182,8 +183,8 @@ public final class RtPerfSweep {
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_REFLECTION_CLOUDS));
         }
         if (marching) {
-            tests.add(new Variant("probe: reflection clouds at the cheap march", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS));
+            tests.add(new Variant(simpleReflections ? "simple reflection clouds off" : "simple reflection clouds on",
+                    false, () -> CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(!simpleReflections)));
         }
         // Never split before: which part of the fog costs the time, its ray toward the sun or the one toward
         // a lamp. What neither removes is the scattering itself.

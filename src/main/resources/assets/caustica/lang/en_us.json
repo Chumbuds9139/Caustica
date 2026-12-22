@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "Draws volumetric clouds with fewer samples. About 10% faster and looks almost the same.",
 	"caustica.options.rt.halfResCameraClouds": "Half-Resolution Camera Clouds",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "Computes the clouds you look at in half resolution. A little faster; cloud edges may look softer.",
+	"caustica.options.rt.simpleReflectionClouds": "Simple Clouds in Reflections",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "Clouds seen in water, wet ground, metal and through glass use a simpler calculation. Faster in rain; reflected clouds may look slightly brighter.",
 	"caustica.options.rt.cloudThickness.blocks": "%s blocks",
 	"caustica.options.rt.cloudShadowStrength": "Cloud Shadows",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "How much clouds shade the ground. 0% casts no shadow; 100% can fully block the sun.",

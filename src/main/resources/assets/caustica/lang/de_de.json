@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "Zeichnet volumetrische Wolken mit weniger Samples. Etwa 10 % schneller, sieht fast gleich aus.",
 	"caustica.options.rt.halfResCameraClouds": "Kamerawolken in halber Auflösung",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "Berechnet die Wolken, die du direkt siehst, in halber Auflösung. Etwas schneller; Ränder können weicher wirken.",
+	"caustica.options.rt.simpleReflectionClouds": "Einfache Wolken in Spiegelungen",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "Wolken in Wasser, nassem Boden, Metall und hinter Glas werden einfacher berechnet. Schneller bei Regen; gespiegelte Wolken können etwas heller wirken.",
 	"caustica.options.rt.cloudThickness.blocks": "%s Blöcke",
 	"caustica.options.rt.cloudShadowStrength": "Wolkenschatten",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "Wie stark Wolken den Boden beschatten. 0 % wirft keinen Schatten; 100 % kann die Sonne ganz verdecken.",
