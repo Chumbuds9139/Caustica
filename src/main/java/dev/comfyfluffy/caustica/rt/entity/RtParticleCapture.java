@@ -13,7 +13,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  * a per-frame {@link #setOffset offset} (camPos − rebaseOrigin) shifts them into the renderer's rebased
  * space so the TLAS instance transform is identity, exactly like captured entities. The per-particle colour
  * rides through as raw albedo; raygen applies RT direct/indirect lighting instead of baking vanilla's
- * lightmap here. The texture slot comes through {@link RtEntityCapture#currentTexSlot} (set per layer by
+ * lightmap here. Of the lightmap coordinate only the part a particle claims beyond the real block light is
+ * used, as the particle's own emission (see {@link RtParticleGlow}). The texture slot comes through {@link RtEntityCapture#currentTexSlot} (set per layer by
  * the caller).
  */
 public final class RtParticleCapture implements VertexConsumer {
@@ -31,6 +32,11 @@ public final class RtParticleCapture implements VertexConsumer {
     private int color = 0xFFFFFFFF;
     private int light = FULL_BRIGHT;
 
+    // Emission of the particle being captured; ambient < 0 means it has none (see RtParticleGlow).
+    private int ambientBlockLight = -1;
+    private float glowScale;
+    private boolean glowsInFullLight;
+
     public RtParticleCapture(RtEntityCapture out) {
         this.out = out;
     }
@@ -42,12 +48,22 @@ public final class RtParticleCapture implements VertexConsumer {
         this.oz = oz;
     }
 
+    /** Let the following vertices glow by what they claim beyond {@code ambient} block light; -1 turns it off. */
+    void setGlow(int ambient, float scale, boolean inFullLight) {
+        ambientBlockLight = ambient;
+        glowScale = scale;
+        glowsInFullLight = inFullLight;
+    }
+
     /** Forward the buffered vertex to the entity capture (zero normal -> geometric; ARGB -> tint; slot). */
     public void flush() {
         if (!pending) {
             return;
         }
+        out.currentEmission = ambientBlockLight < 0 ? 0.0f
+                : glowScale * RtParticleGlow.glow(light, ambientBlockLight, glowsInFullLight);
         out.addVertex(x, y, z, color, u, v, 0, 0, 0f, 0f, 0f);
+        out.currentEmission = 0.0f;
         pending = false;
     }
 
