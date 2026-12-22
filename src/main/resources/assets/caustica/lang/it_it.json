@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "Disegna le nuvole volumetriche con meno campioni. Circa il 10% più veloce e quasi identico.",
 	"caustica.options.rt.halfResCameraClouds": "Nuvole della visuale a metà risoluzione",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "Calcola a mezza risoluzione le nuvole che guardi. Un po' più veloce; bordi delle nuvole un po' più morbidi.",
+	"caustica.options.rt.simpleReflectionClouds": "Nuvole semplici nei riflessi",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "Le nuvole viste in acqua, terreno bagnato, metallo e attraverso il vetro usano un calcolo più semplice. Più veloce con la pioggia; le nuvole riflesse possono apparire un po' più chiare.",
 	"caustica.options.rt.cloudThickness.blocks": "%s blocchi",
 	"caustica.options.rt.cloudShadowStrength": "Ombre delle nuvole",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "Quanto le nuvole ombreggiano il suolo. 0%: nessuna ombra; 100%: possono coprire del tutto il sole.",

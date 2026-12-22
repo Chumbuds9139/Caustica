@@ -24,6 +24,8 @@
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
   and test builds also their build number and commit. The F8 report names the build it ran on and the weather.
+- **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
+  whole cloud deck. Reflected clouds look slightly brighter with it.
 - **Fog traces fewer shadow rays toward the sun.** Where the surface behind the fog is in sunlight, the air in
   front of it almost always is too, so only some rays check. Water and glass trace one such ray for the fog in front of them
   instead of two. The image keeps the same average brightness and noise.

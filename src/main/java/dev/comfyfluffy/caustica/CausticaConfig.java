@@ -880,6 +880,14 @@ public final class CausticaConfig {
             public static final BooleanSetting HALF_RES_CAMERA_CLOUDS =
                     bool("caustica.rt.halfResCameraClouds", "composite.half-res-camera-clouds", false);
             /**
+             * Volumetric clouds seen in clear reflections and through glass or water take the coarse march
+             * bounced light uses. In rain the deck is closed and the wet ground mirrors it: measured at
+             * 6.3 ms of a 64 ms frame there, 1 ms of 49 in clear weather (2026-12-22). Reflected clouds come
+             * out a few percent brighter, so it is off by default.
+             */
+            public static final BooleanSetting SIMPLE_REFLECTION_CLOUDS =
+                    bool("caustica.rt.simpleReflectionClouds", "composite.simple-reflection-clouds", false);
+            /**
              * Classic cloud thickness, 0..1, as a fraction of {@code RtComposite}'s declared maximum.
              *
              * <p>This is the CLASSIC deck's box height: the slider scales the height of vanilla's

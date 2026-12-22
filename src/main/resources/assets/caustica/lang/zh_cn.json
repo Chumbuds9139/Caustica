@@ -101,6 +101,8 @@
 	"caustica.options.rt.fastVolumetricClouds.tooltip": "以较少采样绘制体积云。约快一成，画面几乎相同。",
 	"caustica.options.rt.halfResCameraClouds": "半分辨率相机云",
 	"caustica.options.rt.halfResCameraClouds.tooltip": "以半分辨率计算直接看到的云。稍微快一点，云的边缘可能较柔。",
+	"caustica.options.rt.simpleReflectionClouds": "反射使用简化云",
+	"caustica.options.rt.simpleReflectionClouds.tooltip": "水面、湿地面、金属和玻璃里看到的云改用较简单的计算。下雨时更快，反射里的云可能稍微亮一点。",
 	"caustica.options.rt.cloudThickness.blocks": "%s 方块",
 	"caustica.options.rt.cloudShadowStrength": "云影",
 	"caustica.options.rt.cloudShadowStrength.tooltip": "云遮住地面阳光的程度。0% 不投影；100% 可完全遮住太阳。",

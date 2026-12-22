@@ -318,6 +318,7 @@ public final class RtComposite {
     private static final int FEATURE_FAST_VOLUMETRIC_CLOUDS = 262144;
     private static final int FEATURE_SKY_CACHE = 524288;
     private static final int FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216;
+    private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets one per row through perfProbes, never a setting.
     static final int FEATURE_PROBE_NO_CAMERA_CLOUDS = 1048576;
     static final int FEATURE_PROBE_NO_REFLECTION_CLOUDS = 2097152;
@@ -326,7 +327,6 @@ public final class RtComposite {
     static final int FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432;
     static final int FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864;
     static final int FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728;
-    static final int FEATURE_PROBE_CHEAP_REFLECTION_CLOUDS = 268435456;
     static final int FEATURE_PROBE_ALL_FOG_SUN_RAYS = 536870912;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
@@ -372,6 +372,9 @@ public final class RtComposite {
         if (CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.value()
                 && CausticaConfig.Rt.Composite.cloudStyleIndex() == 1) {
             flags |= FEATURE_HALF_RES_CAMERA_CLOUDS;
+        }
+        if (CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value()) {
+            flags |= FEATURE_SIMPLE_REFLECTION_CLOUDS;
         }
         if (CausticaConfig.Rt.Composite.WEATHER_LIGHTING.value()) {
             flags |= FEATURE_WEATHER_LIGHTING;
