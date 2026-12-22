@@ -34,9 +34,10 @@ final class RtFogShaderRegressionTest {
     void segmentFogAccumulatesBeforeCloudsAndAttenuatesThePath() throws IOException {
         String source = Files.readString(WORLD_RGEN);
         assertInOrder(source,
-                "float3 fogSegThroughput = throughput;",
+                "float segmentKept = 1.0;",
                 "FogVolume segFog = fogSegment(worldPush, ro, rd, payload.hitT, seed, mediaFull);",
                 "throughput *= segFog.transmittance;",
+                "segmentKept = segFog.transmittance;",
                 "CloudVolume segCloud = cloudSegment(");
     }
 
@@ -49,12 +50,12 @@ final class RtFogShaderRegressionTest {
     @Test
     void fogPrefixIsRecoveredOnceAndNotInPassA() throws IOException {
         String source = Files.readString(WORLD_RGEN);
-        String recovery = slice(source, "if (seg.bounce > 0) {", "float rayConeWidth");
+        String recovery = slice(source, "if (seg.bounce > 0) {", "PathSegment start = loadPathSegment(recordIndex);");
         assertInOrder(recovery,
                 "FogVolume preFog = fogSegment(",
                 "throughput *= preFog.transmittance;",
                 "CloudVolume pre = cloudSegment(");
-        assertFalse(recovery.contains("fogSegThroughput"),
+        assertFalse(recovery.contains("segmentKept"),
                 "the prefix recovery composites fog directly; the reservoir term below must not "
                         + "consume a prefix-weighted throughput too");
         String primary = Files.readString(PRIMARY_RGEN);
@@ -75,7 +76,8 @@ final class RtFogShaderRegressionTest {
         assertInOrder(body,
                 "if (highQuality) {",
                 "VisibilityResult shadow = visibility(",
-                "cloudSunShadow(push, sp - push.camOffset, lightDir);");
+                "if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {",
+                "v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,");
     }
 
     /**
@@ -101,15 +103,17 @@ final class RtFogShaderRegressionTest {
     @Test
     void emitterFogSharesTheReservoirAndPreFogThroughput() throws IOException {
         String source = Files.readString(WORLD_RGEN);
-        String risBlock = slice(source, "Fog in-scatter from the very light", "if (nrdEnabled()) {");
+        String risBlock = slice(source, "Fog in-scatter from the very light", "traceLamp(shot, hitPos, n)");
         assertTrue(risBlock.contains("fogEmitterScatter(worldPush, ro, rd, payload.hitT,"),
                 "emitter fog must integrate the segment that reached this shading point");
-        assertTrue(risBlock.contains("r.pos, r.lnrm, r.le, r.area, "),
-                "emitter fog must sample the reservoir's winner, not re-select a light");
-        assertTrue(risBlock.contains("fogE *= fogSegThroughput;"),
-                "emitter fog must weight by the segment-entry throughput, not the post-fog one");
-        assertFalse(risBlock.contains("fogE *= throughput") && risBlock.contains("throughput * fogE"),
-                "post-attenuation throughput here means the segment darkens its own in-scatter twice");
+        assertTrue(risBlock.contains("r.pos, r.lnrm, r.le, r.area, fogSegThroughput * estimatorScale,"),
+                "emitter fog must sample the reservoir's winner, not re-select a light, and weight it by the "
+                        + "segment-entry throughput: the post-fog one darkens the segment's own in-scatter twice");
+        assertTrue(risBlock.contains("segmentKept > 0.0 ? throughput / segmentKept"),
+                "the segment-entry throughput is the present one without this segment's own fog and clouds");
+        String emitter = Files.readString(FOG);
+        assertTrue(emitter.substring(emitter.indexOf("public float3 fogEmitterScatter(")).contains("scatter *= weight;"),
+                "fogEmitterScatter must apply the weight it is handed: the caller adds its result as it is");
     }
 
     /** The one-lane ABI contract: the push field exists and Java writes it through the resolver. */
@@ -160,11 +164,9 @@ final class RtFogShaderRegressionTest {
         String body = slice(source, "public FogVolume fogSegment(", "public float3 fogEmitterScatter(");
         assertInOrder(body,
                 "sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * rain;",
-                "sunVis *= 1.0 - FOG_RAIN_SUN_DIM * rain;");
+                "float3 lightTerm = fogTintNow(push) * phase * sun * ((1.0 - FOG_RAIN_SUN_DIM * rain) * scattered);");
         assertTrue(source.contains("worldFeature(push, FEATURE_WEATHER_LIGHTING) ? saturate(push.weather.x) : 0.0"),
                 "fog rain must ride the sky's weather lane behind the sky's feature flag");
-        assertTrue(body.contains("lightTerm = fogTintNow(push) * phase * sun * sunVis;"),
-                "celestial scatter must tint through the shared lerp");
         String emitter = source.substring(source.indexOf("public float3 fogEmitterScatter("));
         assertTrue(emitter.contains("sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);"),
                 "emitter cones must travel the same rain-thickened medium as the sky shafts");

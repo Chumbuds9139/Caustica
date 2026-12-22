@@ -166,7 +166,7 @@ final class RtViewmodelRayTracingTest {
         String primary = Files.readString(WORLD_PRIMARY);
         assertInOrder(primary, "tracePrimarySurface(CULL_PRIMARY, ro, 0.0, rd, 10000.0,",
                 "traceViewmodelOverlay(ro, rd);", "if (payload.hitT < 0.0) {");
-        String path = slice(Files.readString(WORLD_RGEN), "for (int bounce = seg.bounce; bounce <= maxBounces; bounce++)",
+        String path = slice(Files.readString(WORLD_RGEN), "for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++)",
                 "// First-bounce hit distance capture");
         assertInOrder(path, "if (bounce == 0) {", "traceViewmodelOverlay(ro, rd);", "}");
     }

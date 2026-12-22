@@ -177,64 +177,59 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     }
     float sigmaT = sigmaS * FOG_EXTINCTION_SCALE;
 
+    // What the segment keeps, and how much of the light crossing it is scattered toward the eye. Neither
+    // depends on whether the sun is blocked, so both are settled before the shadow ray below: a value only
+    // needed afterwards still has to be stored while the ray is under way (see PathFlags in segment.slang).
+    float scattered = 0.0;
+    if (push.fogParams.w <= 0.0) {
+        float dTau = sigmaT * d;
+        v.transmittance = exp(-dTau);
+        scattered = sigmaS * (dTau < 1.0e-4 ? d : (1.0 - v.transmittance) / sigmaT);
+    } else {
+        // Height profile: one front-to-back march, at the cheap step count on the cheap tier.
+        int steps = highQuality ? FOG_PROFILE_STEPS : FOG_PROFILE_STEPS_CHEAP;
+        float stepLen = d / float(steps);
+        for (int i = 0; i < steps; i++) {
+            float t = (float(i) + 0.5) * stepLen;
+            float dens = fogHeightFactor(push, originBlock.y + dir.y * t);
+            scattered += sigmaS * dens * stepLen * v.transmittance;
+            v.transmittance *= exp(-sigmaT * dens * stepLen);
+        }
+    }
+
     // The god-ray march, at its cheapest honest size: one shadow sample at a stratified point
     // along the segment per full-tier ray, accumulating into the TAA history over frames.
     //
-    // lightTerm exists ONLY on the full tier, and that is not an optimisation: in-scatter is
+    // Sunlight is scattered in ONLY on the full tier, and that is not an optimisation: in-scatter is
     // useless without its occlusion test. A cheap-tier segment that scattered the unshadowed
     // sun would paint full daylight into cave air the primary ray correctly found dark — every
     // diffuse bounce adding the entire celestial column. The cheap tier is therefore pure
     // Beer-Lambert darkening, exactly as the QUALITY TIERS header promises; v.scatter stays 0
     // and callers folding `L += throughput * v.scatter` become no-ops there for free.
-    float3 lightTerm = float3(0.0, 0.0, 0.0);
     if (highQuality) {
-        float3 lightDir = push.lightDir.xyz;
+        // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so
+        // the fog never argues with the sky about whether the sun is out. Geometry (the shadow
+        // ray below) stays the only occlusion authority for clear-weather clouds and mountains.
+        //
         // Forward peak toward the sun, same convention as the SSS term: the ray direction and the
         // light direction align when the eye looks INTO the light, and the shafts open up there.
         // Unjittered: the shaft edge stays temporally rock-stable while the surface penumbra
         // softens from its own quad sampling — a jittered fog edge against a soft surface shadow
         // is how "cone lit but ground dark" flicker starts.
-        float phase = hg(saturate(dot(dir, lightDir)), push.fogParams.y);
+        float phase = hg(saturate(dot(dir, push.lightDir.xyz)), push.fogParams.y);
+        float3 lightTerm = fogTintNow(push) * phase * sun * ((1.0 - FOG_RAIN_SUN_DIM * rain) * scattered);
         float tS = d * (FOG_SAMPLE_MIN + rndf(seed) * FOG_SAMPLE_SPAN);
-        float3 sp = originBlock + dir * tS;
         float3 sunVis = float3(1.0, 1.0, 1.0);
         if (!worldFeature(push, FEATURE_PROBE_NO_FOG_SUN_RAY)) {
-            VisibilityResult shadow = visibility(sp, lightDir, 10000.0);
+            VisibilityResult shadow = visibility(originBlock + dir * tS, push.lightDir.xyz, 10000.0);
             sunVis = shadow.transmittance;
         }
-        sunVis *= cloudSunShadow(push, sp - push.camOffset, lightDir);
-        // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so
-        // the fog never argues with the sky about whether the sun is out. Geometry (the shadow
-        // ray above) stays the only occlusion authority for clear-weather clouds and mountains.
-        sunVis *= 1.0 - FOG_RAIN_SUN_DIM * rain;
-        lightTerm = fogTintNow(push) * phase * sun * sunVis;
-    }
-
-    if (push.fogParams.w <= 0.0) {
-        float dTau = sigmaT * d;
-        float T = exp(-dTau);
-        v.transmittance = T;
-        if (highQuality) {
-            float I = dTau < 1.0e-4 ? d : (1.0 - T) / sigmaT;
-            v.scatter = lightTerm * (sigmaS * I);
+        if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {
+            // `worldPush`, not `push`: the ray lies in between, and this reads the settings again.
+            v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,
+                    originBlock + dir * tS - worldPush.camOffset, worldPush.lightDir.xyz);
         }
-        return v;
     }
-    // Cheap tier with a height profile: still one transmittance march, but at the cheap step
-    // count and with the zero lightTerm it accumulates nothing — the loop is the darkening,
-    // nothing else.
-    int steps = highQuality ? FOG_PROFILE_STEPS : FOG_PROFILE_STEPS_CHEAP;
-    float stepLen = d / float(steps);
-    float T = 1.0;
-    float3 acc = float3(0.0, 0.0, 0.0);
-    for (int i = 0; i < steps; i++) {
-        float t = (float(i) + 0.5) * stepLen;
-        float dens = fogHeightFactor(push, originBlock.y + dir.y * t);
-        acc += lightTerm * (sigmaS * dens * stepLen * T);
-        T *= exp(-sigmaT * dens * stepLen);
-    }
-    v.scatter = acc;
-    v.transmittance = T;
     return v;
 }
 
@@ -250,10 +245,10 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
 // sees the light, and vice versa. That single choice is what removes the whole leak family.
 //
 // Most of these cones are far too faint to see next to the surface behind them, yet each costs a ray. So
-// the ray is fired in proportion to what it can still matter: `weight` is what the caller multiplies the
-// result with, `pathLuminance` what the pixel has gathered so far, and a cone that would add less than
-// FOG_LAMP_MIN_SHARE of that is traced with a matching probability and scaled up when it is. The average
-// is unchanged, and one sample never adds more than that share.
+// the ray is fired in proportion to what it can still matter: `pathLuminance` is what the pixel has gathered
+// so far, and a cone that would add less than FOG_LAMP_MIN_SHARE of that is traced with a matching
+// probability and scaled up when it is. The average is unchanged, and one sample never adds more than that
+// share. `weight` is the path's throughput at the segment's start; the result already contains it.
 public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, float segLen,
                                 float3 lightPos, float3 lightNormal, float3 le, float area,
                                 float3 weight, float pathLuminance, inout uint seed) {
@@ -298,8 +293,8 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
         scatter *= FOG_MAX_SCATTER_LUMINANCE / lum;
     }
     float visibleFrom = FOG_LAMP_MIN_SHARE * pathLuminance;
-    float added = luminance(weight * scatter);
-    uint cullMask = gv_secondaryCull;
+    scatter *= weight;
+    float added = luminance(scatter);
     if (added < visibleFrom) {
         float chance = added / visibleFrom;
         if (rndf(seed) < chance) {
@@ -311,11 +306,7 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     if (worldFeature(push, FEATURE_PROBE_NO_FOG_LAMP_RAY)) {
         return scatter;
     }
-    // Stop just short of the emitter's own face, exactly like shadeReservoir does for the receiver: a
+    // Stop just short of the emitter's own face, exactly like traceLamp does for the receiver: a
     // blocked sample has no cone to draw.
-    if ((payload.flags & PAYLOAD_VIEWMODEL) != 0u) {
-        cullMask = CULL_VIEWMODEL_SHADOW; // as visibility() picks it
-    }
-    VisibilityResult shadow = visibilityCulled(sp, wi, max(dist * 0.999, 1.0e-3), cullMask);
-    return scatter * shadow.transmittance;
+    return scatter * visibility(sp, wi, max(dist * 0.999, 1.0e-3)).transmittance;
 }
