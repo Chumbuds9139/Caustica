@@ -37,6 +37,12 @@ public static const float RESTIR_TEMPORAL_M_CAP = 4.0;
 public static const float RESTIR_SPATIAL_M_CAP = 2.0;
 public static const float RESTIR_MAX_W = 16.0;
 public static const float RESTIR_MIN_PHAT = 1.0e-4;
+// GGX alpha from which RIS carries a surface's specular reflection of block emitters. Exactly one of two
+// estimators may do it: RIS here, or the BSDF-sampled ray that hits the emitter and gathers its emission.
+// Adding both doubled every lamp highlight on rough metal. A wide lobe rarely sends its one ray to a small
+// lamp, so RIS is less noisy there; a tight one makes RIS samples spike while the ray finds the lamp. Offline
+// renders put the crossover near 0.05 for one lamp and near 0.1 for a wall of them; METAL (0.09) takes RIS.
+public static const float EMITTER_NEE_MIN_ALPHA = 0.08;
 // Minimum importance floor to avoid aggressive discard of emissive samples like Shroomlight
 // (prevents black spots / flicker from reservoirs dropping low-luma but valid emitters).
 public static const float RESTIR_PHAT_EMISSIVE_FLOOR = 5.0e-3;
@@ -115,7 +121,9 @@ public float3 evalSampleContribSplit(float3 sp, float3 lnrm, float3 le, float ar
         // shading: fresnelSchlick still returns up to full white at grazing angles even with F0=0 (that
         // IS the Fresnel effect), so skipping the term here — not just zeroing F0 — is what keeps
         // billboards from picking up a rim highlight they were never meant to have.
-        if (!twoSided) {
+        // A lobe tighter than EMITTER_NEE_MIN_ALPHA leaves its emitter reflections to the traced
+        // specular ray, which adds the emitter's own emission when it lands on one (world.rgen).
+        if (!twoSided && rough >= EMITTER_NEE_MIN_ALPHA) {
             float3 h = normalize(wi + v);
             float ndh = max(0.0, dot(n, h));
             float ndv = max(1.0e-4, dot(n, v));
