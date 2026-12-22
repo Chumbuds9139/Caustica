@@ -966,7 +966,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // RtFluidMesher drops vanilla's reversed copies. Skipping a fluid's back face also keeps a ray that
     // came out of stone into a lake from reading the lake's surface as an exit it never entered.
     // See PAYLOAD_SKIP_TERRAIN_BACK_FACES.
-    if ((payload.flags & PAYLOAD_SKIP_TERRAIN_BACK_FACES) != 0u && dot(WorldRayDirection(), n) > 0.0) {
+    if ((payload.flags & PAYLOAD_SKIP_TERRAIN_BACK_FACES) != 0u && dot(WorldRayDirection(), n) > 0.0
+            && (pr.flags & TERRAIN_PRIM_TWO_SIDED) == 0u) {
         payload.hitT = RayTCurrent();
         payload.flags |= PAYLOAD_TERRAIN_BACK_FACE;
         return;

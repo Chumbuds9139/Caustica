@@ -1,13 +1,18 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A {@link VertexConsumer} that records the posed entity geometry vanilla emits — exactly the same bulk
@@ -107,6 +112,8 @@ public final class RtEntityCapture implements VertexConsumer {
     private final float[] qnx = new float[4], qny = new float[4], qnz = new float[4];
     private final int[] qcol = new int[4];
     private final Vector3f scratch = new Vector3f(); // baked-quad position transform scratch
+    private static final int RESOLVE_CAP = 128; // quads of one model resolveCoplanar still compares pair by pair
+    private final List<RtCoplanarQuads.Quad> modelQuads = new ArrayList<>(); // its scratch, reused
 
     /** Clear all accumulators for a fresh entity capture. */
     public void reset() {
@@ -360,6 +367,74 @@ public final class RtEntityCapture implements VertexConsumer {
                 n = 0;
             }
         }
+    }
+
+    /**
+     * Sort out the quads of one block or item model that share a place ({@link RtCoplanarQuads}): the
+     * overlay on a grass block's side, the two sides of a plant. The model is everything captured since
+     * vertex {@code firstVertex}. ModelPart cubes do not come here: their flat parts are painted on one
+     * side only.
+     */
+    void resolveCoplanar(int firstVertex) {
+        int count = verts.size() / 12 - firstVertex / 4;
+        if (count < 2 || count > RESOLVE_CAP) {
+            return;
+        }
+        float[] position = verts.elements(), uv = uvList.elements(), record = prim.elements();
+        for (int i = 0; i < count; i++) {
+            if (i == modelQuads.size()) {
+                modelQuads.add(new RtCoplanarQuads.Quad());
+            }
+            RtCoplanarQuads.Quad q = modelQuads.get(i);
+            int vertex = firstVertex + 4 * i;
+            for (int k = 0; k < 4; k++) {
+                q.x[k] = position[3 * (vertex + k)];
+                q.y[k] = position[3 * (vertex + k) + 1];
+                q.z[k] = position[3 * (vertex + k) + 2];
+                q.uv[k] = UVPair.pack(uv[2 * (vertex + k)], uv[2 * (vertex + k) + 1]);
+            }
+            int p = 6 * vertex; // 12 lanes for each of a quad's two triangles
+            q.nx = record[p];
+            q.ny = record[p + 1];
+            q.nz = record[p + 2];
+            q.emission = record[p + 3];
+            q.tr = record[p + 4];
+            q.tg = record[p + 5];
+            q.tb = record[p + 6];
+            q.tinted = q.tr != 1.0f || q.tg != 1.0f || q.tb != 1.0f;
+            q.materialId = Float.floatToRawIntBits(record[p + 8]);
+            q.kind = Float.floatToRawIntBits(record[p + 9]) ^ (int) record[p + 7] << 16; // flags, texture slot
+            q.cutout = alphaBuckets.getInt(vertex / 2) != RtAccel.ENTITY_BUCKET_OPAQUE;
+            q.twoSided = q.lightOnly = false;
+        }
+        RtCoplanarQuads.resolve(modelQuads, count);
+
+        // Write them back without the ones another quad now stands for.
+        int kept = 0;
+        for (int i = 0; i < count; i++) {
+            RtCoplanarQuads.Quad q = modelQuads.get(i);
+            if (q.lightOnly) {
+                continue;
+            }
+            int from = firstVertex + 4 * i, to = firstVertex + 4 * kept++;
+            for (int k = 0; k < 4; k++) {
+                position[3 * (to + k)] = q.x[k];
+                position[3 * (to + k) + 1] = q.y[k];
+                position[3 * (to + k) + 2] = q.z[k];
+                uv[2 * (to + k)] = Float.intBitsToFloat((int) (q.uv[k] >>> 32));
+                uv[2 * (to + k) + 1] = Float.intBitsToFloat((int) q.uv[k]);
+            }
+            System.arraycopy(record, 6 * from, record, 6 * to, 24);
+            for (int t = 0; t < 2; t++) {
+                alphaBuckets.set(to / 2 + t, alphaBuckets.getInt(from / 2 + t));
+            }
+        }
+        int vertices = firstVertex + 4 * kept; // the indices of a quad follow from its place in the list
+        verts.size(3 * vertices);
+        uvList.size(2 * vertices);
+        prim.size(6 * vertices);
+        alphaBuckets.size(vertices / 2);
+        idx.size(vertices / 4 * 6);
     }
 
     private void emitQuad() {

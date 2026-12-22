@@ -547,11 +547,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     /** Capture a list of baked quads (items / block models), each textured from its sprite's atlas. */
     private void addQuads(Matrix4f pose, List<BakedQuad> quads, int[] tintLayers) {
         int idxStart = capture.idx.size();
+        int firstVertex = capture.verts.size() / 3;
         long started = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         try {
             for (BakedQuad q : quads) {
                 addQuad(pose, q, tintLayers);
             }
+            capture.resolveCoplanar(firstVertex);
         } finally {
             RtFrameStats.FRAME.endStage("entity.capture.submit.bakedQuads", started);
             countBakedOutput(idxStart);
@@ -583,7 +585,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
                 transmissive, false, emission > 0.0f);
         capture.currentOpacity = 1.0f;
-        capture.currentOrder = 0; // baked-quad paths never stack decal layers
+        capture.currentOrder = 0; // baked models: resolveCoplanar sorts their layers out
         capture.currentPortalFlags = 0; // per-submission; the tag below applies only to this quad
         capture.currentPrimFlags = 0; // glint never arrives through baked quads — drop any stale tag
         capture.currentGlintArmorSlot = 0; // no armour context on baked-quad paths
@@ -1307,11 +1309,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         emittedBlockOffsetY = (float) offset.y;
         emittedBlockOffsetZ = (float) offset.z;
         int idxStart = capture.idx.size();
+        int firstVertex = capture.verts.size() / 3;
         long started = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         try {
             capture.clearUvRemap();
             emittedBlockRandom.setSeed(seed);
             model.emitQuads(blockQuadEmitter, view, pos, state, emittedBlockRandom, NEVER_CULL);
+            capture.resolveCoplanar(firstVertex);
         } finally {
             emittedBlockPose = null;
             emittedBlockView = null;
@@ -1403,11 +1407,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         Matrix4f pose = poseStack.last().pose();
         int idxStart = capture.idx.size();
+        int firstVertex = capture.verts.size() / 3;
         long started = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         try {
             capture.clearUvRemap();
             mesh.forEach(quad -> addMeshQuad(pose, quad, tintLayers, itemMesh,
                     null, null, null, 0f, 0f, 0f));
+            capture.resolveCoplanar(firstVertex);
         } finally {
             RtFrameStats.FRAME.endStage("entity.capture.submit.bakedQuads", started);
             countBakedOutput(idxStart);
@@ -1434,7 +1440,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                     transmissive, stochasticAlpha, emission > 0.0f);
         }
         capture.currentOpacity = 1.0f;
-        capture.currentOrder = 0; // baked-quad paths never stack decal layers
+        capture.currentOrder = 0; // baked models: resolveCoplanar sorts their layers out
         capture.currentPortalFlags = 0; // per-submission; the tag below applies only to this quad
         capture.currentPrimFlags = 0; // glint never arrives through FRAPI meshes — drop any stale tag
         capture.currentGlintArmorSlot = 0; // no armour context on FRAPI meshes
