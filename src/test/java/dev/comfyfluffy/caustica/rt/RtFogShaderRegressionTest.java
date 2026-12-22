@@ -75,7 +75,7 @@ final class RtFogShaderRegressionTest {
         assertInOrder(body,
                 "if (highQuality) {",
                 "VisibilityResult shadow = visibility(",
-                "cloudSunShadow(push, samplePoint - push.camOffset, lightDir);");
+                "cloudSunShadow(push, sp - push.camOffset, lightDir);");
     }
 
     /**
@@ -160,10 +160,10 @@ final class RtFogShaderRegressionTest {
         String body = slice(source, "public FogVolume fogSegment(", "public float3 fogEmitterScatter(");
         assertInOrder(body,
                 "sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * rain;",
-                "float stormDim = 1.0 - FOG_RAIN_SUN_DIM * rain;");
+                "sunVis *= 1.0 - FOG_RAIN_SUN_DIM * rain;");
         assertTrue(source.contains("worldFeature(push, FEATURE_WEATHER_LIGHTING) ? saturate(push.weather.x) : 0.0"),
                 "fog rain must ride the sky's weather lane behind the sky's feature flag");
-        assertTrue(body.contains("lightTerm = fogTintNow(push) * phase * sun * stormDim;"),
+        assertTrue(body.contains("lightTerm = fogTintNow(push) * phase * sun * sunVis;"),
                 "celestial scatter must tint through the shared lerp");
         String emitter = source.substring(source.indexOf("public float3 fogEmitterScatter("));
         assertTrue(emitter.contains("sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);"),
