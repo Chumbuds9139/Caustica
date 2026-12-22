@@ -150,6 +150,11 @@ vec3 psychov(vec3 color) {
     return clamp(mapped, 0.0, 1.0);
 }
 
+vec3 linearToSrgb(vec3 c) {
+    return mix(1.055 * pow(max(c, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055, c * 12.92,
+               lessThanEqual(c, vec3(0.0031308)));
+}
+
 vec3 applyLook(vec3 color) {
     float contrast = max(pc.tonemapContrast, 0.0);
     float saturation = max(pc.tonemapSaturation, 0.0);
@@ -165,37 +170,33 @@ vec3 tonemap(vec3 hdr, float exposure) {
     // Base exposed color
     vec3 c = hdr * exposure * exp2(pc.tonemapExposureEv);
 
-    // ---- Exposure compensation / gain calibration ----
-    // AgX is the reference (gain 1.0). Other operators are historically much darker,
-    // forcing players to raise Gamma. Apply a per-operator base gain before the curve
-    // to calibrate brightness while preserving the operator's shape.
-    float baseGain = 1.0;
+    // Per-operator gain, so switching operators keeps roughly the same brightness. PBR Neutral and ACES
+    // put mid grey (0.18) at the same display value as AgX, the reference; Psychov sits a little darker.
+    float baseGain = 1.0; // AgX, Linear
     if (pc.tonemapOperator == 1) {
-        baseGain = 1.45; // PBR Neutral needs lift
+        baseGain = 1.40; // PBR Neutral
     } else if (pc.tonemapOperator == 2) {
-        baseGain = 1.55; // ACES
+        baseGain = 0.82; // ACES
     } else if (pc.tonemapOperator == 3) {
         baseGain = 1.50; // Filmic
-    } else if (pc.tonemapOperator == 4) {
-        baseGain = 1.0; // Linear
     } else if (pc.tonemapOperator == 5) {
-        baseGain = 1.25; // Psychov – balanced soft-cinema
-    } else {
-        baseGain = 1.0; // AgX
+        baseGain = 1.25; // Psychov
     }
     c *= baseGain;
 
+    // The main target holds sRGB-encoded values. AgX and Filmic have the encoding fitted into their curves;
+    // the others return linear light and are encoded here, or they come out far too dark.
     vec3 mapped;
     if (pc.tonemapOperator == 1) {
-        mapped = pbrNeutral(c);
+        mapped = linearToSrgb(pbrNeutral(c));
     } else if (pc.tonemapOperator == 2) {
-        mapped = acesFitted(c);
+        mapped = linearToSrgb(acesFitted(c));
     } else if (pc.tonemapOperator == 3) {
         mapped = filmic(c);
     } else if (pc.tonemapOperator == 4) {
-        mapped = clamp(max(c, vec3(0.0)), 0.0, 1.0);
+        mapped = linearToSrgb(clamp(c, 0.0, 1.0));
     } else if (pc.tonemapOperator == 5) {
-        mapped = psychov(c);
+        mapped = linearToSrgb(psychov(c));
     } else {
         mapped = agx(c);
     }
@@ -240,6 +241,18 @@ vec3 tonemapHdr(vec3 hdr, float exposure) {
     return vec3(pqEncode(nits2020.r), pqEncode(nits2020.g), pqEncode(nits2020.b));
 }
 
+// Rounding noise for the 8-bit target: interleaved gradient noise (Jimenez 2014) in (-0.5, 0.5) of one
+// step, shifted per channel. It trades the visible bands of smooth gradients (sky, fog, dark caves) for a
+// fine static pattern below one step. Values that are exactly on a step, black and white included, stay put.
+vec3 ditherStep(ivec2 pix) {
+    vec3 n;
+    for (int i = 0; i < 3; i++) {
+        vec2 p = vec2(pix) + float(i) * vec2(47.0, 17.0) * 0.695;
+        n[i] = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    }
+    return (n - 0.5) * (0.998 / 255.0);
+}
+
 void main() {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outputImage);
@@ -250,7 +263,7 @@ void main() {
     vec4 rt = imageLoad(rtImage, pix);
     float exposure = max(imageLoad(exposureImage, ivec2(0)).r, 0.0);
     vec3 ldr = tonemap(rt.rgb, exposure);
-    imageStore(outputImage, pix, vec4(ldr, 1.0));
+    imageStore(outputImage, pix, vec4(ldr + ditherStep(pix), 1.0));
 
     if (pc.hdrEnabled != 0) {
         imageStore(hdrImage, pix, vec4(tonemapHdr(rt.rgb, exposure), 1.0));
