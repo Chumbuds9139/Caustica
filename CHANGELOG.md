@@ -35,6 +35,8 @@
 - **SHaRC light no longer depends on whether a lamp is on screen.** With SHaRC on, bounced light got
   brighter while you looked at the lamp that causes it, or while you had night vision.
 - **Lamps no longer go dark behind raindrops.**
+- **Fog no longer darkens the shade.** With fog on, places lit only by the sky lost about a fifth of their
+  light at the default density, and two thirds at 0.5. They now keep nearly all of it.
 - **Beacon beams and end gateways show in the ray-traced world.** Neither was drawn before, because both
   render off screen in vanilla. Beams glow at full brightness, as in vanilla, and end gateways show the
   end portal's starfield.

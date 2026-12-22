@@ -281,7 +281,13 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             // propagation below sees the SAME dimmed sky the eye does, never the raw one.
             if (fogEnabled(worldPush) && fogAppliesHere(medium)) {
                 FogVolume skyFog = fogSegment(worldPush, ro, rd, 1.0e9, seed, mediaFull);
-                sky = sky * skyFog.transmittance + skyFog.scatter;
+                // The cheap tier brings no in-scatter, because sunlight needs a shadow test. Skylight does not
+                // here: this ray reached the sky, and what the fog scatters out of it, it scatters in from
+                // the sky around it. Only the absorbed share is lost; darkening by the full extinction took
+                // the skylight out of every shaded place as soon as fog was on.
+                float skyKept = mediaFull ? skyFog.transmittance
+                        : lerp(1.0, skyFog.transmittance, 1.0 - FOG_ALBEDO);
+                sky = sky * skyKept + skyFog.scatter;
             }
             L += throughput * sky;
             if (channel == 2) {
