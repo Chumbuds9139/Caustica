@@ -1503,6 +1503,14 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (!lines && topology != PrimitiveTopology.QUADS) {
             return;
         }
+        boolean beaconBeam = !lines && isBeaconBeam(renderType);
+        // Vanilla draws a beam as an opaque core plus a blended shell 0.05 blocks further out at 1/8 alpha.
+        // Coverage is stochastic here, so one ray in eight would hit the shell at the beam's full brightness:
+        // single bright dots over whatever stands behind it, not a soft halo. Only the core is captured.
+        if (beaconBeam && isTranslucent(renderType)) {
+            pendingOrder = 0;
+            return;
+        }
 
         // A combined base+glint render type here draws as its base texture (no separate shimmer pass):
         // tagging it glint would shade the whole surface as a faint shimmer, as submitModel explains.
@@ -1534,7 +1542,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         // Beacon and end gateway beams are full-bright in vanilla; without self-emission the beam would
         // only show where something else lights it.
-        capture.currentEmission = !lines && isBeaconBeam(renderType) ? BEACON_BEAM_EMISSION : 0.0f;
+        capture.currentEmission = beaconBeam ? BEACON_BEAM_EMISSION : 0.0f;
 
         try {
             if (lines) {
