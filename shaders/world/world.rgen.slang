@@ -172,7 +172,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
     // Whether the previous vertex's RIS already sampled the block emitters this ray can hit, so a listed
     // emitter it lands on must not add its emission again. True after a diffuse bounce and after a specular
     // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA); false for camera rays, water and
-    // glass, and tighter lobes, whose emitter reflections come from the traced ray alone.
+    // glass, tighter lobes and entities, whose emitter reflections come from the traced ray alone.
     bool emittersSampled = !seg.showCelestial;
     // FEATURE_SIMPLE_ROUGH_REFLECTION_SKY (a video option, on by default): once the path has scattered off
     // a diffuse or rough lobe, its later specular rays take the cheap sky/cloud/fog tier, because the lobe
@@ -1067,7 +1067,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
             ro = p;
             rd = l;
             showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
-            emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA; // RIS above carried this lobe's emitters
+            // Whether RIS above carried this lobe's emitters. Never on entities: their two-sided estimate is
+            // diffuse only (see evalSampleContribSplit).
+            emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA && !twoSidedEmitter;
             if (rough > MIRROR_MEDIA_MAX_ALPHA) {
                 scatteredRough = true; // a lobe this wide blurs the sky's detail away (see simpleRoughSky)
             }
