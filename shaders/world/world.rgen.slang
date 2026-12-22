@@ -1136,7 +1136,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
 
 [shader("raygeneration")]
 void main() {
-    worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;

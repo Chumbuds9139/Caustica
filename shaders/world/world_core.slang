@@ -27,9 +27,14 @@ import world_common;
 [[vk::binding(10, 0)]] [format("rgba16f")] public RWTexture2D<float4> gNrdDiff;  // YCoCg diffuse radiance, w = normalized hit distance
 [[vk::binding(11, 0)]] [format("rgba16f")] public RWTexture2D<float4> gNrdSpec;  // YCoCg specular radiance, w = normalized hit distance
 
-// Per-frame push data loaded once from the BDA buffer at the top of main() (same pattern as the GLSL
-// `worldPush` global). Layout constants generated from this module's SPIR-V — see world_common.WorldPush.
-public static WorldPush worldPush = {};
+// The per-frame settings (see world_common.WorldPush), read from their BDA buffer at every use. Do not copy
+// them into a variable that lives across a trace. The GPU cannot keep registers while a ray is under way:
+// whatever a raygen still needs afterwards is written to memory before each TraceRay and read back after it,
+// for every pixel and every ray. Loaded once at the top of main(), this record alone made that half a
+// kilobyte per ray. Read where it is needed it costs one load from a cache line every pixel shares.
+public property WorldPush worldPush {
+    get { return ConstPtr<WorldPush>(pc.worldPushAddr)[0]; }
+}
 
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.
