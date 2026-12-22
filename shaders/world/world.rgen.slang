@@ -707,9 +707,13 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // past the start bounce, never the ReSTIR receiver vertex (it must shade its reservoir),
         // and the arriving segment must be longer than one cell diagonal so a path can never read
         // back the entry its own previous vertex just wrote (self-feedback / energy gain).
+        // A diffuse or rough lobe must have blurred the view first: the cells are too coarse to be seen
+        // directly, in a mirror or through water. After that it does not matter how the path began. Paths that
+        // began on a specular lobe used to be left out altogether, so they ran to the bounce cap, and everything
+        // seen through water or glass or in a mirror lacked the light beyond it.
         if (sharcEnabled() && sharcReady(worldPush)
                 && bounce >= int(worldPush.sharcParams2.x)
-                && path.lobe != LOBE_SPECULAR
+                && path.scatteredRough
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0
                 && !path.restirPending
@@ -724,8 +728,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                     sharcCached += payloadEmittedLight();
                 }
                 sharcDebugHit(sharcSamples);
-                // Cached GI is the diffuse lobe's tail.
-                light.add(throughput * sharcCached * worldPush.sharcParams.y, LOBE_DIFFUSE);
+                light.add(throughput * sharcCached * worldPush.sharcParams.y, path.lobe);
                 // Feed the cached tail back one hop so upstream voxels learn multi-bounce GI
                 // (NVIDIA's cache resampling), then stop tracing this path.
                 sharcPropagateToPath(worldPush, sharcState, hitPos, sharcCached, throughput);
