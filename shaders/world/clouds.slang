@@ -537,7 +537,7 @@ public float cloudAlpha(WorldPush push, CloudHit h, float density) {
  * samples coverage without any view/camera fade.
  */
 public float cloudSunShadow(WorldPush push, float3 pointRel, float3 lightDir) {
-    if (!cloudsEnabled(push) || worldFeature(push, FEATURE_PROBE_NO_CLOUD_SHADOWS)) {
+    if (!cloudsEnabled(push)) {
         return 1.0;
     }
     float strength = cloudShadowStrength(push);
@@ -1160,9 +1160,8 @@ public CloudVolume cloudMarch(WorldPush push, float3 originRel, float3 dir, floa
         }
         float extinction = density * sigma * stepLen;
         float sampleTransmittance = exp(-extinction);
-        float opticalDepth = worldFeature(push, FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH) ? 0.0
-                : cloudLightOpticalDepth(push, samplePos, yInDeck, push.lightDir.xyz,
-                                         lightSteps, lightStepBlocks);
+        float opticalDepth = cloudLightOpticalDepth(push, samplePos, yInDeck, push.lightDir.xyz,
+                                                    lightSteps, lightStepBlocks);
         float3 inScatter;
         if (classic) {
             // Flat, vanilla-style face tone. Self-shadowing is deliberately damped (mixed only 40% in)

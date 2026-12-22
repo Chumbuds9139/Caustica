@@ -27,7 +27,7 @@ public static uint gv_secondaryCull = CULL_SECONDARY;
 // Raygen sets this on a show-celestial ray that should still take the cheap sky/cloud tier
 // (FEATURE_SIMPLE_ROUGH_REFLECTION_SKY); it travels to world.rmiss as PAYLOAD_CHEAP_MEDIA.
 public static bool gv_cheapMedia = false;
-// Raygen sets this for pass B's trace of a camera ray; it travels as PAYLOAD_CAMERA_RAY (F8 probes only).
+// Raygen sets this for pass B's trace of a camera ray; it travels to world.rmiss as PAYLOAD_CAMERA_RAY.
 public static bool gv_cameraRay = false;
 // Raygen sets this around a camera ray's trace while the camera is inside a solid block
 // (cameraInSolidBlock): the trace then skips terrain back faces, as vanilla's culling does.
@@ -137,8 +137,8 @@ public float4 traceSkyCacheTexel(float3 origin, float3 dir) {
 }
 
 // Pass A: the camera clouds of one 2x2 pixel block (FEATURE_HALF_RES_CAMERA_CLOUDS), through the miss
-// shader so the deck is marched with the same sky behind it as a camera ray's own miss. xyz = premultiplied
-// scatter, w = transmittance. Marked as a camera ray, so the F8 camera-clouds probe leaves it out too.
+// shader so the deck is marched with the same sky behind it, and at the same tier, as a camera ray's own miss.
+// xyz = premultiplied scatter, w = transmittance.
 public float4 traceCameraCloudTexel(float3 origin, float3 dir) {
     payload = makeRadiancePayload(PAYLOAD_SHOW_CELESTIAL | PAYLOAD_CAMERA_RAY | PAYLOAD_CLOUD_BUFFER_BUILD, 0u);
     TraceRay(topLevelAS, RAY_FLAG_NONE, 0u,

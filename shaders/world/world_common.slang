@@ -359,33 +359,20 @@ public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
 // light does; a video option, off by default.
 public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 
-// F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting): each removes one
-// piece of work so the test can show what a cheaper scheme for it could save at most. The image is wrong
-// while one is set.
-// The cloud deck split three ways, by who sees it (see cloudProbeSkips):
-//   NO_CAMERA_CLOUDS:     camera rays: the sky they reach and the stretch to their first hit.
-//   NO_REFLECTION_CLOUDS: later full-tier rays: clear reflections and refractions.
-//   NO_BOUNCE_CLOUDS:     cheap-tier rays: bounced light, rough reflections and the sky cache they read.
-//   NO_CLOUD_SHADOWS:     the deck's shadow on sunlit surfaces and fog (cloudSunShadow).
-public static const uint FEATURE_PROBE_NO_CAMERA_CLOUDS = 1048576u;
-public static const uint FEATURE_PROBE_NO_REFLECTION_CLOUDS = 2097152u;
-public static const uint FEATURE_PROBE_NO_BOUNCE_CLOUDS = 4194304u;
-public static const uint FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608u;
-//   NO_CLOUD_LIGHT_MARCH: volumetric samples skip their march toward the sun (lit as if unshadowed).
-//   NO_FOG_LAMP_RAY:      fog without its shadow ray from a point on every full-tier segment toward the lamp
-//                         RIS chose at its end (lit as if nothing blocked it).
-public static const uint FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432u;
-//   BOUNCE_SUN_RAYS:      surfaces that only bounced light shows fire a shadow ray toward the sun again instead
-//                         of asking the sun map (the same light either way).
+// F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting).
+// These do a piece of work the way it was done before a speed-up, so the test shows what that is worth. Same
+// picture:
+//   BOUNCE_SUN_RAYS:      surfaces that only bounced light shows fire a shadow ray toward the sun instead of
+//                         asking the sun map.
+//   RETRACE_CAMERA_RAY:   pass B traces the camera ray again instead of taking the surface pass A found.
 public static const uint FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864u;
-public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
-// The shadow rays of lit surfaces, at every bounce (the surface is then lit as if nothing blocked it):
+public static const uint FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000u;
+// These leave the work out, so the test shows what a cheaper scheme for it could save at most. The image is
+// wrong while one is set. The shadow rays of lit surfaces, at every bounce:
 //   NO_SURFACE_SUN_RAY:   toward the sun or moon.
 //   NO_SURFACE_LAMP_RAY:  toward the lamp RIS chose.
 public static const uint FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912u;
 public static const uint FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824u;
-// Pass B traces the camera ray again instead of taking the surface pass A found. Same picture.
-public static const uint FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered
@@ -418,13 +405,6 @@ public static const float PARALLAX_WALL_TILT = 0.5;
 // loads its own WorldPush and must NOT import world_core (that module declares the raygen bindings).
 // world_core re-exports the same predicates against its module-level `worldPush` for every other pass.
 public bool worldFeature(WorldPush push, uint feature) { return (push.featureFlags & feature) != 0u; }
-
-// F8 cloud probes: whether this row leaves the deck out for a ray of this kind.
-public bool cloudProbeSkips(WorldPush push, bool cameraRay, bool fullTier) {
-    uint probe = cameraRay ? FEATURE_PROBE_NO_CAMERA_CLOUDS
-            : (fullTier ? FEATURE_PROBE_NO_REFLECTION_CLOUDS : FEATURE_PROBE_NO_BOUNCE_CLOUDS);
-    return worldFeature(push, probe);
-}
 
 // Whether this ray marches the deck at the full tier: what the caller chose, except for the reflections
 // and refractions FEATURE_SIMPLE_REFLECTION_CLOUDS demotes.
@@ -754,7 +734,8 @@ public static const uint PAYLOAD_CHEAP_MEDIA = 65536u;
 // world.rmiss: this miss fills a sky-cache texel (world_primary.rgen), so it computes the sky instead of
 // reading the cache it is filling, and leaves out the lightning, which every reader adds live.
 public static const uint PAYLOAD_SKY_CACHE_BUILD = 131072u;
-// Pass B's trace of a camera ray. Read only by the F8 cloud probes (cloudProbeSkips) in world.rmiss.
+// Pass B's trace of a camera ray. world.rmiss gives it the half-resolution clouds, and its own march stays at the
+// full tier when FEATURE_SIMPLE_REFLECTION_CLOUDS demotes the others.
 public static const uint PAYLOAD_CAMERA_RAY = 262144u;
 // world.rmiss: this miss fills a camera cloud buffer texel (world_primary.rgen): it returns the cloud deck
 // alone, scatter in albedo and transmittance in normal.x, instead of the sky.

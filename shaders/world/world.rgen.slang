@@ -187,7 +187,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // Atmospheric clouds are not part of an underwater camera prefix: integrating the deck
             // through water produced a hard horizon seam / dark tile when rays split at the surface.
             // The resumed air segment still evaluates clouds normally after the interface.
-            if (!cameraSubmerged() && !cloudProbeSkips(worldPush, true, true)) {
+            if (!cameraSubmerged()) {
                 CloudVolume pre = cloudSegment(worldPush, float3(0.0, 0.0, 0.0), toStart / prefixDist,
                                                prefixDist, cloudSkyAmbient(worldPush), seg.showCelestial);
                 light.add(throughput * pre.scatter, LOBE_SPECULAR);
@@ -389,16 +389,14 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // it is the same kind of thing: a participating medium along this segment. Being in the path
         // integral rather than at a display seam is what makes it correct in reflections and
         // refractions too.
-        if (!cloudProbeSkips(worldPush, bounce == 0, mediaFull)) {
-            // showCelestial marks the rays whose clouds are seen directly (camera + specular bounces),
-            // so it selects the full march; diffuse continuations take the cheap one — see cloudSegment.
-            CloudVolume segCloud = cloudSegment(worldPush, ro - worldPush.camOffset, rd,
-                                                payload.hitT, cloudSkyAmbient(worldPush),
-                                                cloudFullTier(worldPush, bounce == 0, mediaFull));
-            light.add(throughput * segCloud.scatter, path.lobe);
-            throughput *= segCloud.transmittance;
-            segmentKept *= segCloud.transmittance;
-        }
+        // showCelestial marks the rays whose clouds are seen directly (camera + specular bounces),
+        // so it selects the full march; diffuse continuations take the cheap one — see cloudSegment.
+        CloudVolume segCloud = cloudSegment(worldPush, ro - worldPush.camOffset, rd,
+                                            payload.hitT, cloudSkyAmbient(worldPush),
+                                            cloudFullTier(worldPush, bounce == 0, mediaFull));
+        light.add(throughput * segCloud.scatter, path.lobe);
+        throughput *= segCloud.transmittance;
+        segmentKept *= segCloud.transmittance;
 
         float3 n = payload.normal; // oriented toward the incoming ray by the closest-hit
         float3 hitPos = ro + rd * payload.hitT;

@@ -11,8 +11,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -48,6 +50,8 @@ public final class RtPerfSweep {
     private static final int FIRST_WARMUP_FRAMES = WARMUP_FRAMES + 120;
     private static final int MEASURE_FRAMES = 120;
     private static final double MOVE_TOLERANCE_BLOCKS = 2.0;
+    /** Key in the stage totals for the whole RT frame without its two trace passes. */
+    static final String REST = "rest";
 
     private record Variant(String name, boolean baseline, Runnable apply) {
     }
@@ -78,6 +82,11 @@ public final class RtPerfSweep {
     private double pendingPrimary;
     private double pendingGpuFrame;
     private boolean pendingValid;
+    // What the RT frame spends outside its two trace passes, added up over the frames measured with the player's own
+    // settings. Means, not medians: a BLAS build costs time in the few frames that have one.
+    private final Map<String, Double> pendingStages = new LinkedHashMap<>();
+    private final Map<String, Double> stageTotals = new LinkedHashMap<>();
+    private int stageFrames;
     private double startX;
     private double startY;
     private double startZ;
@@ -107,6 +116,8 @@ public final class RtPerfSweep {
         }
         buildVariants();
         results.clear();
+        stageTotals.clear();
+        stageFrames = 0;
         startX = mc.player.getX();
         startY = mc.player.getY();
         startZ = mc.player.getZ();
@@ -249,7 +260,7 @@ public final class RtPerfSweep {
                 pendingGpuFrame += ms;
                 pendingValid = true;
             }
-            default -> { }
+            default -> pendingStages.merge(stage, ms, Double::sum);
         }
     }
 
@@ -280,6 +291,11 @@ public final class RtPerfSweep {
             gpuFrame[samples] = pendingGpuFrame;
             interval[samples] = frameMs;
             samples++;
+            if (variants.get(variantIndex).baseline) {
+                pendingStages.forEach((stage, ms) -> stageTotals.merge(stage, ms, Double::sum));
+                stageTotals.merge(REST, pendingGpuFrame - pendingIndirect - pendingPrimary, Double::sum);
+                stageFrames++;
+            }
             // The indirect pass runs without thread reordering while the SER guard holds it back (after a
             // world change or a refused hit), which is far slower: such a row is not comparable.
             if (RtSerGuard.holding()) {
@@ -287,6 +303,7 @@ public final class RtPerfSweep {
             }
         }
         pendingIndirect = pendingPrimary = pendingGpuFrame = 0.0;
+        pendingStages.clear();
         pendingValid = false;
         if (samples >= MEASURE_FRAMES || frameInVariant > warmup + MEASURE_FRAMES * 3) {
             Variant v = variants.get(variantIndex);
@@ -316,7 +333,7 @@ public final class RtPerfSweep {
             say(Component.translatable("caustica.options.perfTest.cancelled"), false);
             return;
         }
-        String report = report(results, moved, context);
+        String report = report();
         CausticaMod.LOGGER.info("\n{}", report);
         Path file = FabricLoader.getInstance().getGameDir().resolve("rt-frame-stats").resolve("perf-test-"
                 + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss")) + ".txt");
@@ -330,7 +347,32 @@ public final class RtPerfSweep {
     }
 
     String report() {
-        return report(results, moved, context);
+        return report(results, moved, context, stageMeans(stageTotals, stageFrames));
+    }
+
+    /**
+     * What a frame with the player's own settings spends outside the two trace passes, longest first: "DLSS-RR 3.21,
+     * TLAS build 0.40, ...". The frame's own time minus every timed piece is what has no timer of its own.
+     */
+    static String stageMeans(Map<String, Double> totals, int frames) {
+        if (frames <= 0) {
+            return null;
+        }
+        double untimed = totals.getOrDefault(REST, 0.0);
+        List<Map.Entry<String, Double>> stages = new ArrayList<>();
+        for (Map.Entry<String, Double> stage : totals.entrySet()) {
+            if (!stage.getKey().equals(REST)) {
+                stages.add(stage);
+                untimed -= stage.getValue();
+            }
+        }
+        stages.sort(Map.Entry.<String, Double>comparingByValue().reversed());
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Double> stage : stages) {
+            sb.append(String.format(Locale.ROOT, "%s %.2f, ", stage.getKey().replaceFirst("^gpu\\.", ""),
+                    stage.getValue() / frames));
+        }
+        return sb.append(String.format(Locale.ROOT, "not timed on its own %.2f", untimed / frames)).toString();
     }
 
     /**
@@ -339,10 +381,10 @@ public final class RtPerfSweep {
      * more than its own difference is flagged, because that difference is then within the noise.
      */
     static String report(List<Result> results, boolean moved) {
-        return report(results, moved, null);
+        return report(results, moved, null, null);
     }
 
-    static String report(List<Result> results, boolean moved, String context) {
+    static String report(List<Result> results, boolean moved, String context, String otherStages) {
         StringBuilder sb = new StringBuilder("Caustica performance test (GPU medians, ms)\n");
         if (context != null) {
             sb.append("settings: ").append(context).append('\n');
@@ -381,6 +423,9 @@ public final class RtPerfSweep {
         if (maxBase >= minBase) {
             sb.append(String.format(Locale.ROOT, "baseline range over the test: %.2f - %.2f ms (drift %.2f ms)%n",
                     minBase, maxBase, maxBase - minBase));
+        }
+        if (otherStages != null) {
+            sb.append("rest of the RT frame with your settings (means): ").append(otherStages).append('\n');
         }
         if (anySerHeld) {
             sb.append("WARNING: rows marked 'SER held back' ran while thread reordering was paused (it pauses "
