@@ -60,6 +60,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 
 import static dev.comfyfluffy.caustica.rt.terrain.RtTerrainMesher.WORKER_TESS;
 import static dev.comfyfluffy.caustica.rt.terrain.RtTerrainMesher.buildCpuSection;
@@ -139,10 +140,10 @@ public final class RtTerrain {
     private LongOpenHashSet published = new LongOpenHashSet();
     private final LongOpenHashSet empty = new LongOpenHashSet(); // loaded, in-window sections with no geometry
     private final Object dirtyLock = new Object();
-    private final LongOpenHashSet dirty = new LongOpenHashSet(); // edited sections to re-extract
-    private final LongArrayList dirtyDrain = new LongArrayList();
-    private final ArrayList<DirtyEvent> dirtyEvents = new ArrayList<>();
+    private final ArrayList<DirtyEvent> dirtyEvents = new ArrayList<>(); // edits, guarded by dirtyLock
     private final ArrayList<DirtyEvent> dirtyEventDrain = new ArrayList<>();
+    private final LongOpenHashSet replacedColumns = new LongOpenHashSet(); // guarded by dirtyLock
+    private final LongArrayList replacedColumnDrain = new LongArrayList();
     // Persistent desired window and queued work. The expensive section window is rebuilt only when the
     // player crosses a section/radius/Y-band boundary; steady ticks poll chunk columns for load changes.
     private final LongOpenHashSet desired = new LongOpenHashSet();
@@ -157,11 +158,16 @@ public final class RtTerrain {
     // frames, so evicted geometry waits here until the next publish pass retires it.
     private final List<SectionGeom> removed = new ArrayList<>();
     private final List<PreparedSection> prepared = new ArrayList<>();
-    // Worker/build bookkeeping. `inFlight` maps a dispatched section key to a monotonic token; a completed
-    // task whose token no longer matches is discarded. The active-task barrier spans worker + GPU lifetime.
-    private final Long2LongOpenHashMap inFlight = new Long2LongOpenHashMap();
-    private final Long2LongOpenHashMap inFlightDirtyGroup = new Long2LongOpenHashMap();
+    // Worker/build bookkeeping. `inFlight` knows the builds under way and which results are still wanted; a
+    // result that is not is destroyed. The active-task barrier spans worker + GPU lifetime.
+    private final RtBuildLedger<SectionTask> inFlight = new RtBuildLedger<>(task -> {
+        if (task.dirtyGroup != NO_DIRTY_GROUP) {
+            cancelDirtyGroup(task.dirtyGroup);
+        }
+    });
     private final Long2ObjectOpenHashMap<DirtyGroup> dirtyGroups = new Long2ObjectOpenHashMap<>();
+    /** Groups that broke up with finished members in hand; the next streaming pass publishes those. */
+    private final ArrayList<DirtyGroup> brokenGroups = new ArrayList<>();
     /**
      * Token of the newest build result accepted for each section. A dirty group holds its members'
      * results until the last one arrives, and nothing stops a member from being re-dirtied, rebuilt and
@@ -212,8 +218,6 @@ public final class RtTerrain {
     private RtTerrain() {
         missingIndex.defaultReturnValue(NO_MISSING_INDEX);
         queuedDirtyGroup.defaultReturnValue(NO_DIRTY_GROUP);
-        inFlight.defaultReturnValue(NO_TESS_TOKEN);
-        inFlightDirtyGroup.defaultReturnValue(NO_DIRTY_GROUP);
     }
 
     /**
@@ -396,6 +400,20 @@ public final class RtTerrain {
     }
 
     /**
+     * A chunk's blocks or biomes were replaced as a whole. Mostly that is a chunk arriving, and then
+     * nothing around it has been built yet. But a server may also send a loaded chunk again, which is how
+     * world-editing plugins apply large changes, and {@code /fillbiome} changes the colours of one: no
+     * block event follows and no chunk unloads, so without this the scene would keep what was there.
+     */
+    public static void markChunkReplaced(int chunkX, int chunkZ) {
+        RtTerrain terrain = INSTANCE;
+        synchronized (terrain.dirtyLock) {
+            terrain.replacedColumns.add(columnKey(chunkX, chunkZ));
+            terrain.dirtyPending = true;
+        }
+    }
+
+    /**
      * Request a full residency clear, applied on the next {@link #tick} (render thread, where the RT
      * context is available). Wired to Fabric's {@code InvalidateRenderStateCallback} — vanilla's
      * {@link net.minecraft.client.renderer.extract.LevelExtractor#allChanged()}, which fires on a
@@ -454,16 +472,12 @@ public final class RtTerrain {
         // Re-extract edited sections. Drain under a short lock so concurrent block updates are not lost.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.dirtyDrain")) {
             drainDirty();
-            if (!dirtyDrain.isEmpty()) {
-                for (LongIterator it = dirtyDrain.iterator(); it.hasNext(); ) {
-                    long key = it.nextLong();
-                    handleDirtySection(key, NO_DIRTY_GROUP);
-                }
+            for (LongIterator it = replacedColumnDrain.iterator(); it.hasNext(); ) {
+                long column = it.nextLong();
+                handleReplacedColumn(columnX(column), columnZ(column), loY, hiY);
             }
-            if (!dirtyEventDrain.isEmpty()) {
-                for (DirtyEvent event : dirtyEventDrain) {
-                    handleDirtyEvent(event);
-                }
+            for (DirtyEvent event : dirtyEventDrain) {
+                handleDirtyEvent(event);
             }
         }
         // Dispatch/drain/build normally runs per render frame (RtComposite → frame()). If no frame has
@@ -500,6 +514,7 @@ public final class RtTerrain {
                 && completedBuilds.isEmpty()
                 && !lightGrid.hasCompletions()
                 && !lightHierarchyDirty
+                && brokenGroups.isEmpty()
                 && removed.isEmpty() && prepared.isEmpty()) {
             return;
         }
@@ -677,7 +692,7 @@ public final class RtTerrain {
             snapshots.invalidate(key);
             desired.remove(key);
             clearQueuedWork(key, true);
-            invalidateInFlight(key);
+            inFlight.left(key);
             empty.remove(key);
             lastResultToken.remove(key); // voids any result a pending dirty group still holds for it
             SectionGeom g = resident.remove(key);
@@ -701,7 +716,7 @@ public final class RtTerrain {
                 it.remove();
             }
         }
-        removeInFlightNotIn(desired);
+        inFlight.retainOnly(desired);
         removeQueuedGroupsNotIn(desired);
     }
 
@@ -736,6 +751,10 @@ public final class RtTerrain {
 
     private boolean handleDirtySection(long key, long dirtyGroup) {
         snapshots.invalidate(key); // block data changed — the cached palette snapshot is stale
+        // A build under way does not have this edit yet. First of all, because giving one up can break up
+        // its group, and that notes the group's sections as empty again: after the removal below, the note
+        // would keep this edit from being queued.
+        inFlight.edited(key);
         boolean wasEmpty = empty.remove(key);
         if (wasEmpty && dirtyGroup != NO_DIRTY_GROUP) {
             DirtyGroup group = dirtyGroups.get(dirtyGroup);
@@ -743,7 +762,6 @@ public final class RtTerrain {
                 group.restoreEmptyKeys.add(key);
             }
         }
-        invalidateInFlight(key); // invalidate any in-flight build of the now-stale section
         if (!desired.contains(key)) {
             clearQueuedWork(key, true);
             return false;
@@ -763,7 +781,7 @@ public final class RtTerrain {
     }
 
     private boolean enqueueMissingIfNeeded(long key) {
-        if (resident.containsKey(key) || empty.contains(key) || inFlight.containsKey(key)) {
+        if (resident.containsKey(key) || empty.contains(key) || inFlight.isCurrent(key)) {
             return false;
         }
         if (missingIndex.get(key) != NO_MISSING_INDEX) {
@@ -776,7 +794,7 @@ public final class RtTerrain {
     }
 
     private boolean enqueueMissing(long key, long dirtyGroup) {
-        if (resident.containsKey(key) || empty.contains(key) || inFlight.containsKey(key)) {
+        if (resident.containsKey(key) || empty.contains(key) || inFlight.isCurrent(key)) {
             return false;
         }
         // `missing` is unsorted; dispatch ranks it directly by distance from the player.
@@ -833,27 +851,6 @@ public final class RtTerrain {
             missingIndex.put(movedKey, index);
         }
         missing.removeLong(lastIndex);
-    }
-
-    private void invalidateInFlight(long key) {
-        long token = inFlight.remove(key);
-        long groupId = inFlightDirtyGroup.remove(key);
-        if (token != NO_TESS_TOKEN && groupId != NO_DIRTY_GROUP) {
-            cancelDirtyGroup(groupId);
-        }
-    }
-
-    private void removeInFlightNotIn(LongOpenHashSet keep) {
-        for (LongIterator it = inFlight.keySet().iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            if (!keep.contains(key)) {
-                it.remove();
-                long groupId = inFlightDirtyGroup.remove(key);
-                if (groupId != NO_DIRTY_GROUP) {
-                    cancelDirtyGroup(groupId);
-                }
-            }
-        }
     }
 
     private void removeQueuedGroupsNotIn(LongOpenHashSet keep) {
@@ -975,19 +972,38 @@ public final class RtTerrain {
         return (y * sizeZ + z) * sizeX + x;
     }
 
+    /** Rebuild what was built from a chunk that has been replaced: its own sections and those that border it. */
+    private void handleReplacedColumn(int scx, int scz, int loY, int hiY) {
+        for (int scy = loY; scy <= hiY; scy++) {
+            // Also for sections nobody has built yet: a neighbour's build may have copied the old blocks.
+            snapshots.invalidate(sectionKey(scx, scy, scz));
+        }
+        for (int x = scx - 1; x <= scx + 1; x++) {
+            for (int z = scz - 1; z <= scz + 1; z++) {
+                if (!loadedColumns.contains(columnKey(x, z))) {
+                    continue;
+                }
+                for (int scy = loY; scy <= hiY; scy++) {
+                    long key = sectionKey(x, scy, z);
+                    if (resident.containsKey(key) || empty.contains(key) || inFlight.isCurrent(key)) {
+                        handleDirtySection(key, NO_DIRTY_GROUP);
+                    }
+                }
+            }
+        }
+    }
+
     private void drainDirty() {
-        dirtyDrain.clear();
         dirtyEventDrain.clear();
+        replacedColumnDrain.clear();
         if (!dirtyPending) {
             return;
         }
         synchronized (dirtyLock) {
-            for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
-                dirtyDrain.add(it.nextLong());
-            }
             dirtyEventDrain.addAll(dirtyEvents);
-            dirty.clear();
+            replacedColumnDrain.addAll(replacedColumns);
             dirtyEvents.clear();
+            replacedColumns.clear();
             dirtyPending = false;
         }
     }
@@ -1059,7 +1075,9 @@ public final class RtTerrain {
         }
         for (int i = 0; i < heapSize && remaining > 0; i++) {
             long key = heapKey[i];
-            if (!desired.contains(key) || resident.containsKey(key) || empty.contains(key) || inFlight.containsKey(key)) {
+            // Queued here means the newest state of the section still has to be built, whatever an older
+            // build has put on show in the meantime.
+            if (!desired.contains(key) || inFlight.isCurrent(key)) {
                 removeMissing(key);
                 clearQueuedGroup(key, true);
                 continue;
@@ -1133,16 +1151,14 @@ public final class RtTerrain {
                 continue;
             }
             // Skip ones the window pass freed this tick (out of view) — they're being retired, not rebuilt.
-            SectionGeom g = resident.get(key);
-            if (g == null || !desired.contains(key) || inFlight.containsKey(key)) {
+            // Not being resident is no reason: an older build may have found the section empty since.
+            if (!desired.contains(key) || inFlight.isCurrent(key)) {
                 queuedReextract.remove(key);
                 clearQueuedGroup(key, true);
                 removeUnsorted(reextract, i);
                 continue;
             }
-            int sx = g.sx >> 4;
-            int sz = g.sz >> 4;
-            if (!neighborChunksReady(chunkSource, sx, sz)) {
+            if (!neighborChunksReady(chunkSource, sectionX(key), sectionZ(key))) {
                 i++;
                 continue;
             }
@@ -1166,10 +1182,9 @@ public final class RtTerrain {
         int dispatched = 0;
         for (int i = 0; i < heapSize && remaining > 0; i++) {
             long key = heapKey[i];
-            SectionGeom g = resident.get(key);
             queuedReextract.remove(key);
             removeUnsorted(reextract, reextract.indexOf(key));
-            dispatchSectionBuild(dispatch, key, g.sx >> 4, g.sy >> 4, g.sz >> 4);
+            dispatchSectionBuild(dispatch, key, sectionX(key), sectionY(key), sectionZ(key));
             remaining--;
             dispatched++;
         }
@@ -1249,12 +1264,7 @@ public final class RtTerrain {
             finishActiveTask();
             throw t;
         }
-        inFlight.put(key, token);
-        if (dirtyGroup != NO_DIRTY_GROUP) {
-            inFlightDirtyGroup.put(key, dirtyGroup);
-        } else {
-            inFlightDirtyGroup.remove(key);
-        }
+        inFlight.started(key, task);
     }
 
     /** Build a terrain BLAS and optionally compact-copy it before publication. */
@@ -1378,12 +1388,16 @@ public final class RtTerrain {
     }
 
     /**
-     * Publish terminal worker/executor results (up to the configured result count per pass). A task
-     * whose token no longer matches {@link #inFlight} is stale and its unpublished native result is
-     * destroyed instead of entering the table.
+     * Publish terminal worker/executor results (up to the configured result count per pass). A result
+     * {@link #inFlight} no longer wants is destroyed instead of entering the table.
      */
     private void drainCompletedBuilds(RtContext ctx, List<PreparedSection> prepared, List<SectionGeom> removed,
                                       int resultCap) {
+        // Before anything new: a result that arrives below for the same section is newer than these.
+        for (DirtyGroup group : brokenGroups) {
+            publishFinishedMembers(group, prepared, removed);
+        }
+        brokenGroups.clear();
         int remaining = resultCap;
         while (remaining > 0) {
             SectionResult result = completedBuilds.poll();
@@ -1391,23 +1405,26 @@ public final class RtTerrain {
                 break;
             }
             SectionTask task = result.task();
-            long expected = inFlight.get(task.key);
-            boolean tokenValid = expected == task.token;
-            boolean valid = tokenValid && task.terrainEpoch == terrainEpoch
-                    && task.materialEpoch == RtMaterialRegistry.INSTANCE.epoch();
-            if (!valid) {
-                if (tokenValid) {
-                    inFlight.remove(task.key);
-                    long staleGroup = inFlightDirtyGroup.remove(task.key);
-                    if (staleGroup != NO_DIRTY_GROUP) cancelDirtyGroup(staleGroup);
-                    enqueueMissingIfNeeded(task.key);
-                    RtFrameStats.FRAME.count("terrainMaterialEpochRejects", 1);
-                }
+            long dirtyGroup = task.dirtyGroup;
+            RtBuildLedger.Arrival arrival = inFlight.arrived(task.key, task);
+            if (arrival == RtBuildLedger.Arrival.UNWANTED) {
                 destroyCompletedResult(ctx, result);
                 continue;
             }
-            inFlight.remove(task.key);
-            long dirtyGroup = inFlightDirtyGroup.remove(task.key);
+            if (task.terrainEpoch != terrainEpoch || task.materialEpoch != RtMaterialRegistry.INSTANCE.epoch()) {
+                if (dirtyGroup != NO_DIRTY_GROUP) {
+                    cancelDirtyGroup(dirtyGroup);
+                }
+                if (arrival == RtBuildLedger.Arrival.NEWEST) {
+                    enqueueMissingIfNeeded(task.key);
+                }
+                RtFrameStats.FRAME.count("terrainMaterialEpochRejects", 1);
+                destroyCompletedResult(ctx, result);
+                continue;
+            }
+            if (arrival == RtBuildLedger.Arrival.OVERTAKEN) {
+                RtFrameStats.FRAME.count("terrainOvertakenBuildsShown", 1);
+            }
             lastResultToken.put(task.key, task.token);
             distantReadyMaskDirty = true;
             if (result.failure() != null) {
@@ -1438,30 +1455,22 @@ public final class RtTerrain {
             if (dirtyGroup != NO_DIRTY_GROUP && dirtyGroups.containsKey(dirtyGroup)) {
                 DirtyGroup group = dirtyGroups.get(dirtyGroup);
                 if (built == null) {
-                    SectionGeom prev = resident.get(task.key);
-                    if (prev != null) {
-                        group.removed.add(prev);
-                    } else {
-                        group.restoreEmptyKeys.add(task.key);
-                    }
                     group.emptyKeys.add(task.key);
                     group.emptyTokens.add(task.token);
                 } else {
-                    empty.remove(task.key);
                     group.prepared.add(built);
                     group.preparedTokens.add(task.token);
                 }
-                completeDirtyGroupMember(group, prepared, removed);
+                if (--group.remaining <= 0) {
+                    dirtyGroups.remove(group.id);
+                    publishFinishedMembers(group, prepared, removed);
+                }
                 remaining--;
             } else {
                 if (built == null) {
                     // Legitimately empty (air or fully-enclosed). If this was an in-place re-extract whose new
                     // state is empty, evict the old geom and retire it in this publish pass.
-                    SectionGeom prev = resident.remove(task.key);
-                    if (prev != null) {
-                        removed.add(prev);
-                    }
-                    empty.add(task.key);
+                    publishEmpty(task.key, resident, empty, prepared, removed, this::destroyPreparedSection);
                     remaining--;
                 } else {
                     empty.remove(task.key);
@@ -1472,6 +1481,26 @@ public final class RtTerrain {
         }
     }
 
+    /**
+     * The newest result says a section has nothing to show: take out what is resident, and what an older
+     * result was about to put there in this same pass. A pass removes first and adds second, so that older
+     * geometry would otherwise come in after its own removal and stay.
+     */
+    static void publishEmpty(long key, Long2ObjectOpenHashMap<SectionGeom> resident, LongOpenHashSet empty,
+                             List<PreparedSection> prepared, List<SectionGeom> removed,
+                             Consumer<PreparedSection> discard) {
+        for (int i = prepared.size() - 1; i >= 0; i--) {
+            if (prepared.get(i).key() == key) {
+                discard.accept(prepared.remove(i));
+            }
+        }
+        SectionGeom current = resident.remove(key);
+        if (current != null) {
+            removed.add(current);
+        }
+        empty.add(key);
+    }
+
     private void destroyCompletedResult(RtContext ctx, SectionResult result) {
         if (result.prepared() == null) {
             return;
@@ -1479,55 +1508,31 @@ public final class RtTerrain {
         destroyPreparedSection(result.prepared());
     }
 
-    private void completeDirtyGroupMember(DirtyGroup group, List<PreparedSection> prepared, List<SectionGeom> removed) {
-        if (--group.remaining > 0) {
-            return;
-        }
-        dirtyGroups.remove(group.id);
-        // Apply only the members that are still the newest word on their section. A member that was
-        // rebuilt or evicted while the group waited has already been dealt with by that later event:
-        // applying the group's stale copy on top used to delete the *new* section's TLAS instance and
-        // free its table slot (the retired geometry still carried both), after which two sections shared
-        // a slot and hits on one were shaded through the other's attribute buffers.
-        int stale = 0;
-        for (int i = 0; i < group.prepared.size(); i++) {
-            PreparedSection ps = group.prepared.get(i);
-            if (lastResultToken.get(ps.key()) == group.preparedTokens.getLong(i)) {
-                prepared.add(ps);
-            } else {
-                destroyPreparedSection(ps);
-                stale++;
-            }
-        }
-        for (int i = 0; i < group.emptyKeys.size(); i++) {
-            long key = group.emptyKeys.getLong(i);
-            if (lastResultToken.get(key) != group.emptyTokens.getLong(i)) {
-                stale++;
-                continue;
-            }
-            // Whatever is resident now is what this (still current) empty result replaces.
-            SectionGeom current = resident.get(key);
-            if (current != null) {
-                removed.add(current);
-            }
-            empty.add(key);
-        }
+    private void publishFinishedMembers(DirtyGroup group, List<PreparedSection> prepared, List<SectionGeom> removed) {
+        int stale = group.publishFinished(lastResultToken, resident, empty, prepared, removed,
+                this::destroyPreparedSection);
         if (stale > 0) {
             RtFrameStats.FRAME.count("terrainStaleGroupResults", stale);
         }
     }
 
+    /**
+     * Break a group up: one of its members was edited again, or left, before all were built. The members
+     * still queued or in flight carry on alone. Those already built are published in the next streaming
+     * pass. They have left every queue, so if their results were thrown away here nothing would build
+     * them again and they would go on showing the world as it was before the edit.
+     */
     private void cancelDirtyGroup(long groupId) {
         DirtyGroup group = dirtyGroups.remove(groupId);
         if (group == null) {
             return;
         }
-        for (PreparedSection ps : group.prepared) {
-            destroyPreparedSection(ps);
+        if (group.hasFinishedMembers()) {
+            brokenGroups.add(group);
         }
         for (LongIterator it = group.restoreEmptyKeys.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
-            if (desired.contains(key) && !resident.containsKey(key) && !inFlight.containsKey(key) && !isQueuedAnywhere(key)) {
+            if (desired.contains(key) && !resident.containsKey(key) && !inFlight.isCurrent(key) && !isQueuedAnywhere(key)) {
                 empty.add(key);
             }
         }
@@ -1536,24 +1541,20 @@ public final class RtTerrain {
             if (queuedDirtyGroup.get(key) == groupId) {
                 queuedDirtyGroup.remove(key);
             }
-            if (inFlightDirtyGroup.get(key) == groupId) {
-                inFlightDirtyGroup.remove(key);
-            }
         }
     }
 
+    /** World reset only: nothing the groups built will be wanted again. */
     private void cancelAllDirtyGroups() {
-        if (dirtyGroups.isEmpty()) {
-            return;
-        }
-        for (DirtyGroup group : dirtyGroups.values()) {
+        brokenGroups.addAll(dirtyGroups.values());
+        for (DirtyGroup group : brokenGroups) {
             for (PreparedSection ps : group.prepared) {
                 destroyPreparedSection(ps);
             }
         }
+        brokenGroups.clear();
         dirtyGroups.clear();
         queuedDirtyGroup.clear();
-        inFlightDirtyGroup.clear();
     }
 
     private void destroyPreparedSection(PreparedSection ps) {
@@ -1574,11 +1575,14 @@ public final class RtTerrain {
     private record DirtyEvent(long groupId, LongArrayList keys) {
     }
 
-    private static final class DirtyGroup {
+    /**
+     * Sections one edit touched. They are published together, so that a block broken at a section border
+     * does not leave a hole for the frames in which only one side has been rebuilt.
+     */
+    static final class DirtyGroup {
         final long id;
         final LongArrayList keys;
         final ArrayList<PreparedSection> prepared = new ArrayList<>();
-        final ArrayList<SectionGeom> removed = new ArrayList<>();
         final LongArrayList emptyKeys = new LongArrayList();
         final LongArrayList emptyTokens = new LongArrayList();     // parallel to emptyKeys
         final LongArrayList preparedTokens = new LongArrayList();  // parallel to prepared
@@ -1589,6 +1593,45 @@ public final class RtTerrain {
             this.id = id;
             this.remaining = remaining;
             this.keys = new LongArrayList(keys);
+        }
+
+        boolean hasFinishedMembers() {
+            return !prepared.isEmpty() || !emptyKeys.isEmpty();
+        }
+
+        /**
+         * Hand the finished members on, each only if it is still the newest word on its section. A member
+         * that was rebuilt or evicted while the group waited has already been dealt with by that later
+         * event: applying the group's stale copy on top used to delete the <em>new</em> section's TLAS
+         * instance and free its table slot, after which two sections shared a slot and hits on one were
+         * shaded through the other's attribute buffers.
+         *
+         * @param lastResultToken token of the newest result accepted for each section; evicted ones have none
+         * @return how many members were stale
+         */
+        int publishFinished(Long2LongOpenHashMap lastResultToken, Long2ObjectOpenHashMap<SectionGeom> resident,
+                            LongOpenHashSet empty, List<PreparedSection> prepared, List<SectionGeom> removed,
+                            Consumer<PreparedSection> discard) {
+            int stale = 0;
+            for (int i = 0; i < this.prepared.size(); i++) {
+                PreparedSection ps = this.prepared.get(i);
+                if (lastResultToken.get(ps.key()) == preparedTokens.getLong(i)) {
+                    empty.remove(ps.key());
+                    prepared.add(ps);
+                } else {
+                    discard.accept(ps);
+                    stale++;
+                }
+            }
+            for (int i = 0; i < emptyKeys.size(); i++) {
+                long key = emptyKeys.getLong(i);
+                if (lastResultToken.get(key) != emptyTokens.getLong(i)) {
+                    stale++;
+                    continue;
+                }
+                publishEmpty(key, resident, empty, prepared, removed, discard);
+            }
+            return stale;
         }
     }
 
@@ -1639,21 +1682,17 @@ public final class RtTerrain {
         // between global-only and cell proposals. Track the actual light-record diff instead.
         boolean lightsChanged = false;
         for (SectionGeom g : removed) {
-            SectionGeom current = resident.get(g.key);
-            boolean removesPublishedLights = current == g && hasLights(g.lights);
-            int removedLightSlot = removesPublishedLights ? g.slot : -1;
-            table.removePublished(resident, published, g);
-            lightsChanged |= removesPublishedLights;
-            if (removedLightSlot >= 0) lightSections.remove(removedLightSlot);
+            int released = table.removePublished(resident, published, g);
+            if (released >= 0 && lightSections.remove(released) != null) {
+                lightsChanged = true;
+            }
         }
         retire(ctx, lastGraphicsUse, removed);
-
 
         if (!prepared.isEmpty() || (table.buffer != null && table.hasPendingClears())) {
             Generation oldGeneration = table.beginWriteGeneration(ctx, table.liveSlotCapacity(prepared, resident));
             if (oldGeneration != null) {
                 retireGeneration(ctx, lastGraphicsUse, oldGeneration);
-
             }
             table.clearFreedSlots();
         }
@@ -1709,18 +1748,12 @@ public final class RtTerrain {
             published.clear();
             // The instance list + slot registry were just reset, but evicted geometry can still be waiting
             // in the `removed` accumulator (window sync runs while a build is in flight — e.g. a respawn
-            // evicts everything at once) or in a dirty group's removed list. Their instanceIndex/slot point
+            // evicts everything at once). Their instanceIndex/slot point
             // into the cleared lists; neutralize them so the eventual removePublishedSection is a no-op
             // (their buffers are still retired normally when the accumulator is consumed).
             for (SectionGeom g : this.removed) {
                 g.instanceIndex = -1;
                 g.slot = -1;
-            }
-            for (DirtyGroup group : dirtyGroups.values()) {
-                for (SectionGeom g : group.removed) {
-                    g.instanceIndex = -1;
-                    g.slot = -1;
-                }
             }
             // Zero resident sections (e.g. every section just evicted on a respawn) is a transient
             // streaming state, not "no world" — keep tracing (sky/entities only) instead of handing the
@@ -1832,7 +1865,6 @@ public final class RtTerrain {
             }
         }
         inFlight.clear();
-        inFlightDirtyGroup.clear();
         if (failure != null) {
             throw new RuntimeException("RT terrain worker/build failed during teardown", failure);
         }
@@ -1858,11 +1890,10 @@ public final class RtTerrain {
         table.destroyRecycledGenerations();
         snapshots.clear();
         synchronized (dirtyLock) {
-            dirty.clear(); // any pending re-extract keys refer to the old world/coords — drop them
-            dirtyEvents.clear();
+            dirtyEvents.clear(); // pending edits refer to the old world — drop them
+            replacedColumns.clear();
             dirtyPending = false;
         }
-        dirtyDrain.clear();
         dirtyEventDrain.clear();
         desired.clear();
         desiredColumns.clear();
@@ -1937,7 +1968,6 @@ public final class RtTerrain {
         // Token maps are render-thread ownership, so clearing them makes every old completion unpublishable
         // even in the narrow race where it observed the previous epoch immediately before this increment.
         inFlight.clear();
-        inFlightDirtyGroup.clear();
         cancelAllDirtyGroups();
 
         GraphicsUse lastGraphicsUse = ctx.gpuExecutor().latestGraphicsUse();
@@ -1960,11 +1990,10 @@ public final class RtTerrain {
 
         snapshots.clear();
         synchronized (dirtyLock) {
-            dirty.clear();
             dirtyEvents.clear();
+            replacedColumns.clear();
             dirtyPending = false;
         }
-        dirtyDrain.clear();
         dirtyEventDrain.clear();
         desired.clear();
         desiredColumns.clear();

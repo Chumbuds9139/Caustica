@@ -48,7 +48,7 @@ class RtSectionTableOwnershipTest {
         table.slots.set(successor.slot, successor);
         resident.put(1L, successor);
 
-        table.removePublished(resident, published, first);
+        assertEquals(-1, table.removePublished(resident, published, first));
 
         assertEquals(2, table.instanceList.size());
         assertSame(successor, resident.get(1L));
@@ -59,9 +59,31 @@ class RtSectionTableOwnershipTest {
         assertEquals(-1, first.instanceIndex);
 
         // The rightful owner still releases normally.
-        table.removePublished(resident, published, successor);
+        assertEquals(0, table.removePublished(resident, published, successor));
         assertEquals(1, table.instanceList.size());
         assertEquals(0, other.instanceIndex);
         assertEquals(1, table.freeSlots.size());
+    }
+
+    /**
+     * The lamps of a section are kept by its slot. Unloading a chunk and digging a section empty both take
+     * the section out of {@code resident} first; its lamps used to stay behind and go on lighting the place.
+     */
+    @Test
+    void aSectionThatAlreadyLeftResidencyStillReportsTheSlotItGivesBack() {
+        RtSectionTable table = new RtSectionTable();
+        Long2ObjectOpenHashMap<SectionGeom> resident = new Long2ObjectOpenHashMap<>();
+        LongOpenHashSet published = new LongOpenHashSet();
+        SectionGeom first = geom(1L);
+        SectionGeom second = geom(2L);
+        publish(table, resident, published, first);
+        publish(table, resident, published, second);
+
+        resident.remove(2L);
+
+        assertEquals(1, table.removePublished(resident, published, second));
+        assertEquals(-1, table.removePublished(resident, published, second), "only once");
+        assertEquals(1, table.instanceList.size());
+        assertTrue(resident.containsKey(1L));
     }
 }
