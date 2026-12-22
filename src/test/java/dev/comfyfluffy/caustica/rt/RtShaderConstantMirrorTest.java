@@ -173,6 +173,30 @@ final class RtShaderConstantMirrorTest {
         }
     }
 
+    /** Pass A fills these buffers to the last element; one that Java made smaller would be written past its end. */
+    @Test
+    void buffersHoldEverythingTheShadersWriteIntoThem() throws IOException {
+        String java = Files.readString(JAVA);
+        Map<String, Long> sky = slangConstants("SKY_CACHE_");
+        assertEquals(sky.get("SKY_CACHE_W") * sky.get("SKY_CACHE_H") * 16L, product(java, "SKY_CACHE_BYTES"),
+                "one float4 per sky-cache texel");
+        Map<String, Long> sun = scan(Files.readString(SLANG.resolveSibling("sunmap.slang")),
+                Pattern.compile("static\\s+const\\s+uint\\s+(SUN_MAP_\\w+)\\s*=\\s*(\\d+)u\\s*;"));
+        assertEquals(sun.get("SUN_MAP_SIZE") * sun.get("SUN_MAP_SIZE") * sun.get("SUN_MAP_LEVELS") * 8L,
+                product(java, "SUN_MAP_BYTES"), "two uints per sunray in every grid of the sun map");
+    }
+
+    /** The value of {@code static final long NAME = 3L * 256L;}. */
+    private static long product(String source, String name) {
+        Matcher declaration = Pattern.compile("static\\s+final\\s+long\\s+" + name + "\\s*=\\s*([^;]+);").matcher(source);
+        assertTrue(declaration.find(), name + " not found");
+        long product = 1L;
+        for (String factor : declaration.group(1).split("\\*")) {
+            product *= Long.parseLong(factor.trim().replace("L", ""));
+        }
+        return product;
+    }
+
     /** {@code public static const uint NAME = 1u;} in Slang. */
     private static Map<String, Long> slangConstants(String prefix) throws IOException {
         return scan(Files.readString(SLANG),

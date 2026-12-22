@@ -259,6 +259,9 @@ public struct WorldPush {
     // pixel block of the render. Pass A writes this frame's half from last frame's, pass B reads it. The
     // low bits carry the frame's state (CAMERA_CLOUD_*); see cameraCloudHalf. 0 = off this frame.
     public uint64_t cloudBufferAddr;
+    // The sun map (sunmap.slang): what the sun reaches around the camera. Pass A writes it; the fog and surfaces
+    // that only bounced light shows read it. 0 = no map, and each of them fires its own shadow ray.
+    public uint64_t sunMapAddr;
     // Entry counts of the three tables the hit shaders index with the instance custom index: x = terrain
     // section table, y = DH/Voxy LOD table, z = entity geometry table, w reserved. It must stay right
     // before hitFault: RtComposite's hit-guard report reads it from there.
@@ -369,11 +372,12 @@ public static const uint FEATURE_PROBE_NO_REFLECTION_CLOUDS = 2097152u;
 public static const uint FEATURE_PROBE_NO_BOUNCE_CLOUDS = 4194304u;
 public static const uint FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608u;
 //   NO_CLOUD_LIGHT_MARCH: volumetric samples skip their march toward the sun (lit as if unshadowed).
-// The two shadow rays fog fires (the scatter is then lit as if nothing blocked it):
-//   NO_FOG_SUN_RAY:       from a point on every full-tier segment toward the sun or moon.
-//   NO_FOG_LAMP_RAY:      from a point on every full-tier segment toward the lamp RIS chose at its end.
+//   NO_FOG_LAMP_RAY:      fog without its shadow ray from a point on every full-tier segment toward the lamp
+//                         RIS chose at its end (lit as if nothing blocked it).
 public static const uint FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432u;
-public static const uint FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864u;
+//   BOUNCE_SUN_RAYS:      surfaces that only bounced light shows fire a shadow ray toward the sun again instead
+//                         of asking the sun map (the same light either way).
+public static const uint FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864u;
 public static const uint FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728u;
 // The shadow rays of lit surfaces, at every bounce (the surface is then lit as if nothing blocked it):
 //   NO_SURFACE_SUN_RAY:   toward the sun or moon.
@@ -706,7 +710,7 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 end-portal unlit, bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer).
+    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 end-portal unlit, bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
     public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
@@ -762,6 +766,9 @@ public static const uint PAYLOAD_CLOUD_BUFFER_BUILD = 524288u;
 // PAYLOAD_TERRAIN_BACK_FACE, and trace.slang re-traces from just beyond it. See traceRadianceMiss.
 public static const uint PAYLOAD_SKIP_TERRAIN_BACK_FACES = 1048576u;
 public static const uint PAYLOAD_TERRAIN_BACK_FACE = 2097152u;
+// A ray of the sun map (sunmap.slang), which wants to know where the light stops and nothing about the surface:
+// world.rchit answers a terrain hit with its distance and, as its material, whether light passes through.
+public static const uint PAYLOAD_SUN_MAP_RAY = 4194304u;
 // WorldPush.hitFault.w: bits 0-23 instance custom index, bits 24-25 geometry index, bit 31 reordered trace.
 public static const uint HIT_FAULT_REORDERED = 0x80000000u;
 // Bits 26-27: where the index was refused. 0 = inside a hit shader; the other two are the indirect

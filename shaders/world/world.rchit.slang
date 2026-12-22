@@ -579,6 +579,15 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // only the branches its instances can reach, so neither pays the register cost of the other's
     // shading code; for any instance the code that runs is exactly what the single shader ran.
 #if !defined(CAUSTICA_CHIT_ENTITY)
+    // A sun map ray only wants to know how far the light gets. The geometry bucket says whether it goes on, just
+    // as it does for a shadow ray. (Mobs and items shade as usual: few of these rays meet them.)
+    if ((payload.flags & PAYLOAD_SUN_MAP_RAY) != 0u) {
+        bool pane = (InstanceID() & DH_INSTANCE_KIND) != DH_INSTANCE_KIND
+                && (GeometryIndex() & 3u) >= BUCKET_TRANSLUCENT;
+        payload.hitT = RayTCurrent();
+        payload.flags = pane ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+        return;
+    }
     // Native DH/Voxy LOD triangles participate in camera, GI, reflection and shadow rays through the
     // same TLAS. They carry no sprite: shading comes from vertex colour + the mini-material class.
     if ((InstanceID() & DH_INSTANCE_KIND) == DH_INSTANCE_KIND) {

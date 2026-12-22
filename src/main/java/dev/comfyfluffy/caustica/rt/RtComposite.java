@@ -325,15 +325,19 @@ public final class RtComposite {
     static final int FEATURE_PROBE_NO_BOUNCE_CLOUDS = 4194304;
     static final int FEATURE_PROBE_NO_CLOUD_SHADOWS = 8388608;
     static final int FEATURE_PROBE_NO_CLOUD_LIGHT_MARCH = 33554432;
-    static final int FEATURE_PROBE_NO_FOG_SUN_RAY = 67108864;
+    static final int FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864;
     static final int FEATURE_PROBE_NO_FOG_LAMP_RAY = 134217728;
     static final int FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912;
     static final int FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824;
     static final int FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
+    /** F8: no sun map, so the fog and bounced light fire shadow rays toward the sun again. Same picture, noisier fog. */
+    static volatile boolean probeNoSunMap;
     // The sky cache's buffer: world_common.slang's SKY_CACHE_W x SKY_CACHE_H float4 texels.
     private static final long SKY_CACHE_BYTES = 256L * 128L * 16L;
+    // The sun map's: sunmap.slang's SUN_MAP_LEVELS grids of SUN_MAP_SIZE x SUN_MAP_SIZE sunrays, two uints each.
+    private static final long SUN_MAP_BYTES = 3L * 256L * 256L * 8L;
 
     // ---- Dimension ids (WorldPush.dimension). Mirrors world_common.slang's DIMENSION_* constants.
     // The Overworld runs the atmosphere march and the sun/moon cycle; the Nether and the End have no
@@ -801,6 +805,8 @@ public final class RtComposite {
     // Written by pass A, read by pass B's misses (FEATURE_SKY_CACHE); like the continuation queue, the
     // barrier between the passes orders the two, and it is rewritten in full every frame.
     private RtBuffer skyCache;
+    // What the sun reaches around the camera (shaders/world/sunmap.slang): written and read the same way.
+    private RtBuffer sunMap;
     // Camera clouds at half resolution (FEATURE_HALF_RES_CAMERA_CLOUDS): one float4 per 2x2 block of the
     // render, written by pass A and read by pass B's camera-ray misses, ordered by the same barrier. The
     // misses also mark which tiles saw sky, which the next frame's pass A reads to skip the rest.
@@ -1751,6 +1757,10 @@ public final class RtComposite {
             skyCache.destroy();
             skyCache = null;
         }
+        if (sunMap != null) {
+            sunMap.destroy();
+            sunMap = null;
+        }
         if (cameraClouds != null) {
             cameraClouds.destroy();
             cameraClouds = null;
@@ -1801,6 +1811,8 @@ public final class RtComposite {
                 "path continuation queue " + renderW + "x" + renderH + "x2");
         skyCache = ctx.createBuffer(SKY_CACHE_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
                 "sky cache for bounced light");
+        sunMap = ctx.createBuffer(SUN_MAP_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
+                "sun map");
         long cloudTexels = Math.multiplyExact((long) (renderW + 1) / 2, (long) (renderH + 1) / 2);
         // Tiles of 16 x 16 blocks (CAMERA_CLOUD_TILE in world_common.slang), one uint each in the sky masks.
         long cloudTiles = (long) (((renderW + 1) / 2 + 15) / 16) * (((renderH + 1) / 2 + 15) / 16);
@@ -2252,6 +2264,8 @@ public final class RtComposite {
                     skyCache != null ? skyCache.deviceAddress : 0L,
                     // WorldPush.cloudBufferAddr: pass A fills it, pass B's camera-ray misses read it.
                     cameraCloudsAddress,
+                    // WorldPush.sunMapAddr: pass A fills it, pass B's fog and bounced surfaces read it.
+                    sunMap != null && !probeNoSunMap ? sunMap.deviceAddress : 0L,
                     new Int4(terrain.tableLimit(), RtDistantHorizonsTerrain.INSTANCE.tableLimit(),
                             fe.geomTableCount(), 0),
                     // WorldPush.hitFault: cleared here, written by the hit shaders, read back above
@@ -3469,6 +3483,10 @@ public final class RtComposite {
         if (skyCache != null) {
             skyCache.destroy();
             skyCache = null;
+        }
+        if (sunMap != null) {
+            sunMap.destroy();
+            sunMap = null;
         }
         if (cameraClouds != null) {
             cameraClouds.destroy();

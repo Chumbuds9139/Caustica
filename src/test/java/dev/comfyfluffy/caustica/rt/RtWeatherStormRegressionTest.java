@@ -219,7 +219,7 @@ final class RtWeatherStormRegressionTest {
         assertTrue(lighting.contains("float radiusFade = saturate(1.0 - distanceToLight / 72.0);"),
                 "the point light needs a finite, authored radius");
         assertTrue(rgen.contains("lightningIrradiance(handOrigin, hitPos, n, true)")
-                        && rgen.contains("lightningIrradiance(p, hitPos, n, isDynamicEntityEarly)"),
+                        && rgen.contains("lightningIrradiance(p, hitPos, n, false)"),
                 "both the early-light and the main shading path must add the strike term");
     }
 

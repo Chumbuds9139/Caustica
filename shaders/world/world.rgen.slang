@@ -31,6 +31,7 @@ import trace_ser;
 import lighting;
 import clouds;
 import fog;
+import sunmap;
 import sharc;
 
 // Per-frame path limits, read from the settings where they are used (see worldPush in world_core.slang).
@@ -65,6 +66,34 @@ bool fullMedia(PathFlags path) {
 float3 payloadEmittedLight() {
     return float3(payload.albedo) * payloadEmission()
             * max(payloadDynamicEntity() ? worldPush.lightScales.y : worldPush.lightScales.x, 0.0);
+}
+
+// The share of the sun's or moon's light that arrives from `lightDir` on one side of a surface (`side` is its
+// normal there).
+//
+// What the player looks at gets a shadow ray of its own. A surface that shows only by the light it passes on
+// (`blurred`) needs no such sharpness: where the fog has a sun map it asks that, which also knows the clouds.
+// Underwater there is no way around the ray, because it finds the wave the light came through.
+//
+// Scene first, clouds second: what a house already shades is dark, and a cloud must not touch it.
+float3 sunOnSurface(float3 hitPos, float3 side, float3 lightDir, bool blurred, bool underwater, inout uint seed) {
+    float3 light = float3(0.0, 0.0, 0.0); // left unset, it would be kept across every ray of the path
+    if (blurred && !underwater && sunMapActive(worldPush)
+            && !worldFeature(worldPush, FEATURE_PROBE_BOUNCE_SUN_RAYS)
+            && sunMapOnSurface(worldPush, hitPos, side, float2(rndf(seed), rndf(seed)), light)) {
+        return light;
+    }
+    float3 origin = hitPos + side * SURF_BIAS;
+    VisibilityResult shadow = surfaceVisibility(origin, lightDir, 10000.0, FEATURE_PROBE_NO_SURFACE_SUN_RAY);
+    light = shadow.transmittance;
+    if (max(light.r, max(light.g, light.b)) > 0.0) {
+        light *= cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
+        // Waves focus the light on what lies below them, and with it everything it does there.
+        if (underwater && shadow.waterHitT > 0.0 && waterWavesEnabled()) {
+            light *= waterCaustic(origin + lightDir * shadow.waterHitT, lightDir, shadow.waterHitT);
+        }
+    }
+    return light;
 }
 
 // The path tracer: resumes one queued continuation and adds what it gathers to the pixel's sums.
@@ -647,8 +676,6 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // The light this surface itself sends back along the ray (emission + NEE + RIS + hand light + SSS), free
         // of the path's throughput: what a SHaRC entry holds. Every term goes into the pixel's sums and in here.
         float3 ownLight = float3(0.0, 0.0, 0.0);
-        // Boat interior fix: detect dynamic entity (boat, minecart) early for two-sided lighting
-        bool isDynamicEntityEarly = payloadDynamicEntity();
         // LabPBR SSS strength (0 when the material has none, or when the player turned SSS off:
         // payloadActiveSss returns a hard zero in that case, so every SSS term below — the RIS back
         // lobe and the explicit transmission pass — collapses without needing its own check).
@@ -782,48 +809,26 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                     ? sampleSquare(lightDir, lightHalfAngle, blueNoise.z, blueNoise.w)
                     : sampleSquare(lightDir, lightHalfAngle, seed);
         }
-        // For dynamic entities (boat interior), use two-sided NDL so interior faces get sun/sky light
-        float ndlRaw = dot(n, lightDir);
-        float ndl = celestialLit ? (isDynamicEntityEarly ? abs(ndlRaw) : max(0.0, ndlRaw)) : 0.0;
-        // Cloud occlusion of the celestial light at this shading point. It is shared lazily by the
-        // front-face NEE below and the SSS transmission pass further down: both are the same sun arriving
-        // at the same point, so a cloud that shades one must shade the other by exactly the same amount.
-        // The important ordering is scene visibility FIRST, cloud visibility SECOND. If a house already
-        // blocks the shadow ray, the direct-light path has zero throughput and the cloud query must not
-        // stack another attenuation term on top of that fully blocked path. This keeps block/structure
-        // shadows stable when the camera moves over them while ray-traced clouds are enabled.
-        float cloudShadow = 1.0;
-        bool cloudShadowReady = false;
+        // One-sided for mobs too, unlike their lamp light: the face itself shades a side turned away from the sun, and
+        // a ray from there got through only beside an edge, as a line of bright pixels.
+        float ndl = celestialLit ? max(0.0, dot(n, lightDir)) : 0.0;
         if (ndl > 0.0) {
-            VisibilityResult shadow = surfaceVisibility(p, lightDir, 10000.0,
-                    FEATURE_PROBE_NO_SURFACE_SUN_RAY);
-            float3 vis = shadow.transmittance;
+            float3 vis = sunOnSurface(hitPos, n, lightDir, path.scatteredRough, medium.current.water, seed);
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                cloudShadow = cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
-                cloudShadowReady = true;
-                vis *= cloudShadow;
-                // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
-                // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
-                // so it applies to the whole NEE term (diffuse + specular).
-                if (medium.current.water && shadow.waterHitT > 0.0 && waterWavesEnabled()) {
-                    vis *= waterCaustic(p + lightDir * shadow.waterHitT, lightDir, shadow.waterHitT);
-                }
-                if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                    // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
-                    // terms: an unclassified primary hit hands each to its own lobe's sum.
-                    float3 brdfDiff = diffAlb * INV_PI;
-                    float3 h = normalize(lightDir + v);
-                    float ndh = max(0.0, dot(n, h));
-                    float ndv = max(1.0e-4, dot(n, v));
-                    float vdh = max(0.0, dot(v, h));
-                    float D = ggxD(ndh, rough);
-                    float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
-                    float3 F = fresnelSchlick(vdh, F0);
-                    float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
-                    float3 arriving = worldPush.lightRadiance.xyz * ndl * vis;
-                    light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
-                    ownLight += (brdfDiff + brdfSpec) * arriving;
-                }
+                // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
+                // terms: an unclassified primary hit hands each to its own lobe's sum.
+                float3 brdfDiff = diffAlb * INV_PI;
+                float3 h = normalize(lightDir + v);
+                float ndh = max(0.0, dot(n, h));
+                float ndv = max(1.0e-4, dot(n, v));
+                float vdh = max(0.0, dot(v, h));
+                float D = ggxD(ndh, rough);
+                float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
+                float3 F = fresnelSchlick(vdh, F0);
+                float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
+                float3 arriving = worldPush.lightRadiance.xyz * ndl * vis;
+                light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
+                ownLight += (brdfDiff + brdfSpec) * arriving;
             }
         }
 
@@ -834,36 +839,18 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // through them toward the light source). Shadow ray fires from the back face to avoid
         // self-occlusion. cosT = dot(lightDir, rd): rd tracks the ray toward the sun when the sun is
         // behind the slab, giving cosT ≈ 1 → forward-scatter peak. It follows the front-face NEE directly so
-        // that the sampled sun direction and cloud shadow they share do not have to outlive the lamp rays.
+        // that the sampled sun direction they share does not have to outlive the lamp rays.
         if (activeSss > 0.0 && celestialLit) {
             float backNdl = max(0.0, dot(-n, lightDir));
             if (backNdl > 0.0) {
-                VisibilityResult shadowBack = surfaceVisibility(hitPos - n * SURF_BIAS, lightDir, 10000.0,
-                        FEATURE_PROBE_NO_SURFACE_SUN_RAY);
-                float3 visB = shadowBack.transmittance;
+                float3 visB = sunOnSurface(hitPos, -n, lightDir, path.scatteredRough, medium.current.water, seed);
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                    // Same cloud attenuation as the front-face NEE above — see cloudShadow. Compute it
-                    // lazily if the front lobe was unlit or blocked, but only after this back-face scene
-                    // visibility ray has proven that some direct light remains.
-                    if (!cloudShadowReady) {
-                        cloudShadow = cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
-                        cloudShadowReady = true;
-                    }
-                    visB *= cloudShadow;
-                    // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
-                    // flicker with the same light bands as the floor around it.
-                    if (medium.current.water && shadowBack.waterHitT > 0.0 && waterWavesEnabled()) {
-                        visB *= waterCaustic(hitPos + lightDir * shadowBack.waterHitT,
-                                             lightDir, shadowBack.waterHitT);
-                    }
-                    if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                        float cosT = dot(lightDir, rd);
-                        // Back-face transmission is a diffuse-scattering event.
-                        float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(cosT, SSS_G) * backNdl
-                                * worldPush.lightRadiance.xyz * visB;
-                        light.add(throughput * sssTerm, path.lobe);
-                        ownLight += sssTerm;
-                    }
+                    float cosT = dot(lightDir, rd);
+                    // Back-face transmission is a diffuse-scattering event.
+                    float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(cosT, SSS_G) * backNdl
+                            * worldPush.lightRadiance.xyz * visB;
+                    light.add(throughput * sssTerm, path.lobe);
+                    ownLight += sssTerm;
                 }
             }
         }
@@ -872,11 +859,10 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // (WorldPush.handLight). Held items never enter the RIS emitter buffer, so without this
         // term their captured flame lights the scene through rare indirect bounce hits only —
         // a torch in hand would barely brighten the blocks in front of it. Lambertian only; the
-        // flame itself still gathers as ordinary emissive geometry on direct hit. Two-sided for
-        // dynamic entities, mirroring the celestial NDL convention above. Night vision's fill light rides
-        // the same term, on surfaces a camera or mirror ray reached only (see nightVisionIrradiance).
-        float3 specialIrr = handLightIrradiance(p, hitPos, n, isDynamicEntityEarly)
-                + lightningIrradiance(p, hitPos, n, isDynamicEntityEarly);
+        // flame itself still gathers as ordinary emissive geometry on direct hit. One-sided, like the
+        // sunlight above. Night vision's fill light rides the same term, on surfaces a camera or mirror ray
+        // reached only (see nightVisionIrradiance).
+        float3 specialIrr = handLightIrradiance(p, hitPos, n, false) + lightningIrradiance(p, hitPos, n, false);
         ownLight += diffAlb * INV_PI * specialIrr;
         if (path.showCelestial && worldPush.nightVision.w > 0.0) {
             specialIrr += nightVisionIrradiance(p, n, seed); // no light of this surface, so a cache entry leaves it out
@@ -885,9 +871,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             light.add(throughput * diffAlb * INV_PI * specialIrr, path.lobe);
         }
 
-        // Boat interior fix: dynamic entities (boats, minecarts) have concave interior faces
-        // where a single-sided NDL would be negative, causing black interior. Reuse early flag.
-        bool twoSidedEmitter = isDynamicEntityEarly; // fix boat interior + minecart
+        // Boats and minecarts have concave interior faces, where a single-sided cosine would be negative and
+        // leave the interior black.
+        bool twoSidedEmitter = payloadDynamicEntity();
 
         // Emitter direct lighting. In ReSTIR mode the owner sample shades the reused reservoir here and
         // sibling SPP samples omit this one receiver, so frame averaging contains the ReSTIR result rather

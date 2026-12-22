@@ -205,6 +205,17 @@ public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tm
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
+// One sunray of the sun map (sunmap.slang), traced from the light's side. Terrain answers only with its distance
+// and whether light goes on through it (PAYLOAD_SUN_MAP_RAY), so nothing is shaded for it.
+public void traceSunRay(float3 ro, float tmin, float3 rd, float tmax, float width) {
+    payload = makeRadiancePayload(PAYLOAD_SUN_MAP_RAY, packHalf2(float2(width, 0.0)));
+    if (!rayTraceable(ro, rd)) {
+        return;
+    }
+    TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_SECONDARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+            MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
+}
+
 // Above-blocks layer for the ray-traced first-person viewmodel, called on primary rays only.
 //
 // Vanilla's hand pass gets "always in front of the world" from a depth clear; a closest-hit shader has no
