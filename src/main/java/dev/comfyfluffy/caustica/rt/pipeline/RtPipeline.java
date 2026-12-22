@@ -79,6 +79,8 @@ public final class RtPipeline {
     private static final int MATERIAL_SURFACE0_BINDING = 1;
     private static final int MATERIAL_NORMAL_AO_BINDING = 2;
     private static final int MATERIAL_SURFACE1_BINDING = 3;
+    /** Textures of the sky, bound behind the extra storage images: the celestials atlas, then three cloud noise tables. */
+    private static final int SKY_TEXTURES = 4;
     // A ring of descriptor sets: setTlas waits for the selected slot's exact prior graphics use before
     // rewriting it. Ring depth is only a performance choice that avoids routine host waits.
     private static final int RING = 6;
@@ -264,7 +266,7 @@ public final class RtPipeline {
         if (bindlessTextures > 0) {
             long requiredCombinedSamplers = Math.addExact(
                     Math.multiplyExact((long) bindlessTextures, BINDLESS_BINDINGS),
-                    withBlockAlbedoAtlas ? 1L : 0L);
+                    (withBlockAlbedoAtlas ? 1L : 0L) + (skyAtlas ? SKY_TEXTURES : 0L));
             long deviceLimit = ctx.updateAfterBindCombinedImageSamplerLimit();
             if (requiredCombinedSamplers > deviceLimit) {
                 throw new UnsupportedOperationException("Configured bindless texture capacity " + bindlessTextures
@@ -277,8 +279,9 @@ public final class RtPipeline {
             int materialBase = firstExtraBinding + extraStorageImages;
             // Sky rewrite: the vanilla celestials atlas (sun + moon phases), sampled by world.rmiss to
             // draw the sun/moon discs. Canonical material pages live in the bindless set, not set 0.
+            // Behind it the noise tables of the volumetric clouds (see setCloudNoise).
             int skyBinding = skyAtlas ? materialBase : -1;
-            int skySamplers = skyAtlas ? 1 : 0;
+            int skySamplers = skyAtlas ? SKY_TEXTURES : 0;
             int bindingCount = firstExtraBinding + extraStorageImages + skySamplers;
             VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(bindingCount, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
@@ -297,6 +300,10 @@ public final class RtPipeline {
             if (skyAtlas) {
                 binds.get(skyBinding).binding(skyBinding).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                         .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
+                for (int b = skyBinding + 1; b < skyBinding + SKY_TEXTURES; b++) {
+                    binds.get(b).binding(b).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR);
+                }
             }
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
@@ -618,6 +625,18 @@ public final class RtPipeline {
     /** Bind the vanilla celestials atlas (sun + moon phases), sampled by world.rmiss for the discs. */
     public void setSkyAtlas(long imageView, long sampler) {
         writeAtlasBinding(skyAtlasBinding, imageView, sampler);
+    }
+
+    /**
+     * Bind the noise tables of the volumetric clouds, in the order clouds.slang declares them: world.rmiss
+     * draws the clouds of the sky with them, world.rgen those in front of terrain and their shadows.
+     */
+    public void setCloudNoise(long latticeA, long latticeB, long volume, long sampler) {
+        if (skyAtlasBinding >= 0) {
+            writeAtlasBinding(skyAtlasBinding + 1, latticeA, sampler);
+            writeAtlasBinding(skyAtlasBinding + 2, latticeB, sampler);
+            writeAtlasBinding(skyAtlasBinding + 3, volume, sampler);
+        }
     }
 
     public boolean hasSkyAtlas() {

@@ -661,6 +661,8 @@ public final class RtComposite {
     }
 
     private RtPipeline worldPipeline;
+    /** The volumetric clouds' noise, made with the first world pipeline and bound to every later one. */
+    private RtCloudNoiseTextures cloudNoise;
     // With Shader Execution Reordering on, the world pipeline carries a third raygen: the indirect pass
     // built without it, run while RtSerGuard holds the reorder back (-1 when there is no such raygen).
     private int plainIndirectRaygen = -1;
@@ -1354,8 +1356,12 @@ public final class RtComposite {
     /**
      * Before the first world, compile the world pipeline in the background (see
      * {@link RtPipelinePrewarm}); {@link #ensureWorld} then takes it instead of compiling on the join.
+     * The same for the cloud noise.
      */
     private void startWorldPipelinePrewarm(RtContext ctx) {
+        if (cloudNoise == null) {
+            RtCloudNoise.prepare();
+        }
         try {
             RtPipelinePrewarm.start(ctx, worldPipelineSpec(RtEntityTextures.maxTextures()));
         } catch (Throwable t) {
@@ -1368,6 +1374,10 @@ public final class RtComposite {
             bindlessTextureCapacity = RtEntityTextures.maxTextures();
             RtPipeline.Spec spec = worldPipelineSpec(bindlessTextureCapacity);
             worldPipeline = RtPipeline.create(ctx, spec);
+            if (cloudNoise == null) {
+                cloudNoise = new RtCloudNoiseTextures(ctx);
+            }
+            cloudNoise.bind(worldPipeline);
             plainIndirectRaygen = spec.rgen().size() > 2 ? 2 : -1;
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
@@ -3536,6 +3546,10 @@ public final class RtComposite {
         if (worldPipeline != null) {
             worldPipeline.destroy();
             worldPipeline = null;
+        }
+        if (cloudNoise != null) {
+            cloudNoise.destroy();
+            cloudNoise = null;
         }
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
