@@ -43,6 +43,19 @@ final class RtEmissionHeuristicTest {
         assertEquals(RtMaterialDesc.EmissionSummary.NONE, alpha.summary());
     }
 
+    /** A dark lamp glows where it is brightest; the dark parts of a lamp with a bright spot do not gain. */
+    @Test
+    void judgesDarkLampsAgainstTheirOwnBrightestTexel() {
+        float[] rgba = repeated(2, 0.01f, 0.01f, 0.01f, 1.0f);
+        set(rgba, 1, 0.1f, 0.1f, 0.1f, 1.0f);
+        float[] mask = RtEmissionHeuristic.compile(rgba, RtEmissionHeuristic.reference(0.1f)).mask();
+        assertEquals(0.0f, mask[0], 0.0f);
+        assertEquals(0.125f, mask[1], 1.0e-5f);
+        assertEquals(1.0f, RtEmissionHeuristic.reference(0.9f), 0.0f);
+        assertEquals(1.0f, RtEmissionHeuristic.reference(0.5f), 0.0f);
+        assertEquals(1.0f, RtEmissionHeuristic.reference(0.008f), 0.0f); // black
+    }
+
     private static float[] repeated(int count, float r, float g, float b, float a) {
         float[] result = new float[count * 4];
         for (int i = 0; i < count; i++) set(result, i, r, g, b, a);

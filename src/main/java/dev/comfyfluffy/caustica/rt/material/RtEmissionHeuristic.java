@@ -4,6 +4,10 @@ package dev.comfyfluffy.caustica.rt.material;
 final class RtEmissionHeuristic {
     private static final float DARK_FLOOR = 0.1f;
     private static final float LUMINANCE_POWER = 3.0f;
+    /** A lamp whose brightest texel is below this is judged against its own brightest texel instead of white. */
+    private static final float DARK_LAMP_PEAK = 0.5f;
+    /** Below this a texture is black rather than dark: nothing in it is meant to glow. */
+    private static final float BLACK_PEAK = 0.02f;
 
     private RtEmissionHeuristic() {
     }
@@ -16,6 +20,23 @@ final class RtEmissionHeuristic {
      * only invoke this for a sprite associated with an emitting state or an explicit material override.
      */
     static Result compile(float[] linearRgba) {
+        return compile(linearRgba, 1.0f);
+    }
+
+    /**
+     * Luminance that counts as fully bright in a block whose brightest texel is {@code peak}. Crying obsidian
+     * (0.11), purple candles (0.18) and nether portals (0.19) gave no light at all when judged against white.
+     * The peak is the whole block state's, so the dark stone around a furnace's fire does not start to glow.
+     */
+    static float reference(float peak) {
+        return peak >= BLACK_PEAK && peak < DARK_LAMP_PEAK ? peak / DARK_LAMP_PEAK : 1.0f;
+    }
+
+    static float peak(float peak, float r, float g, float b, float alpha) {
+        return alpha > 0.1f ? Math.max(peak, luminance(r, g, b)) : peak;
+    }
+
+    static Result compile(float[] linearRgba, float reference) {
         if (linearRgba.length == 0 || (linearRgba.length & 3) != 0) {
             throw new IllegalArgumentException("Emission input must contain interleaved RGBA texels");
         }
@@ -23,7 +44,7 @@ final class RtEmissionHeuristic {
         float[] mask = new float[pixels];
         for (int pixel = 0; pixel < pixels; pixel++) {
             int i = pixel * 4;
-            float value = clamp01(luminance(linearRgba[i], linearRgba[i + 1], linearRgba[i + 2]));
+            float value = clamp01(luminance(linearRgba[i], linearRgba[i + 1], linearRgba[i + 2]) / reference);
             if (value >= DARK_FLOOR) {
                 float strength = (float) Math.pow(value, LUMINANCE_POWER);
                 mask[pixel] = clamp01(strength * linearRgba[i + 3]);
