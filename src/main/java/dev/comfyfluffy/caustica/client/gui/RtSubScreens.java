@@ -290,6 +290,7 @@ public final class RtSubScreens {
                 CausticaConfig.Rt.Lights.HELD_ITEM_LIGHT,
                 CausticaConfig.Rt.Lights.BLOCK_INTENSITY,
                 CausticaConfig.Rt.Lights.DYNAMIC_INTENSITY,
+                CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS,
                 CausticaConfig.Rt.Lights.MIN_FILL_RATIO,
                 CausticaConfig.Rt.Lights.RIS_CANDIDATES,
                 CausticaConfig.Rt.Lights.RESTIR_SAMPLING,

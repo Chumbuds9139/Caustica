@@ -56,6 +56,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 final class RtTerrainMesher {
     /** {@code TerrainPrim.flags} bit 0: this emissive quad is in the RIS light buffer. Mirrored in
@@ -223,6 +224,7 @@ final class RtTerrainMesher {
         capture.cur = mesh;
         capture.view = region;
         fluidCapture.cur = mesh;
+        boolean boostLamps = CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.value();
         for (int lx = 0; lx < 16; lx++) {
             for (int ly = 0; ly < 16; ly++) {
                 for (int lz = 0; lz < 16; lz++) {
@@ -290,6 +292,8 @@ final class RtTerrainMesher {
                     capture.originX = lx + (float) offset.x;
                     capture.originY = ly + (float) offset.y;
                     capture.originZ = lz + (float) offset.z;
+                    capture.lampGain = boostLamps && state.getLightEmission() > 0
+                            ? lampGain(model, blockEmitter, region, m, state, blockRandom, capture) : 0.0f;
                     blockRandom.setSeed(state.getSeed(m));
                     model.emitQuads(blockEmitter, region, m, state, blockRandom, capture.cullTest);
                     capture.flushBlock(); // resolve coplanar ties (grass overlay / cross faces), then emit
@@ -298,6 +302,30 @@ final class RtTerrainMesher {
         }
     }
 
+
+    /** One material snapshot's {@link RtLightCollector#lampGain} per block state, filled as states turn up. */
+    private record LampGains(RtMaterialRegistry.Snapshot materials, ConcurrentHashMap<BlockState, Float> gains) {
+    }
+
+    private static volatile LampGains lampGains;
+
+    /** The gain of a lamp's cast light, measured once per state from the whole model, hidden faces included. */
+    private static float lampGain(BlockStateModel model, QuadEmitter blockEmitter, BlockAndTintGetter region,
+                                  BlockPos pos, BlockState state, RandomSource blockRandom, QuadCapture capture) {
+        LampGains cache = lampGains;
+        if (cache == null || cache.materials != capture.materials) {
+            lampGains = cache = new LampGains(capture.materials, new ConcurrentHashMap<>());
+        }
+        Float known = cache.gains.get(state);
+        if (known == null) {
+            blockRandom.setSeed(state.getSeed(pos));
+            model.emitQuads(blockEmitter, region, pos, state, blockRandom, direction -> false);
+            known = RtLightCollector.lampGain(capture.pendingPower(), state.getLightEmission());
+            capture.discardBlock();
+            cache.gains.put(state, known);
+        }
+        return known;
+    }
 
     /** Pure-CPU worker result: tessellated mesh plus optional opacity micromap input for its cutout bucket. */
     record CpuSection(PackedSection packed, RtAccel.OpacityMicromapInput opacityMicromap) {
@@ -495,6 +523,28 @@ final class RtTerrainMesher {
         private final List<PendingQuad> pending = new ArrayList<>(8);
         private int pendingCount;
         private int[] gidScratch = new int[0];
+        float lampGain; // RtLightCollector.lampGain of the current block, 0 when it is not a lamp
+
+        /** Light the buffered quads of the current block give off (RtLightCollector.quadPower). */
+        float pendingPower() {
+            float power = 0.0f;
+            float[] u = new float[4];
+            float[] v = new float[4];
+            for (int i = 0; i < pendingCount; i++) {
+                PendingQuad q = pending.get(i);
+                // Glass never emits, and a portal is a wall of light of its own.
+                if (q.translucent || q.portal != PORTAL_NONE) {
+                    continue;
+                }
+                for (int k = 0; k < 4; k++) {
+                    u[k] = Float.intBitsToFloat((int) (q.uv[k] >>> 32));
+                    v[k] = Float.intBitsToFloat((int) q.uv[k]);
+                }
+                power += RtLightCollector.quadPower(q.x, q.y, q.z, u, v, q.sprite, q.materialId, q.emission,
+                        q.tr, q.tg, q.tb, materials);
+            }
+            return power;
+        }
 
         /** Capture a final Fabric Renderer API quad before raster AO/directional lighting is applied. */
         private void putFabric(MutableQuadView quad) {
@@ -762,7 +812,7 @@ final class RtTerrainMesher {
                 }
                 prim.add(Float.intBitsToFloat(flags)); // flags: portals, rain exposure, and surface class
                 prim.add(q.rainShelterDistance); // aux0: block-space distance to a rain-exposed surface
-                prim.add(0f); // aux1
+                prim.add(lampGain); // aux1: read and cleared by RtLightCollector
                 g.ommSprites.add(q.sprite);
             }
         }

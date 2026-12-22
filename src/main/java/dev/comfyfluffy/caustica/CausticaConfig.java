@@ -207,7 +207,8 @@ public final class CausticaConfig {
                         + " validated light reservoirs across frames and nearby pixels; off keeps the original\n"
                         + " independent RIS estimator. ris-candidates = 0 disables emitter NEE entirely\n"
                         + " (emitters just gather on direct hit). min-fill-ratio drops sparse emissive\n"
-                        + " footprints from the light buffer. stats/dump/dump-radius are debug logging.\n"
+                        + " footprints from the light buffer. boost-weak-lamps makes torches and\n"
+                        + " other weak lamps cast the light their level stands for. stats/dump/dump-radius are debug logging.\n"
                         + " restir-temporal-history / restir-spatial-neighbours / restir-max-age are the live\n"
                         + " anti-flicker tuning pushed in WorldPush.restirTuning: more history and more\n"
                         + " neighbours damp sampling flicker at the price of ghosting/overhead; max-age bounds\n"
@@ -1383,6 +1384,12 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.risCandidates", "lights.ris-candidates", 8, 0);
             public static final FloatSetting MIN_FILL_RATIO =
                     finiteFloat("caustica.rt.lightMinFillRatio", "lights.min-fill-ratio", 0.25f);
+            /**
+             * Small or dark-textured lamps (torches, lanterns, redstone lamps, glow lichen) cast at least the
+             * light their level stands for (RtLightCollector.lampGain). Read when a section is meshed.
+             */
+            public static final BooleanSetting BOOST_WEAK_LAMPS =
+                    bool("caustica.rt.boostWeakLamps", "lights.boost-weak-lamps", true);
             public static final BooleanSetting STATS = bool("caustica.rt.lightStats", "lights.stats", false);
             public static final BooleanSetting DUMP = bool("caustica.rt.lightDump", "lights.dump", false);
             public static final IntSetting DUMP_RADIUS =

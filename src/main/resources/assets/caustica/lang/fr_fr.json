@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "Les nuages classiques ont une couverture fixe. Passez en Volumétrique pour utiliser ce curseur.",
 	"caustica.options.rt.risCandidates": "Candidats de lumière RIS",
 	"caustica.options.rt.risCandidates.tooltip": "Sources de lumière testées par pixel. Plus aide avec beaucoup de torches, mais coûte plus.",
+	"caustica.options.rt.boostWeakLamps": "Renforcer les lampes faibles",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Les torches, lanternes, lampes à redstone et autres lumières faibles éclairent selon leur niveau de lumière. La flamme garde le même aspect.",
 	"caustica.options.rt.minFillRatio": "Remplissage minimal des lumières",
 	"caustica.options.rt.minFillRatio.tooltip": "Ignore les très petites sources de lumière. Plus haut est plus rapide mais peut perdre de petites lumières.",
 	"caustica.options.rt.restirHistory": "Historique ReSTIR",

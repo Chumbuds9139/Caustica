@@ -49,7 +49,7 @@ public final class RtMaterialRegistry {
     // every emissive RtMaterialDesc.emissionStrength at compile time (compileDesc/compileEntityDesc),
     // times any resource-pack emission.strength multiplier; runtime global scales live in WorldPush
     // (lights.block-emissive-intensity / lights.dynamic-intensity).
-    private static final float EMISSIVE_STRENGTH = 5.0f;
+    public static final float EMISSIVE_STRENGTH = 5.0f;
     private static final int EMISSION_STRENGTH_SHIFT = 8;
     private static final int EMISSION_STRENGTH_MASK = 65535;
     private static final float MAX_EMISSION_STRENGTH = 32.0f;

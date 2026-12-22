@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "クラシックの雲は雲量が固定です。このスライダーを使うにはボリュメトリックに切り替えてください。",
 	"caustica.options.rt.risCandidates": "RIS ライト候補数",
 	"caustica.options.rt.risCandidates.tooltip": "1ピクセルあたりに試す光源の数。高いほど松明の多い場所で良くなりますが、重くなります。",
+	"caustica.options.rt.boostWeakLamps": "弱い光源を補う",
+	"caustica.options.rt.boostWeakLamps.tooltip": "松明、ランタン、レッドストーンランプなどの弱い光源が、明るさレベルに見合う強さで周囲を照らします。炎の見た目は変わりません。",
 	"caustica.options.rt.minFillRatio": "ライト最小占拠率",
 	"caustica.options.rt.minFillRatio.tooltip": "とても小さい光源を省きます。高いほど速くなりますが、小さな光が消えることがあります。",
 	"caustica.options.rt.restirHistory": "ReSTIR 履歴",

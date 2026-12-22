@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "У классических облаков покрытие фиксировано. Переключитесь на Объёмный, чтобы использовать ползунок.",
 	"caustica.options.rt.risCandidates": "Кандидаты света RIS",
 	"caustica.options.rt.risCandidates.tooltip": "Сколько источников света проверяется на пиксель. Больше помогает при множестве факелов, но дороже.",
+	"caustica.options.rt.boostWeakLamps": "Усилить слабые источники",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Факелы, фонари, лампы из красного камня и другие слабые источники освещают всё вокруг согласно своему уровню света. Само пламя выглядит так же.",
 	"caustica.options.rt.minFillRatio": "Мин. заполнение света",
 	"caustica.options.rt.minFillRatio.tooltip": "Пропускает очень маленькие источники света. Выше — быстрее, но крошечные огни могут пропасть.",
 	"caustica.options.rt.restirHistory": "История ReSTIR",

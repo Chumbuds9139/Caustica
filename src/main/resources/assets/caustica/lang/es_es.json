@@ -281,6 +281,8 @@
 	"caustica.options.rt.cloudCoverage.classicUnavailable.tooltip": "Las nubes clásicas tienen cobertura fija. Cambia a Volumétrico para usar este control.",
 	"caustica.options.rt.risCandidates": "Candidatos de luz RIS",
 	"caustica.options.rt.risCandidates.tooltip": "Fuentes de luz probadas por píxel. Más ayuda en escenas con muchas antorchas, pero cuesta más.",
+	"caustica.options.rt.boostWeakLamps": "Reforzar luces débiles",
+	"caustica.options.rt.boostWeakLamps.tooltip": "Las antorchas, faroles, lámparas de redstone y otras luces débiles iluminan su entorno según su nivel de luz. La llama se ve igual.",
 	"caustica.options.rt.minFillRatio": "Relleno mínimo de luz",
 	"caustica.options.rt.minFillRatio.tooltip": "Omite fuentes de luz muy pequeñas. Más alto es más rápido, pero puede perder luces diminutas.",
 	"caustica.options.rt.restirHistory": "Historial de ReSTIR",
