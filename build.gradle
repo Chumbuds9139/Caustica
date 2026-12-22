@@ -9,7 +9,13 @@ plugins {
 	id "maven-publish"
 }
 
-version = project.mod_version
+// The version, and with it the JAR's name, says which build this is: <mod version>+mc<Minecraft version>, then
+// what CI puts in CAUSTICA_BUILD: the run and commit for a test build, nothing for a release (ci.yml).
+def buildLabel = System.getenv("CAUSTICA_BUILD")
+if (buildLabel == null) {
+	buildLabel = "local"
+}
+version = "${project.mod_version}+mc${project.minecraft_version}" + (buildLabel.isEmpty() ? "" : ".${buildLabel}")
 group = project.maven_group
 
 base {
