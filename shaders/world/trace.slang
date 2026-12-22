@@ -273,6 +273,17 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
             (payload.flags & PAYLOAD_VIEWMODEL) != 0u ? CULL_VIEWMODEL_SHADOW : gv_secondaryCull);
 }
 
+// visibility() for a lit surface's own shadow ray, which the F8 test can leave out (`probe`).
+public VisibilityResult surfaceVisibility(float3 origin, float3 dir, float tmax, uint probe) {
+    if (worldFeature(worldPush, probe)) {
+        VisibilityResult lit;
+        lit.transmittance = float3(1.0, 1.0, 1.0);
+        lit.waterHitT = -1.0;
+        return lit;
+    }
+    return visibility(origin, dir, tmax);
+}
+
 // Explicit instance-cull variant of visibility(); the held-item light uses CULL_HAND_LIGHT so the
 // first-person viewmodel cannot occlude the very light it carries (see the constant's comment).
 public VisibilityResult visibilityCulled(float3 origin, float3 dir, float tmax, uint cullMask) {

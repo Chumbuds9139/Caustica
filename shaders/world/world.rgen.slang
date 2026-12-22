@@ -841,7 +841,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         float cloudShadow = 1.0;
         bool cloudShadowReady = false;
         if (ndl > 0.0) {
-            VisibilityResult shadow = visibility(p, lightDir, 10000.0);
+            VisibilityResult shadow = surfaceVisibility(p, lightDir, 10000.0,
+                    FEATURE_PROBE_NO_SURFACE_SUN_RAY);
             float3 vis = shadow.transmittance;
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                 cloudShadow = cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);
@@ -983,7 +984,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex,
         if (sss > 0.0 && celestialLit && hitDepth <= MAX_SSS_INDIRECT_DEPTH) {
             float backNdl = max(0.0, dot(-n, lightDir));
             if (backNdl > 0.0) {
-                VisibilityResult shadowBack = visibility(hitPos - n * SURF_BIAS, lightDir, 10000.0);
+                VisibilityResult shadowBack = surfaceVisibility(hitPos - n * SURF_BIAS, lightDir, 10000.0,
+                        FEATURE_PROBE_NO_SURFACE_SUN_RAY);
                 float3 visB = shadowBack.transmittance;
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
                     // Same cloud attenuation as the front-face NEE above — see cloudShadow. Compute it

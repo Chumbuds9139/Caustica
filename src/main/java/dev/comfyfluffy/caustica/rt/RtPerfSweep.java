@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -162,6 +163,8 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
+            RtAccel.probeTerrainOnly = false;
+            RtAccel.probeSolidCutouts = false;
         };
         List<Variant> tests = new ArrayList<>();
         // Rows answered on 2026-11-15 and left out to keep the test short: the sky cache, the simplified
@@ -174,21 +177,20 @@ public final class RtPerfSweep {
         // (1 ms, 6 in rain). Guessing part of the fog's sun rays was 2 ms slower than firing them all.
         // Probes: one piece of work removed (the image is wrong for that row), so the report shows what a
         // cheaper scheme for exactly that piece could save at most, before anyone builds one.
-        // This round: whether skipping faint fog lamp rays at random pays. Its two rows leave the image as it
-        // is and run twice, because the answer is close to the drift.
+        // Also answered then: the fog's lamp rays cost 2.3 ms and firing the faint ones too up to 1.4 ms more.
+        // This round: the 20 ms that are neither fog nor clouds. A probe that lets a ray through can make the
+        // light it reaches cost more, so these rows are a lower limit.
+        tests.add(new Variant("probe: terrain only (no mobs, items, particles)", false,
+                () -> RtAccel.probeTerrainOnly = true));
+        tests.add(new Variant("probe: leaves and plants solid (no alpha test)", false,
+                () -> RtAccel.probeSolidCutouts = true));
+        tests.add(new Variant("probe: surfaces without sun shadow rays", false,
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_SUN_RAY));
+        tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
         if (fog) {
-            Variant everyLampRay = new Variant("fog lamp rays: all fired", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_ALL_FOG_LAMP_RAYS);
-            Variant emptyLampRays = new Variant("fog lamp rays: skipped ones traced empty", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_EMPTY_FOG_LAMP_RAYS);
-            tests.add(everyLampRay);
-            tests.add(emptyLampRays);
             tests.add(new Variant("probe: fog without its sun shadow ray", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_SUN_RAY));
-            tests.add(new Variant("probe: fog without its lamp shadow ray", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_FOG_LAMP_RAY));
-            tests.add(everyLampRay);
-            tests.add(emptyLampRays);
             tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
         }
         // The most anything further could win: the clouds switched off outright.
