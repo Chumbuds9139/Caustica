@@ -116,9 +116,9 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
 }
 
 // Pass A's trace: the hit shaders run exactly as in traceRadiance, but a miss takes the guide miss
-// record. Pass A reads only hit-vs-miss from a miss and hands the segment to Pass B, which re-traces it
-// and shades the sky there; the radiance miss's atmosphere and cloud march was paid for every sky pixel
-// a second time and thrown away.
+// record. Pass A reads only hit-vs-miss from a miss and hands the segment to Pass B, which shades the sky
+// there; the radiance miss's atmosphere and cloud march was paid for every sky pixel a second time and
+// thrown away.
 public void tracePrimarySurface(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
     traceRadianceMiss(MISS_GUIDE, cullMask, ro, tmin, rd, tmax, showCelestial, rayInWater,

@@ -168,7 +168,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     }
     // The rest of the record, read again here because the prefix above may have fired a ray.
     PathSegment start = loadPathSegment(recordIndex);
-    float3 rd = start.rd;
+    // The queue rounds directions, and a surface pass A handed over was measured along the exact one.
+    float3 rd = path.firstBounce == 0 ? cameraRay().dir : start.rd;
+    path.cameraHit = worldFeature(worldPush, FEATURE_PROBE_RETRACE_CAMERA_RAY) ? CAMERA_HIT_UNKNOWN : start.cameraHit;
     uint rayCone = packHalf2(float2(start.rayConeWidth, max(start.rayConeSpread, RAY_CONE_MIN_SPREAD)));
     // The medium the segment starts in. For the camera segment that is water when the eye is submerged
     // (so the first ray already carries the right relative index and absorption); for a segment split off
@@ -213,37 +215,42 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         if (!rayTraceable(ro, rd)) {
             break;
         }
-        uint cullMask = bounce == 0 ? CULL_PRIMARY : secondaryCull(path, bounce);
-        float2 cone = unpackHalf2(rayCone);
-#ifdef CAUSTICA_ENABLE_EXT_SER
-        // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
-        // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
-        uint pathPhaseHint = bounce >= bounceCap() ? 2u : (bounce >= rouletteStart() ? 1u : 0u);
-        // Diagnostic split: only the first serBounces bounces take the hit-object path (15 = all of them).
-        uint serBounces = (worldPush.featureFlags >> SER_BOUNCES_SHIFT) & SER_BOUNCES_MASK;
-        if (!gv_skipTerrainBackFaces && (serBounces == SER_BOUNCES_MASK || uint(bounce) < serBounces)) {
-            traceRadianceReordered(cullMask, ro, 0.0, rd, 10000.0,
-                                   path.showCelestial, mediumWords.inWater(), cone.x, cone.y, pathPhaseHint);
+        // Pass A has traced the camera ray already: the surface it found waits in the queue, and where it found
+        // nothing, a mask that matches nothing takes the ray straight to the sky.
+        if (bounce == 0 && path.cameraHit == CAMERA_HIT_SURFACE) {
+            loadCameraSurface();
         } else {
+            uint cullMask = bounce > 0 ? secondaryCull(path, bounce)
+                    : (path.cameraHit == CAMERA_HIT_SKY ? 0u : CULL_PRIMARY);
+            float2 cone = unpackHalf2(rayCone);
+#ifdef CAUSTICA_ENABLE_EXT_SER
+            // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
+            // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
+            uint pathPhaseHint = bounce >= bounceCap() ? 2u : (bounce >= rouletteStart() ? 1u : 0u);
+            // Diagnostic split: only the first serBounces bounces take the hit-object path (15 = all of them).
+            uint serBounces = (worldPush.featureFlags >> SER_BOUNCES_SHIFT) & SER_BOUNCES_MASK;
+            if (!gv_skipTerrainBackFaces && (serBounces == SER_BOUNCES_MASK || uint(bounce) < serBounces)) {
+                traceRadianceReordered(cullMask, ro, 0.0, rd, 10000.0,
+                                       path.showCelestial, mediumWords.inWater(), cone.x, cone.y, pathPhaseHint);
+            } else {
+                traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
+                              path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
+            }
+#else
             traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
                           path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
-        }
-#else
-        traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
-                      path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
 #endif
+            if (bounce == 0 && path.cameraHit == CAMERA_HIT_UNKNOWN) {
+                // Camera rays only: the viewmodel is masked out of every other ray type, so only the primary
+                // hit can need re-layering above the blocks it clips into (traceViewmodelOverlay, trace.slang).
+                // What pass A hands over has the hand in it already.
+                traceViewmodelOverlay(ro, rd);
+            }
+        }
         gv_cameraRay = false;
         gv_skipTerrainBackFaces = false;
         // The point this ray reaches is shaded with the same view of the scene it was found with.
         gv_secondaryCull = secondaryCull(path, bounce);
-
-        if (bounce == 0) {
-            // Camera rays only: the viewmodel is masked out of every other ray type, so only the primary
-            // hit can need re-layering above the blocks it clips into (traceViewmodelOverlay, trace.slang).
-            // Placed before the REBLUR hit-distance capture and the miss branch below so both see the layer
-            // that will actually be shaded.
-            traceViewmodelOverlay(ro, rd);
-        }
 
         // First-bounce hit distance capture: the trace we just ran is the continuation hop whose
         // distance REBLUR wants for the lobe that spawned it. A miss leaves the distance at 0 —

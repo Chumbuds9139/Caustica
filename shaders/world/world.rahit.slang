@@ -37,11 +37,6 @@ static const float ALPHA_DITHER_CAMERA_RADIUS = 0.25;
 // Alpha threshold of this pixel for one stochastic layer (a translucent entity, particle, rain or glint
 // triangle): the layer is kept where its coverage exceeds the threshold.
 //
-// The camera ray is traced twice: pass A writes the denoiser guides from it, pass B the radiance. Both must
-// keep or skip a layer together, or the guides describe one surface and the colour another. Pass B's direction
-// went through 16-bit packing, so its hit distance differs in the last bits and must not be hashed; the origin
-// is handed over exactly.
-//
 // Within each 4x4 block of pixels the thresholds are the 16 ranks of an ordered pattern, so every block shows
 // the right coverage in every frame and there is less grain than with white noise. Each block, layer and frame
 // scrambles the pattern anew: two layers behind each other then line up differently from block to block,

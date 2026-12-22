@@ -5,10 +5,8 @@
 // stops; every later radiance trace belongs to Pass B. Deterministic guide probes may continue through
 // refraction, but Pass A does no NEE, RIS, SSS, or BSDF sampling.
 //
-// Perspective setup: invViewProj = inverse(proj * viewRot) maps clip to camera-relative world. Primary
-// rays are reconstructed from two unprojected points (near and far plane) rather than assuming the eye
-// is at the origin, because Minecraft bakes view bobbing into the projection, so the effective eye comes
-// from the matrix. camOffset shifts camera-relative space into the terrain's rebased coordinates. Depth
+// Perspective setup: invViewProj = inverse(proj * viewRot) maps clip to camera-relative world; see cameraRay
+// in world_core.slang. camOffset shifts camera-relative space into the terrain's rebased coordinates. Depth
 // is reversed-Z (near=1, far=0).
 //
 // Pass A deliberately uses ordinary TraceRay. Its short, visually coherent direct/interface walk is
@@ -42,8 +40,7 @@ public PathSegment tracePrimary(PathSegment seg,
         PathSegment terminal = makePathSegment(ro, rd, throughput, medium,
                                                rayConeWidth, rayConeSpread, seed, bounce,
                                                showCelestial);
-        // A camera inside stone (spectator, free camera) sees past the back faces of terrain, as in vanilla. Pass B's trace of
-        // this same camera ray skips them too, so both passes land on the same surface.
+        // A camera inside stone (spectator, free camera) sees past the back faces of terrain, as in vanilla.
         gv_skipTerrainBackFaces = bounce == 0 && cameraInSolidBlock();
         tracePrimarySurface(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
                       showCelestial, medium.current.water, rayConeWidth, rayConeSpread);
@@ -54,6 +51,7 @@ public PathSegment tracePrimary(PathSegment seg,
         traceViewmodelOverlay(ro, rd);
 
         if (payload.hitT < 0.0) {
+            terminal.cameraHit = CAMERA_HIT_SKY;
             if (bounce == 0) {
                 gv_normal = float3(0.0, 0.0, 0.0);
                 gv_albedo = SKY_DIFF_ALBEDO;
@@ -70,6 +68,9 @@ public PathSegment tracePrimary(PathSegment seg,
         float3 hitPos = ro + rd * payload.hitT;
         uint material = payloadMaterial();
         if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) {
+            // Pass B shades this surface. Hand it over as it is instead of having the ray traced again.
+            storeCameraSurface();
+            terminal.cameraHit = CAMERA_HIT_SURFACE;
             float metal = material == MATERIAL_PARTICLE
                     ? 0.0 : clamp(payloadMetalness(), 0.0, 1.0);
             float rough = material == MATERIAL_PARTICLE
@@ -240,14 +241,9 @@ void main() {
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
     float2 size = float2(dimensions);
-    float2 uv = (float2(pix) + 0.5) / size;
-    float2 jndc = (uv + worldPush.jitter / size) * 2.0 - 1.0;
-    float4 nearH = mul(worldPush.invViewProj, float4(jndc.x, jndc.y, 1.0, 1.0));
-    float4 farH = mul(worldPush.invViewProj, float4(jndc.x, jndc.y, 0.0, 1.0));
-    float3 nearP = nearH.xyz / nearH.w;
-    float3 farP = farH.xyz / farH.w;
-    float3 origin = nearP + worldPush.camOffset;
-    float3 dir = normalize(farP - nearP);
+    CameraRay camera = cameraRay();
+    float2 jndc = camera.ndc;
+    float3 dir = camera.dir;
     float rayConeSpread = primaryRayConeSpread(jndc, size, dir);
     uint seed = (dispatchIndex.x * 1973u + dispatchIndex.y * 9277u + 26699u)
             ^ (worldPush.frameIndex * 2654435761u);
@@ -328,11 +324,11 @@ void main() {
             cloudBuffer[texel] = fresh;
         }
     }
-    uint splitRecord = baseRecordCount + pixelIndex;
+    uint splitRecord = secondRecordIndex();
     DevicePtr<PackedPathSegment> queue = DevicePtr<PackedPathSegment>(pc.pathQueueAddr);
 
     seed = pcg(seed);
-    PathSegment current = makePathSegment(origin, dir, float3(1.0, 1.0, 1.0),
+    PathSegment current = makePathSegment(camera.origin, dir, float3(1.0, 1.0, 1.0),
             cameraMedium, 0.0, rayConeSpread, seed, 0, true);
     uint nextRecord;
     PathSegment terminal = tracePrimary(

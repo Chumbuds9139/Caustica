@@ -177,21 +177,21 @@ final class RtShaderConstantMirrorTest {
     private static Map<String, Long> slangConstants(String prefix) throws IOException {
         return scan(Files.readString(SLANG),
                 Pattern.compile("public\\s+static\\s+const\\s+uint\\s+(" + Pattern.quote(prefix)
-                        + "\\w+)\\s*=\\s*(\\d+)u?\\s*;"));
+                        + "\\w+)\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)u?\\s*;"));
     }
 
-    /** {@code private static final int NAME = 1;} in Java. */
+    /** {@code private static final int NAME = 1;} in Java; hexadecimal on either side too. */
     private static Map<String, Long> javaConstants(String prefix) throws IOException {
         return scan(Files.readString(JAVA),
                 Pattern.compile("static\\s+final\\s+int\\s+(" + Pattern.quote(prefix)
-                        + "\\w+)\\s*=\\s*(\\d+)\\s*;"));
+                        + "\\w+)\\s*=\\s*(0x[0-9a-fA-F]+|\\d+)\\s*;"));
     }
 
     private static Map<String, Long> scan(String source, Pattern pattern) {
         Map<String, Long> found = new LinkedHashMap<>();
         Matcher matcher = pattern.matcher(source);
         while (matcher.find()) {
-            found.put(matcher.group(1), Long.parseLong(matcher.group(2)));
+            found.put(matcher.group(1), Long.decode(matcher.group(2)));
         }
         return found;
     }
