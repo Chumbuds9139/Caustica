@@ -329,12 +329,12 @@ public final class RtTerrain {
     }
 
     /**
-     * Monotonic light-hierarchy generation. ReSTIR stores its low bits beside each reservoir and rejects
-     * history produced against a different emitter snapshot, preventing removed/moved lights from
-     * ghosting while a new hierarchy is published.
+     * Which light list is published and which one it replaced (WorldPushConstants.lightGeneration). ReSTIR
+     * keeps the first beside each reservoir. After a change it goes on using the reservoirs of the replaced
+     * list away from the lamps that changed, and drops the rest, so that a lamp that went does not linger.
      */
     public int lightGeneration() {
-        return (int) lightGrid.published().generation();
+        return lightGrid.published().historyWord();
     }
 
     /** Per-tick residency update: window sync + dirty drain (plus the streaming fallback, see {@link #frame}). */

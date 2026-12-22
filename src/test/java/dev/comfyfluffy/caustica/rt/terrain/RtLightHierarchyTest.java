@@ -5,8 +5,11 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class RtLightHierarchyTest {
     @Test
@@ -17,7 +20,7 @@ final class RtLightHierarchyTest {
         RtLightHierarchy.Data data = RtLightHierarchy.build(List.of(
                 new RtLightHierarchy.SectionInput(5, 4, 2, 1, other),
                 new RtLightHierarchy.SectionInput(2, 1, 0, 0, strongAndWeak)
-        ), 16, 0, 0, () -> false);
+        ), List.of(), 16, 0, 0, () -> false);
 
         assertEquals(3, data.lightCount());
         assertEquals(0, data.sectionFirstLights()[2]);
@@ -45,7 +48,7 @@ final class RtLightHierarchyTest {
         RtLightHierarchy.Data data = RtLightHierarchy.build(List.of(
                 new RtLightHierarchy.SectionInput(9, 0, 0, 0, light(1f, 1f)),
                 new RtLightHierarchy.SectionInput(3, 1, 0, 0, light(1f, 1f))
-        ), 0, 0, 0, () -> false);
+        ), List.of(), 0, 0, 0, () -> false);
 
         RtLightGrid.Data grid = data.grid();
         int cellX = -grid.originX() / 16;
@@ -67,7 +70,7 @@ final class RtLightHierarchyTest {
     void mortonOrderOverridesUnrelatedStableSlotOrder() {
         RtLightHierarchy.Data data = RtLightHierarchy.build(List.of(
                 new RtLightHierarchy.SectionInput(0, 8, 0, 0, light(1f, 1f)),
-                new RtLightHierarchy.SectionInput(9, 0, 0, 0, light(1f, 1f))), 0, 0, 0, () -> false);
+                new RtLightHierarchy.SectionInput(9, 0, 0, 0, light(1f, 1f))), List.of(), 0, 0, 0, () -> false);
 
         assertEquals(0, data.sectionFirstLights()[9]);
         assertEquals(1, data.sectionFirstLights()[0]);
@@ -85,8 +88,8 @@ final class RtLightHierarchyTest {
     void retainedGenerationCanBeTranslatedAcrossARebase() {
         List<RtLightHierarchy.SectionInput> sections = List.of(
                 new RtLightHierarchy.SectionInput(0, 3, 0, 0, light(1f, 1f)));
-        RtLightHierarchy.Data oldGeneration = RtLightHierarchy.build(sections, 16, 0, 0, () -> false);
-        RtLightHierarchy.Data rebuiltGeneration = RtLightHierarchy.build(sections, 32, 0, 0, () -> false);
+        RtLightHierarchy.Data oldGeneration = RtLightHierarchy.build(sections, List.of(), 16, 0, 0, () -> false);
+        RtLightHierarchy.Data rebuiltGeneration = RtLightHierarchy.build(sections, List.of(), 32, 0, 0, () -> false);
 
         float oldToCurrent = oldGeneration.rebaseX() - rebuiltGeneration.rebaseX();
         assertEquals(rebuiltGeneration.packedLights()[0],
@@ -96,12 +99,56 @@ final class RtLightHierarchyTest {
     }
 
     @Test
+    void listsTheSectionsWhoseLampsDiffer() {
+        float[] kept = light(1f, 1f);
+        List<RtLightHierarchy.SectionInput> before = List.of(
+                new RtLightHierarchy.SectionInput(0, 1, 2, 3, kept),
+                new RtLightHierarchy.SectionInput(1, 4, 0, 0, light(1f, 1f)),
+                new RtLightHierarchy.SectionInput(2, -5, 0, 0, light(1f, 1f)),
+                new RtLightHierarchy.SectionInput(3, 6, -4, -7, light(1f, 1f)));
+        List<RtLightHierarchy.SectionInput> after = List.of(
+                new RtLightHierarchy.SectionInput(0, 1, 2, 3, kept),
+                new RtLightHierarchy.SectionInput(9, 4, 0, 0, light(1f, 1f)), // the same lamps in another slot
+                new RtLightHierarchy.SectionInput(2, -5, 0, 0, light(1f, 2f)), // brighter
+                new RtLightHierarchy.SectionInput(3, 8, 0, 0, light(1f, 1f))); // new, and section 6 is gone
+
+        assertArrayEquals(new int[]{-5, 0, 0, 8, 0, 0, 6, -4, -7},
+                RtLightHierarchy.changedSections(before, after));
+        assertArrayEquals(new int[0], RtLightHierarchy.changedSections(after, after));
+        assertEquals(3 * 4, RtLightHierarchy.changedSections(List.of(), after).length);
+
+        // The build marks them in the grid, whatever origin the coordinates are counted from.
+        RtLightGrid.Data grid = RtLightHierarchy.build(after, before, 64, 0, 0, () -> false).grid();
+        int x = (4 * 16 - 64 - grid.originX()) / 16;
+        int row = (-grid.originZ() / 16 * grid.dimY() + -grid.originY() / 16) * grid.dimX();
+        assertTrue(grid.changed().get(row + x + 2), "two sections from the change at 8");
+        assertFalse(grid.changed().get(row + x), "three sections or more from every change");
+    }
+
+    @Test
+    void theHistoryWordNamesTheListItReplaces() {
+        RtLightGridManager.PublishedState empty = state(5L, 0, null);
+        RtLightGridManager.PublishedState first = state(127L, 3, empty);
+        RtLightGridManager.PublishedState second = state(130L, 4, first);
+        assertEquals(5, empty.historyWord());
+        assertEquals(127, first.historyWord(), "an empty list has no history to pass on");
+        assertEquals(2 | 127 << 8 | 0x8000, second.historyWord());
+        assertEquals(3, state(131L, 4, null).historyWord(), "no grid, no marks to go by");
+    }
+
+    private static RtLightGridManager.PublishedState state(long generation, int lights,
+                                                           RtLightGridManager.PublishedState replaces) {
+        return new RtLightGridManager.PublishedState(null, null, lights, 0f,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), replaces);
+    }
+
+    @Test
     void supersededBuildStopsCooperatively() {
         List<RtLightHierarchy.SectionInput> sections = List.of(
                 new RtLightHierarchy.SectionInput(0, 0, 0, 0, light(1f, 1f)));
 
         assertThrows(CancellationException.class,
-                () -> RtLightHierarchy.build(sections, 0, 0, 0, () -> true));
+                () -> RtLightHierarchy.build(sections, List.of(), 0, 0, 0, () -> true));
     }
 
     private static float[] light(float area, float radiance) {

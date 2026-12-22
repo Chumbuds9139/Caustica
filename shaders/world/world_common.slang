@@ -37,11 +37,15 @@ public struct WorldPushConstants {
     // Bits 0-7: debug view id. Bits 8-31: number of entity bindless texture descriptors (see
     // safeTextureSlot). Packed so the block stays at the 128 bytes every Vulkan device guarantees.
     public uint debugViewPacked;
-    public uint lightGeneration;         // low bits reject history after the emitter hierarchy changes
+    // Bits 0-6: the published light list. Bits 8-14: the one it replaced, if LIGHT_HISTORY_CARRIES is set.
+    public uint lightGeneration;
     // Bit 0: 0=RIS fallback, 1=ReSTIR read+shade (live UI toggle). Bits 8-31: number of records in the
     // material table (see safeMaterialId).
     public uint restirModePacked;
 };
+
+// The grid marks where lamps differ from the light list in bits 8-14 of WorldPushConstants.lightGeneration.
+public static const uint LIGHT_HISTORY_CARRIES = 0x8000u;
 
 public uint debugViewId(uint packed) {
     return packed & 0xFFu;
@@ -596,7 +600,10 @@ public struct LightAlias {
 };
 
 // Dense light grid cell entry. Empty coordinates have spanCount=0; populated section cells point into
-// an immutable list of weighted section light ranges built and published alongside this grid.
+// an immutable list of weighted section light ranges built and published alongside this grid. Bit 31 of
+// spanCount says that a lamp within two sections of the cell came, went or changed since the light list
+// before this one; findLightGridCell takes it off.
+public static const uint LIGHT_GRID_CELL_CHANGED = 0x80000000u;
 public struct LightGridCell {
     public uint spanOffset;
     public uint spanCount;
