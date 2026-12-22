@@ -35,7 +35,10 @@ public static const float RESTIR_MAX_M = 16.0;
 public static const float RESTIR_CURRENT_M_CAP = 4.0;
 public static const float RESTIR_TEMPORAL_M_CAP = 4.0;
 public static const float RESTIR_SPATIAL_M_CAP = 2.0;
-public static const float RESTIR_MAX_W = 16.0;
+// W is one over the chance of having picked this light, so it grows with the number of lights around: a lava
+// lake or a lit cave reaches hundreds. This only keeps the number finite. What stops fireflies is the
+// brightness limit below, applied to the light a sample brings and not to how rarely it is picked.
+public static const float RESTIR_MAX_W = 1.0e6;
 public static const float RESTIR_MIN_PHAT = 1.0e-4;
 // GGX alpha from which RIS carries a surface's specular reflection of block emitters. Exactly one of two
 // estimators may do it: RIS here, or the BSDF-sampled ray that hits the emitter and gathers its emission.
@@ -46,8 +49,8 @@ public static const float EMITTER_NEE_MIN_ALPHA = 0.08;
 // Minimum importance floor to avoid aggressive discard of emissive samples like Shroomlight
 // (prevents black spots / flicker from reservoirs dropping low-luma but valid emitters).
 public static const float RESTIR_PHAT_EMISSIVE_FLOOR = 5.0e-3;
+// Brightest reflected light one sample may bring, at an emitter scale of 1.
 public static const float RESTIR_MAX_SAMPLE_LUMINANCE = 16.0;
-public static const float RESTIR_MAX_WEIGHT_SUM = 4096.0; // MAX_M * MAX_W * MAX_SAMPLE_LUMINANCE
 public static const float RESTIR_JACOBIAN_MIN = 0.2;
 public static const float RESTIR_JACOBIAN_MAX = 5.0;
 // Default reservoir history age; the LIVE limit is the player's restir-max-age slider below, and
@@ -436,6 +439,11 @@ public void restirInvalidate(uint pixelIndex) {
     DevicePtr<PackedRestirReservoir>(pc.restirCurrentAddr)[pixelIndex] = record;
 }
 
+// The limit follows the block-light slider: a fixed one took away what the slider added.
+public float restirMaxSampleLuminance() {
+    return RESTIR_MAX_SAMPLE_LUMINANCE * max(worldPush.lightScales.x, 1.0);
+}
+
 public bool restirLoadCandidate(PackedRestirReservoir record, float3 expectedPreviousSurface,
                          float3 currentNormal, bool twoSided, float maxPositionDelta,
                          float minNormalDot, out Reservoir candidate) {
@@ -531,9 +539,8 @@ public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
         if (target <= 0.0 && luminance(source.le) < 0.01) return; // truly behind face and dim
         target = floorPhat;
     }
-    float safeTarget = min(target, RESTIR_MAX_SAMPLE_LUMINANCE);
-    float w = min(safeTarget * sourceW * acceptedM,
-            max(0.0, RESTIR_MAX_WEIGHT_SUM - dst.wSum));
+    // The source's W belongs to the source's place; here it may at most reach the brightness limit.
+    float w = min(target * sourceW, restirMaxSampleLuminance()) * acceptedM;
     if (!(w > 0.0)) return;
 
     dst.M = min(dst.M + acceptedM, RESTIR_MAX_M);
@@ -543,7 +550,7 @@ public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
         dst.lnrm = source.lnrm;
         dst.le = source.le;
         dst.area = source.area;
-        dst.phat = safeTarget;
+        dst.phat = target;
         dst.packedLe = source.packedLe;
         dst.age = min(source.age + 1u, restirMaxAge());
     }
@@ -627,12 +634,8 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     result.sourceNormal = n;
     result.restir = 1u;
     if (initial.W > 0.0 && initial.phat >= RESTIR_MIN_PHAT) {
-        float safeTarget = min(initial.phat, RESTIR_MAX_SAMPLE_LUMINANCE);
-        float safeW = min(initial.W, min(RESTIR_MAX_W,
-                RESTIR_MAX_SAMPLE_LUMINANCE / initial.phat));
-        result.phat = safeTarget;
-        result.W = safeW;
-        result.wSum = min(safeW * result.M * safeTarget, RESTIR_MAX_WEIGHT_SUM);
+        result.W = min(initial.W, min(RESTIR_MAX_W, restirMaxSampleLuminance() / initial.phat));
+        result.wSum = result.W * result.M * initial.phat;
     } else {
         result.W = 0.0;
         result.wSum = 0.0;
@@ -677,7 +680,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     float rawW = result.phat >= RESTIR_MIN_PHAT && result.M > 0.0
             ? result.wSum / (result.M * result.phat) : 0.0;
     float selectedLuminanceW = result.phat >= RESTIR_MIN_PHAT
-            ? RESTIR_MAX_SAMPLE_LUMINANCE / result.phat : 0.0;
+            ? restirMaxSampleLuminance() / result.phat : 0.0;
     result.W = rawW > 0.0 ? min(rawW, min(RESTIR_MAX_W, selectedLuminanceW)) : 0.0;
     result.sourcePos = hitPos;
     result.sourceNormal = n;
@@ -720,8 +723,9 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, flo
         // larger. Hue is preserved by scaling all channels together.
         float shadedLuminance = luminance(shaded);
         if (!(shadedLuminance >= 0.0)) return float3(0.0, 0.0, 0.0);
-        if (shadedLuminance > RESTIR_MAX_SAMPLE_LUMINANCE) {
-            shaded *= RESTIR_MAX_SAMPLE_LUMINANCE / shadedLuminance;
+        float maxLuminance = restirMaxSampleLuminance();
+        if (shadedLuminance > maxLuminance) {
+            shaded *= maxLuminance / shadedLuminance;
         }
     }
     return shaded;
@@ -766,8 +770,9 @@ public void shadeReservoirSplit(Reservoir s, float3 hitPos, float3 n, float3 v, 
             outSpec = float3(0.0, 0.0, 0.0);
             return;
         }
-        if (shadedLuminance > RESTIR_MAX_SAMPLE_LUMINANCE) {
-            float scale = RESTIR_MAX_SAMPLE_LUMINANCE / shadedLuminance;
+        float maxLuminance = restirMaxSampleLuminance();
+        if (shadedLuminance > maxLuminance) {
+            float scale = maxLuminance / shadedLuminance;
             outDiff *= scale;
             outSpec *= scale;
         }
