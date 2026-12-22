@@ -30,6 +30,8 @@
   Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
+- **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a
+  redstone torch glows at its own level, and copper torches and lanterns cast green light when held.
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
 - The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp
