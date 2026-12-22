@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
+import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
@@ -48,7 +49,10 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.MangroveRootsBlock;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.WaterloggedTransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
@@ -80,6 +84,8 @@ final class RtTerrainMesher {
      * border. A snow biome next to a rainy one is meshed at the same time and each keeps its own answer.
      */
     static final int TERRAIN_PRIM_RAIN_BIOME = 64;
+    /** This face also stands for the one vanilla draws on its back: see {@link RtCoplanarQuads}. */
+    static final int TERRAIN_PRIM_TWO_SIDED = 128;
 
     /** Sprite classification for the two portal blocks. */
     private static final int PORTAL_NONE = 0;
@@ -146,6 +152,7 @@ final class RtTerrainMesher {
             float minFill = CausticaConfig.Rt.Lights.MIN_FILL_RATIO.value();
             collectLights(collected, mesh.opaque, materials, minFill);
             collectLights(collected, mesh.cutout, materials, minFill);
+            collectLights(collected, mesh.backs, materials, minFill);
             RtLightCollector.appendInvisibleLights(collected, mesh.invisibleLights);
             if (!collected.isEmpty()) {
                 lights = collected.toFloatArray();
@@ -286,6 +293,7 @@ final class RtTerrainMesher {
                     }
                     capture.state = state;
                     capture.pos = m;
+                    capture.holedKind = QuadCapture.holedKind(state.getBlock());
                     if (region instanceof RtSectionSnapshots.Region snapshot) {
                         capture.rainExposed = snapshot.isRainExposed(m);
                         capture.rainBiome = snapshot.isLiquidRainColumn(m);
@@ -378,6 +386,8 @@ final class RtTerrainMesher {
         Geom cutout;
         Geom translucent;
         Geom water;
+        /** Glowing faces left out of the geometry (RtCoplanarQuads): the lamp list still needs their side. */
+        Geom backs;
         private final Geom[] buckets = new Geom[RtAccel.TERRAIN_BUCKETS];
         // Light blocks in this section (RtLightCollector.packInvisibleLight). They add lights, not
         // geometry, so isEmpty ignores them: a section with nothing else to draw is still skipped.
@@ -411,6 +421,10 @@ final class RtTerrainMesher {
             return water != null ? water : (water = new Geom(WATER_TRI_CAP));
         }
 
+        Geom backs() {
+            return backs != null ? backs : (backs = new Geom(0));
+        }
+
         private static Geom geomOrEmpty(Geom geom) {
             return geom != null ? geom : EMPTY_GEOM;
         }
@@ -428,6 +442,7 @@ final class RtTerrainMesher {
             resetGeom(cutout);
             resetGeom(translucent);
             resetGeom(water);
+            resetGeom(backs);
             invisibleLights.clear();
         }
 
@@ -530,19 +545,16 @@ final class RtTerrainMesher {
         private final BlockPos.MutableBlockPos cullPos = new BlockPos.MutableBlockPos();
         private final java.util.function.Predicate<Direction> cullTest = this::isCulled;
 
-        // Coplanar-resolution: vanilla emits coincident quads that tie on depth in the BVH and flicker —
-        // a block face's opaque base + its tinted cutout overlay (grass/snowy sides), and a cross model's
-        // two-sided faces. put() buffers a block's quads here; flushBlock() (called per block) nudges all
-        // but the first member of each coincident group outward along its own normal so each lands on its
-        // own plane (base stays, overlay moves in front so its cutout reveals the base; cross back-face
-        // separates from the front). Pooled — reset each block, never reallocated steady-state.
-        private static final float OFFSET = 2.0e-4f;         // outward nudge (blocks) to break coplanar depth ties
+        /** What {@link #holedKind} says about the current block. */
+        Class<?> holedKind;
+
+        // Coplanar resolution: putFabric() buffers a block's quads here, flushBlock() (called per block)
+        // sorts out the ones that share a place (RtCoplanarQuads) and emits them. Pooled — reset each
+        // block, never reallocated steady-state.
         private static final float TRANSLUCENT_INSET = 2.0e-4f; // inward recess (blocks) for glass/ice vs coplanar neighbours
-        private static final float COINCIDENT_EPS = 1.0e-4f; // verts this close are "the same" point
         private static final int RESOLVE_CAP = 128;          // skip the O(n^2) resolve for pathological blocks
         private final List<PendingQuad> pending = new ArrayList<>(8);
         private int pendingCount;
-        private int[] gidScratch = new int[0];
         float lampGain; // RtLightCollector.lampGain of the current block, 0 when it is not a lamp
 
         /** Light the buffered quads of the current block give off (RtLightCollector.quadPower). */
@@ -584,6 +596,8 @@ final class RtTerrainMesher {
             q.rainExposed = rainExposed;
             q.rainBiome = rainBiome;
             q.rainShelterDistance = rainShelterDistance;
+            q.twoSided = holedKind != null;
+            q.lightOnly = false;
 
             ChunkSectionLayer layer = quad.chunkLayer();
             q.cutout = layer != ChunkSectionLayer.SOLID;
@@ -617,30 +631,31 @@ final class RtTerrainMesher {
             q.emission = quad.emissive() ? 1f : (state != null ? state.getLightEmission() / 15f : 0f);
             TextureAtlasSprite sprite = spriteFinder.find(quad);
             q.sprite = sprite;
+            q.texture = sprite;
             q.materialId = materials.resolve(sprite, state, q.translucent);
             // Portal blocks never take the translucent/glass path: the nether portal is a self-lit
             // animated swirl and the end portal shows the overworld's starfield over a black void,
             // both shaded by dedicated branches in world.rchit. Force them into the SOLID bucket
             // and tag their prims; the nether portal resolves through the emitting variant so it
             // also becomes a RIS light.
-            q.portal = portalKind(sprite);
+            q.kind = portalKind(sprite);
             // Belt-and-braces: tag by the block state too, so a resource pack that retextures the
             // portal blocks (or a version whose end-portal model uses a different sprite) still gets
             // the dedicated portal shading instead of a flat texture.
-            if (q.portal == PORTAL_NONE && state != null) {
+            if (q.kind == PORTAL_NONE && state != null) {
                 if (state.is(Blocks.END_PORTAL)) {
-                    q.portal = PORTAL_END;
+                    q.kind = PORTAL_END;
                 } else if (state.is(Blocks.NETHER_PORTAL)) {
-                    q.portal = PORTAL_NETHER;
+                    q.kind = PORTAL_NETHER;
                 }
             }
-            if (q.portal != PORTAL_NONE) {
+            if (q.kind != PORTAL_NONE) {
                 q.translucent = false;
                 q.cutout = false;
                 // Vanilla's portal block emits light level 11; that rides the normal.w lane into the
                 // RIS light collection (the portal's own shading ignores it and emits from the swirl).
-                q.emission = q.portal == PORTAL_NETHER ? 11f / 15f : 0.0f;
-                q.materialId = q.portal == PORTAL_NETHER
+                q.emission = q.kind == PORTAL_NETHER ? 11f / 15f : 0.0f;
+                q.materialId = q.kind == PORTAL_NETHER
                         ? materials.resolve(sprite, RtMaterials.Profile.DEFAULT, false, true)
                         : materials.resolve(sprite, RtMaterials.Profile.DEFAULT, false, false);
             }
@@ -661,13 +676,31 @@ final class RtTerrainMesher {
             return PORTAL_NONE;
         }
 
-        /** Fabric's cull predicate returns true when the nominal face should be discarded. */
+        /** The kind of full block with holes whose faces vanilla keeps where two of them touch, or null. */
+        static Class<?> holedKind(Block block) {
+            return block instanceof LeavesBlock ? LeavesBlock.class
+                    : block instanceof MangroveRootsBlock ? MangroveRootsBlock.class
+                    // Copper grates: vanilla drops the faces between two alike, not between two stages of rust.
+                    : block instanceof WaterloggedTransparentBlock ? WaterloggedTransparentBlock.class : null;
+        }
+
+        /**
+         * Fabric's cull predicate returns true when the nominal face should be discarded.
+         *
+         * <p>Between two blocks of leaves vanilla keeps both faces, each seen from its own side only. A ray
+         * meets both: it saw one picture through the holes of the other (a mirror image, so a crown came
+         * out a third denser than it is drawn) and which of two texels in the same place it stopped at was
+         * up to the traversal, as between the plain and the flowering leaves of an azalea tree. One face is
+         * enough for both sides; the block on the far side of a west, down or north face draws it.
+         */
         private boolean isCulled(Direction direction) {
             if (direction == null) {
                 return false;
             }
             BlockState neighbor = view.getBlockState(cullPos.setWithOffset(pos, direction));
-            return !Block.shouldRenderFace(state, neighbor, direction);
+            return !Block.shouldRenderFace(state, neighbor, direction)
+                    || holedKind != null && direction.getAxisDirection() == Direction.AxisDirection.NEGATIVE
+                            && holedKind.isInstance(neighbor.getBlock());
         }
 
         /** Acquire a pooled PendingQuad for the current block (grown on demand, count reset by flushBlock). */
@@ -690,90 +723,15 @@ final class RtTerrainMesher {
                 return;
             }
             if (n >= 2 && n <= RESOLVE_CAP) {
-                resolveCoplanar(n);
+                RtCoplanarQuads.resolve(pending, n);
             }
             for (int i = 0; i < n; i++) {
-                emit(pending.get(i));
+                PendingQuad q = pending.get(i);
+                if (!q.lightOnly || q.emission > 0.0f) {
+                    emit(q);
+                }
             }
             pendingCount = 0;
-        }
-
-        /**
-         * Union coincident quads (same 4 corners, any winding) into groups, then within each group keep the
-         * first member (the opaque/untinted base if present) in place and push the rest outward along their
-         * own normals by {@link #OFFSET} × rank. Same-normal layers (grass base/overlay) fan out along one
-         * direction; opposite-normal pairs (cross faces) separate because each moves along its own normal.
-         */
-        private void resolveCoplanar(int n) {
-            int[] gid = gidScratch.length >= n ? gidScratch : (gidScratch = new int[n]);
-            for (int i = 0; i < n; i++) {
-                gid[i] = -1;
-            }
-            for (int i = 0; i < n; i++) {
-                if (gid[i] != -1) {
-                    continue;
-                }
-                gid[i] = i;
-                for (int j = i + 1; j < n; j++) {
-                    if (gid[j] == -1 && coincident(pending.get(i), pending.get(j))) {
-                        gid[j] = i;
-                    }
-                }
-            }
-            for (int r = 0; r < n; r++) {
-                if (gid[r] != r) {
-                    continue; // not a group representative
-                }
-                int rank = 0;
-                // Pass 1: bases (opaque + untinted) — the first stays put (rank 0), so the overlay lands in
-                // front of it. Pass 2: overlays (cutout or tinted) — always pushed outward.
-                for (int k = 0; k < n; k++) {
-                    PendingQuad q = pending.get(k);
-                    if (gid[k] == r && !(q.cutout || q.tinted)) {
-                        if (rank > 0) {
-                            offset(q, OFFSET * rank);
-                        }
-                        rank++;
-                    }
-                }
-                for (int k = 0; k < n; k++) {
-                    PendingQuad q = pending.get(k);
-                    if (gid[k] == r && (q.cutout || q.tinted)) {
-                        if (rank > 0) {
-                            offset(q, OFFSET * rank);
-                        }
-                        rank++;
-                    }
-                }
-            }
-        }
-
-        /** True if every corner of {@code a} coincides with a corner of {@code b} (same quad, any winding). */
-        private static boolean coincident(PendingQuad a, PendingQuad b) {
-            for (int k = 0; k < 4; k++) {
-                boolean found = false;
-                for (int m = 0; m < 4; m++) {
-                    if (Math.abs(a.x[k] - b.x[m]) < COINCIDENT_EPS
-                            && Math.abs(a.y[k] - b.y[m]) < COINCIDENT_EPS
-                            && Math.abs(a.z[k] - b.z[m]) < COINCIDENT_EPS) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        /** Shift all four of a quad's corners by {@code d} along its (outward) normal. */
-        private static void offset(PendingQuad q, float d) {
-            for (int v = 0; v < 4; v++) {
-                q.x[v] += q.nx * d;
-                q.y[v] += q.ny * d;
-                q.z[v] += q.nz * d;
-            }
         }
 
         /** Emit one resolved quad into its section bucket (2 triangles, corner UVs, per-prim records). */
@@ -783,9 +741,10 @@ final class RtTerrainMesher {
             // (slabs / stairs) — which lands exactly coplanar with that neighbour's face and z-fights. A tiny
             // inward inset makes the glass resolve consistently behind the neighbour's surface.
             if (q.translucent) {
-                offset(q, -TRANSLUCENT_INSET);
+                q.push(-TRANSLUCENT_INSET);
             }
-            Geom g = q.translucent ? cur.translucent() : (q.cutout ? cur.cutout() : cur.opaque());
+            Geom g = q.lightOnly ? cur.backs()
+                    : q.translucent ? cur.translucent() : (q.cutout ? cur.cutout() : cur.opaque());
             int base = g.verts.size() / 3;
             for (int k = 0; k < 4; k++) {
                 g.verts.add(q.x[k]);
@@ -815,8 +774,8 @@ final class RtTerrainMesher {
                 prim.add(q.tb);
                 prim.add(0f);
                 prim.add(Float.intBitsToFloat(q.materialId)); // TerrainPrim.materialId uint bits
-                int flags = q.portal == PORTAL_NETHER ? TERRAIN_PRIM_PORTAL_NETHER
-                        : q.portal == PORTAL_END ? TERRAIN_PRIM_PORTAL_END : 0;
+                int flags = q.kind == PORTAL_NETHER ? TERRAIN_PRIM_PORTAL_NETHER
+                        : q.kind == PORTAL_END ? TERRAIN_PRIM_PORTAL_END : 0;
                 if (q.rainExposed) {
                     flags |= TERRAIN_PRIM_RAIN_EXPOSED;
                 }
@@ -828,6 +787,9 @@ final class RtTerrainMesher {
                 }
                 if (q.translucent) {
                     flags |= TERRAIN_PRIM_TRANSLUCENT;
+                }
+                if (q.twoSided) {
+                    flags |= TERRAIN_PRIM_TWO_SIDED;
                 }
                 prim.add(Float.intBitsToFloat(flags)); // flags: portals, rain exposure, and surface class
                 prim.add(q.rainShelterDistance); // aux0: block-space distance to a rain-exposed surface
@@ -883,19 +845,10 @@ final class RtTerrainMesher {
     }
 
     /** One block's buffered quad, awaiting coplanar resolution before it is emitted into a section bucket. */
-    private static final class PendingQuad {
-        final float[] x = new float[4], y = new float[4], z = new float[4];
-        final long[] uv = new long[4];
-        float nx, ny, nz;
-        boolean cutout; // non-SOLID render layer (alpha-tested) — also an overlay candidate
-        boolean translucent; // TRANSLUCENT layer (stained glass / ice): colored-transmission dielectric
-        boolean tinted; // tintIndex >= 0 — the tinted member of a base+overlay pair
-        int portal; // PORTAL_NONE / PORTAL_NETHER / PORTAL_END — tagged by putFabric, stamped into flags
+    private static final class PendingQuad extends RtCoplanarQuads.Quad {
         boolean rainExposed;
         boolean rainBiome;
         float rainShelterDistance;
-        float tr, tg, tb, emission;
-        int materialId;
         TextureAtlasSprite sprite;
     }
 
