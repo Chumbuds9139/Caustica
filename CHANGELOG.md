@@ -25,9 +25,19 @@
 - **Polished slabs, stairs and walls are as glossy as their blocks.** Those of quartz, smooth stone, the
   polished stones (granite, diorite, andesite, deepslate, blackstone, calcite) and prismarine now get the
   full block's smooth surface, so a polished floor and its steps match.
+- **PBR Neutral, ACES, Linear and Psychov tonemapping are brighter.** They were shown without the sRGB
+  encoding the screen expects, so they came out far too dark. If you raised Tonemap Gamma to make up for
+  it, set it back to 1.00. AgX (the default) and Filmic look the same as before.
+- **Smooth gradients no longer show bands.** Sky, fog and dark caves are dithered before they are rounded
+  to 8 bits.
 
 ### Fixes
 
+- **Lamps no longer light glossy surfaces twice.** The reflection of a lamp, torch or lava on metal was
+  twice as bright as it should be, and on other blocks it was too strong as well (more so the smoother the
+  block). Those highlights are now dimmer and less noisy.
+- **SHaRC light no longer depends on whether a lamp is on screen.** With SHaRC on, bounced light got
+  brighter while you looked at the lamp that causes it, or while you had night vision.
 - **Beacon beams and end gateways show in the ray-traced world.** Neither was drawn before, because both
   render off screen in vanilla. Beams glow at full brightness, as in vanilla, and end gateways show the
   end portal's starfield.
