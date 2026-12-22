@@ -176,6 +176,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
             RtComposite.probeNoSunMap = false;
+            RtComposite.probeInlineShadows = false;
             RtAccel.probeTerrainOnly = false;
             RtAccel.probeSolidCutouts = false;
         };
@@ -204,6 +205,11 @@ public final class RtPerfSweep {
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_SUN_RAY));
         tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
+        // Not a probe: the same rays and the same picture, traced another way. If this is cheaper it becomes the default.
+        if (!ser) {
+            tests.add(new Variant("shadow rays traced inside the main shader", false,
+                    () -> RtComposite.probeInlineShadows = true));
+        }
         if (fog) {
             // What the sun map saves (shown as time added), for bounced light alone and then for the fog as well,
             // whose rays cost 5.1 ms on 2026-12-22. The second row also saves the time the map itself takes.

@@ -328,6 +328,11 @@ public final class RtComposite {
     static volatile int perfProbes;
     /** F8: no sun map, so the fog and bounced light fire shadow rays toward the sun again. Same picture, noisier fog. */
     static volatile boolean probeNoSunMap;
+    /**
+     * F8: the indirect pass follows the shadow rays nearly every pixel fires in its own shader (world_inline.rgen)
+     * instead of through the shader table. Same picture; which of the two is faster only the player's GPU can tell.
+     */
+    static volatile boolean probeInlineShadows;
     // The sky cache's buffer: world_common.slang's SKY_CACHE_W x SKY_CACHE_H float4 texels.
     private static final long SKY_CACHE_BYTES = 256L * 128L * 16L;
     // The sun map's: sunmap.slang's SUN_MAP_LEVELS grids of SUN_MAP_SIZE x SUN_MAP_SIZE sunrays, two uints each.
@@ -664,6 +669,8 @@ public final class RtComposite {
     // With Shader Execution Reordering on, the world pipeline carries a third raygen: the indirect pass
     // built without it, run while RtSerGuard holds the reorder back (-1 when there is no such raygen).
     private int plainIndirectRaygen = -1;
+    /** The raygen {@link #probeInlineShadows} switches to, or -1 when thread reordering is on and there is none. */
+    private int inlineShadowRaygen = -1;
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -1363,7 +1370,8 @@ public final class RtComposite {
         String[] raygens = RtDeviceBringup.serEnabled()
                 ? new String[]{RtDeviceBringup.worldPrimaryRaygenShader(), RtDeviceBringup.worldRaygenShader(),
                         RtDeviceBringup.worldPlainRaygenShader()}
-                : new String[]{RtDeviceBringup.worldPrimaryRaygenShader(), RtDeviceBringup.worldRaygenShader()};
+                : new String[]{RtDeviceBringup.worldPrimaryRaygenShader(), RtDeviceBringup.worldRaygenShader(),
+                        "world_inline.rgen.spv"};
         return new RtPipeline.Spec(raygens,
                 new String[]{"world.rmiss.spv", "world_guide.rmiss.spv"},
                 "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv", "world_entity.rahit.spv",
@@ -1395,7 +1403,8 @@ public final class RtComposite {
                 cloudNoise = new RtCloudNoiseTextures(ctx);
             }
             cloudNoise.bind(worldPipeline);
-            plainIndirectRaygen = spec.rgen().size() > 2 ? 2 : -1;
+            plainIndirectRaygen = RtDeviceBringup.serEnabled() ? 2 : -1;
+            inlineShadowRaygen = RtDeviceBringup.serEnabled() ? -1 : 2;
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
@@ -2340,7 +2349,8 @@ public final class RtComposite {
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             // While the reorder is held back the indirect pass runs the raygen built without it, so a
             // hold keeps the reordering module itself off the GPU, not only its hit-object calls.
-            int indirectRaygen = plainIndirectRaygen >= 0 && RtSerGuard.holding() ? plainIndirectRaygen : 1;
+            int indirectRaygen = plainIndirectRaygen >= 0 && RtSerGuard.holding() ? plainIndirectRaygen
+                    : probeInlineShadows && inlineShadowRaygen >= 0 ? inlineShadowRaygen : 1;
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
                 active.trace(cmd, renderW, renderH, pushConstants, indirectRaygen);

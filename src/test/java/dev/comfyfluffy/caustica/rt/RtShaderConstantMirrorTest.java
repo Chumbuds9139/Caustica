@@ -238,7 +238,7 @@ final class RtShaderConstantMirrorTest {
     /** Every data-derived material id and bindless slot in the hit shaders goes through its clamp. */
     @Test
     void dataDerivedIndicesAreBounded() throws IOException {
-        for (String shader : new String[] {"world.rchit.slang", "world.rahit.slang"}) {
+        for (String shader : new String[] {"world.rchit.slang", "alpha.slang"}) {
             String source = Files.readString(SLANG.resolveSibling(shader));
             java.util.regex.Matcher tex = java.util.regex.Pattern
                     .compile("entityAlbedoTex\\[NonUniformResourceIndex\\(([^\\]]*)\\]").matcher(source);

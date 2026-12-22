@@ -102,11 +102,14 @@ final class RtViewmodelRayTracingTest {
     @Test
     void shadowRaysFromAViewmodelSurfaceSwapTheirCullMask() throws IOException {
         String trace = Files.readString(TRACE);
-        String visibility = slice(trace, "public VisibilityResult visibility(float3 origin, float3 dir, float tmax)",
-                "\n}\n");
-        assertTrue(visibility.contains("PAYLOAD_VIEWMODEL"),
-                "visibility() must key off the payload's viewmodel flag, not off a caller-threaded parameter");
-        assertTrue(visibility.contains("CULL_VIEWMODEL_SHADOW") && visibility.contains("gv_secondaryCull"),
+        String mask = slice(trace, "uint shadowCullMask()", "\n}\n");
+        assertTrue(mask.contains("PAYLOAD_VIEWMODEL"),
+                "the mask must key off the payload's viewmodel flag, not off a caller-threaded parameter");
+        for (String caller : new String[] {"visibility", "frequentVisibility"}) {
+            assertTrue(slice(trace, "public VisibilityResult " + caller + "(float3 origin, float3 dir, float tmax)",
+                    "\n}\n").contains("shadowCullMask()"), caller + "() must trace with the surface's own mask");
+        }
+        assertTrue(mask.contains("CULL_VIEWMODEL_SHADOW") && mask.contains("gv_secondaryCull"),
                 "a viewmodel surface swaps to the player-free mask; everything else keeps the ordinary one "
                         + "(CULL_SECONDARY, or CULL_SECONDARY_FAR on a deep diffuse bounce)");
         // The shadow trace must not clobber the surface it is shading, or the swap would only survive the
@@ -366,6 +369,7 @@ final class RtViewmodelRayTracingTest {
         assertTrue(pipeline.contains("? (h >= RtAccel.SBT_ENTITY_OFFSET ? entityAhitStage : ahitStage)"),
                 "entity any-hit variant must serve exactly the entity records");
         String rahit = Files.readString(WORLD_RCHIT.resolveSibling("world.rahit.slang"));
-        assertTrue(rahit.contains("#if !defined(CAUSTICA_AHIT_ENTITY)") && rahit.contains("#if defined(CAUSTICA_AHIT_ENTITY)"));
+        assertTrue(rahit.contains("#if defined(CAUSTICA_AHIT_ENTITY)\n    RayAnswer answer = atEntity(pc, hit);\n#else"),
+                "each any-hit variant must keep only the kinds of triangle its records reach");
     }
 }

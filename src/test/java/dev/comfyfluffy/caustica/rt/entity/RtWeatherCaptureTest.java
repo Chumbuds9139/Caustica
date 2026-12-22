@@ -252,7 +252,7 @@ final class RtWeatherCaptureTest {
     /**
      * For particles and weather, zero coverage must mean invisible — not opaque.
      *
-     * <p>{@code world.rahit} used to read the aux0 coverage lane as {@code aux0 == 0 ? 1.0 : aux0} for
+     * <p>The any-hit shader (now {@code alpha.slang}) used to read the aux0 coverage lane as {@code aux0 == 0 ? 1.0 : aux0} for
      * every kind of geometry. That is right for model geometry, whose alpha byte comes from a vertex
      * colour some submit paths use 0 in as a "no tint" sentinel, but wrong for particles and weather,
      * whose alpha is vanilla's own blend weight and genuinely means transparency.
@@ -327,7 +327,7 @@ final class RtWeatherCaptureTest {
         assertTrue(src.contains("MIN_VISIBLE_ALPHA = 0.1f"),
                 "the cull threshold must match the shader's alpha cutoff");
         assertTrue(rahit.contains("ENTITY_ALPHA_CUTOFF = 0.1"),
-                "world.rahit's cutoff moved: MIN_VISIBLE_ALPHA has to follow it");
+                "the shader's cutoff moved: MIN_VISIBLE_ALPHA has to follow it");
         assertTrue(src.contains("alpha < MIN_VISIBLE_ALPHA"),
                 "columns below the cutoff must be skipped before they reach the BLAS");
         assertFalse(src.contains("if (alpha <= 0.0f) {"),
@@ -403,8 +403,9 @@ final class RtWeatherCaptureTest {
                 "raygen must not branch on the snow tag at all: snow simply skips the droplet path");
     }
 
+    /** What the any-hit shader does with a texel: the module it shares with the shadow rays a raygen traces itself. */
     private static Path anyHitShader() {
-        return repoRoot().resolve("shaders/world/world.rahit.slang");
+        return repoRoot().resolve("shaders/world/alpha.slang");
     }
 
     /**
