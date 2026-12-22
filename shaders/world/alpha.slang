@@ -25,6 +25,7 @@ public struct RayCandidate {
     public float3 origin;
     public float3 dir;
     public bool shadow;   // asks how much light gets through, not what the ray sees
+    public bool light;    // stands for light: shadow rays and the rays of the sun map
     public uint tag;      // hitFaultTag, for an index the tables refuse
 
     float3 corners() {
@@ -347,6 +348,14 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
     float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
     if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a < ALPHA_CUTOFF) {
         return rayGoesOn();
+    }
+    ConstPtr<TerrainPrim> prims = ConstPtr<TerrainPrim>(sec.primAddr);
+    uint flags = prims[tri].flags;
+    if ((flags & (TERRAIN_PRIM_LIGHT_PASSES | TERRAIN_PRIM_ONE_SIDED)) != 0u) {
+        if (hit.light ? (flags & TERRAIN_PRIM_LIGHT_PASSES) != 0u
+                : (flags & TERRAIN_PRIM_ONE_SIDED) != 0u && dot(hit.dir, prims[tri].normal.xyz) > 0.0) {
+            return rayGoesOn();
+        }
     }
     return rayStops();
 }

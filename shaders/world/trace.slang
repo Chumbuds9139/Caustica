@@ -354,6 +354,7 @@ VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
         hit.origin = ray.Origin;
         hit.dir = ray.Direction;
         hit.shadow = true;
+        hit.light = true;
         hit.tag = hitFaultTag(hit.instance, hit.geometry, 0u);
         RayAnswer answer = atTriangle(pc, hit);
         if (answer.tints) {

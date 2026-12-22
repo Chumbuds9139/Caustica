@@ -15,10 +15,10 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
  *
  * <p><b>One rectangle light per emissive quad.</b> {@code emit()}/{@code emitQuad()} always write a quad
  * as two lockstep triangles (0,1,2)(0,2,3) over 4 consecutive verts with prim/cornerUv records in step,
- * so quad {@code k} is triangles {@code 2k, 2k+1} and its corners are verts {@code 4k..4k+3}. Unlike the
- * old branch's disc, the light is the emissive footprint's <b>bounding rectangle</b> (half-axes in the
- * record): it doesn't overshoot the emitter shape, and its (s,t) parameterization <i>is</i> the affine
- * sprite-local UV map that the S3 exact-Le fetch needs.
+ * so quad {@code k} is triangles {@code 2k, 2k+1} and its corners are verts {@code 4k..4k+3}. The light is a
+ * rectangle inside the glowing part of the quad (half-axes in the record), placed where most of its light
+ * comes from: see {@link Footprint}. Its (s,t) parameterization <i>is</i> the affine sprite-local UV map
+ * that the S3 exact-Le fetch needs.
  *
  * <p><b>Radiance matches the closest-hit.</b> Per-texel shaded emission is {@code albedo * mask *
  * emissionStrength}, where the mask source (LabPBR {@code _s} blue channel / heuristic mask x block
@@ -26,9 +26,8 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
  * {@code emissionStrength} is {@link RtMaterialDesc#emissionStrength()} — the material-compile-time
  * baseline times any resource-pack multiplier, the single strength knob shared with the shader. The
  * per-material {@link RtEmissionGrid} was premultiplied from the same canonical decode. The light's
- * radiance is the mean over its bounding rectangle (dark texels included — a uniform-rectangle
- * approximation), so total power equals the quad's true emissive integral: the rectangle contains every
- * emissive sample, hence {@code Le_rect * rectArea == quadArea * mean(albedo*mask)}.
+ * radiance is even over its rectangle and such that its power equals the quad's true emissive integral:
+ * {@code Le_rect * rectArea == quadArea * mean(albedo*mask)}.
  *
  * <p><b>Membership.</b> An in-buffer quad gets {@code TerrainPrim.flags} bit 0 set on both triangles, so
  * the raygen can gate its direct-hit emission term (S1). Emitters too weak or too sparse (fill-ratio
@@ -59,7 +58,7 @@ final class RtLightCollector {
      */
     private static final float LE_LUM_EPS = 0.005f;
 
-    /** Samples per axis over the quad's (a,b) parameter square; matches the emission grid resolution. */
+    /** Least samples per axis over the quad's (a,b) parameter square; matches the emission grid resolution. */
     private static final int SCAN = RtEmissionGrid.SIZE;
 
     /**
@@ -90,6 +89,11 @@ final class RtLightCollector {
     private static final int PRIM_FLAGS_LANE = 9;
     /** Spare terrain lane: the mesher leaves {@link #lampGain} here (0 = none) and the collector clears it. */
     private static final int PRIM_GAIN_LANE = 11;
+    /**
+     * In that lane: a glowing face to look at that is no lamp. Marked as a listed one, so that a bounce ray
+     * that happens to meet it does not bring its light either.
+     */
+    static final float GAIN_SEEN_ONLY = -1.0f;
 
     /**
      * Least light a level-15 block casts, in luminance x area seen from an average direction, at a block
@@ -132,29 +136,129 @@ final class RtLightCollector {
         float fx = x[3] - x[0], fy = y[3] - y[0], fz = z[3] - z[0];
         float cx = ey * fz - ez * fy, cy = ez * fx - ex * fz, cz = ex * fy - ey * fx;
         float area = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
-        // Without a sprite the texture is read by position, as in collectBucket.
-        float su0 = sprite != null ? sprite.getU0() : 0.0f, sv0 = sprite != null ? sprite.getV0() : 0.0f;
-        float du = sprite != null ? sprite.getU1() - su0 : 1.0f, dv = sprite != null ? sprite.getV1() - sv0 : 1.0f;
-        float invDu = Math.abs(du) > 1.0e-12f ? 1.0f / du : 0.0f;
-        float invDv = Math.abs(dv) > 1.0e-12f ? 1.0f / dv : 0.0f;
-        float sum = 0.0f;
-        for (int sb = 0; sb < SCAN; sb++) {
-            for (int sa = 0; sa < SCAN; sa++) {
-                float a = (sa + 0.5f) / SCAN, b = (sb + 0.5f) / SCAN;
-                if (grid == null) {
-                    sum += 0.2126f * tintR + 0.7152f * tintG + 0.0722f * tintB;
-                    continue;
+        Footprint glow = new Footprint();
+        glow.scan(u, v, sprite, grid);
+        float factor = source == RtMaterialDesc.EmissionSource.LAB_PBR ? 1.0f : stateEmission;
+        return luminance(glow.r * tintR, glow.g * tintG, glow.b * tintB)
+                * factor * RtMaterialRegistry.EMISSIVE_STRENGTH * area * 0.25f;
+    }
+
+    /**
+     * Where on its quad a texture glows, and how much. (a, b) in 0..1 run along the quad's edges 0-1 and 0-3.
+     *
+     * <p>The rectangle that stands for the glow has the centre and the spread of the light: a torch glows in the
+     * top two rows of its texture, and a lamp that covered every texel with a trace of glow had it shine from
+     * the middle of the stick, an eighth of a block too low, with its foot in the floor it lights.
+     */
+    private static final class Footprint {
+        /** Below this share of the glowing texels' extent the rectangle is worth tightening. */
+        private static final float SPREAD_OUT = 0.8f;
+
+        private final float[] u = new float[4], v = new float[4]; // local to the sprite
+        /** Mean over the whole quad of albedo x mask. */
+        float r, g, b;
+        /** Extent of all glowing texels as a share of the quad, and how much of that extent glows. */
+        float extent, fill;
+        /** The rectangle. */
+        float aLo, aHi, bLo, bHi;
+
+        /** False when nothing glows. Without a grid all of the quad glows white; a null sprite is read by position. */
+        boolean scan(float[] atlasU, float[] atlasV, TextureAtlasSprite sprite, RtEmissionGrid grid) {
+            if (grid == null) {
+                r = g = b = extent = fill = aHi = bHi = 1.0f;
+                aLo = bLo = 0.0f;
+                return true;
+            }
+            if (sprite != null) {
+                localize(atlasU, sprite.getU0(), sprite.getU1(), u);
+                localize(atlasV, sprite.getV0(), sprite.getV1(), v);
+            } else { // fluids: approximate in place, exact in colour, and lava glows nearly evenly
+                u[0] = u[3] = v[0] = v[1] = 0.0f;
+                u[1] = u[2] = v[2] = v[3] = 1.0f;
+            }
+            int na = samples(Math.max(Math.abs(u[1] - u[0]), Math.abs(v[1] - v[0])));
+            int nb = samples(Math.max(Math.abs(u[3] - u[0]), Math.abs(v[3] - v[0])));
+            double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+            double all = 0.0, atA = 0.0, atB = 0.0, atAA = 0.0, atBB = 0.0; // luminance and its moments
+            int glowing = 0;
+            int aMin = na, aMax = -1, bMin = nb, bMax = -1;
+            for (int sb = 0; sb < nb; sb++) {
+                float q = (sb + 0.5f) / nb;
+                for (int sa = 0; sa < na; sa++) {
+                    float p = (sa + 0.5f) / na;
+                    int cx = RtEmissionGrid.cellIndex(bilinear(p, q, u));
+                    int cy = RtEmissionGrid.cellIndex(bilinear(p, q, v));
+                    float cr = grid.r(cx, cy), cg = grid.g(cx, cy), cb = grid.b(cx, cy);
+                    sumR += cr;
+                    sumG += cg;
+                    sumB += cb;
+                    double light = luminance(cr, cg, cb);
+                    all += light;
+                    atA += light * p;
+                    atB += light * q;
+                    atAA += light * p * p;
+                    atBB += light * q * q;
+                    if (grid.weight(cx, cy) > WEIGHT_EPS) {
+                        glowing++;
+                        aMin = Math.min(aMin, sa);
+                        aMax = Math.max(aMax, sa);
+                        bMin = Math.min(bMin, sb);
+                        bMax = Math.max(bMax, sb);
+                    }
                 }
-                int gx = RtEmissionGrid.cellIndex(sprite == null ? a
-                        : localU(a, b, u[0], u[1], u[2], u[3], su0, invDu));
-                int gy = RtEmissionGrid.cellIndex(sprite == null ? b
-                        : localU(a, b, v[0], v[1], v[2], v[3], sv0, invDv));
-                sum += 0.2126f * grid.r(gx, gy) * tintR + 0.7152f * grid.g(gx, gy) * tintG
-                        + 0.0722f * grid.b(gx, gy) * tintB;
+            }
+            float scale = 1.0f / (na * nb);
+            r = (float) sumR * scale;
+            g = (float) sumG * scale;
+            b = (float) sumB * scale;
+            if (glowing == 0 || !(all > 0.0)) {
+                return false;
+            }
+            aLo = aMin / (float) na;
+            aHi = (aMax + 1) / (float) na;
+            bLo = bMin / (float) nb;
+            bHi = (bMax + 1) / (float) nb;
+            extent = (aHi - aLo) * (bHi - bLo);
+            fill = glowing * scale / extent;
+
+            float midA = (float) (atA / all), midB = (float) (atB / all);
+            float halfA = evenHalfWidth(atAA / all - atA / all * (atA / all), na);
+            float halfB = evenHalfWidth(atBB / all - atB / all * (atB / all), nb);
+            float aFrom = Math.max(aLo, midA - halfA), aTo = Math.min(aHi, midA + halfA);
+            float bFrom = Math.max(bLo, midB - halfB), bTo = Math.min(bHi, midB + halfB);
+            if ((aTo - aFrom) * (bTo - bFrom) < SPREAD_OUT * extent) {
+                aLo = aFrom;
+                aHi = aTo;
+                bLo = bFrom;
+                bHi = bTo;
+            }
+            return true;
+        }
+
+        /** Half the width of an evenly bright strip with this variance, taken from samples 1/n wide. */
+        private static float evenHalfWidth(double variance, int n) {
+            return (float) Math.sqrt(3.0 * Math.max(0.0, variance) + 0.25 / (n * n));
+        }
+
+        private static void localize(float[] atlas, float from, float to, float[] local) {
+            float inverse = Math.abs(to - from) > 1.0e-12f ? 1.0f / (to - from) : 0.0f;
+            for (int k = 0; k < 4; k++) {
+                local[k] = (atlas[k] - from) * inverse;
             }
         }
-        float factor = source == RtMaterialDesc.EmissionSource.LAB_PBR ? 1.0f : stateEmission;
-        return sum / (SCAN * SCAN) * factor * RtMaterialRegistry.EMISSIVE_STRENGTH * area * 0.25f;
+
+        /** Enough samples that every texel along an axis gets the same number of them. */
+        private static int samples(float span) {
+            int texels = Math.round(span * RtEmissionGrid.SIZE);
+            if (texels == 0 || Math.abs(span * RtEmissionGrid.SIZE - texels) > 0.01f) {
+                return 2 * SCAN;
+            }
+            return texels * ((SCAN + texels - 1) / texels);
+        }
+    }
+
+    private static float luminance(float r, float g, float b) {
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b;
     }
 
     /**
@@ -170,9 +274,11 @@ final class RtLightCollector {
         float[] v = verts.elements();
         float[] p = prim.elements();
         float[] uv = cornerUv.elements();
+        Footprint glow = new Footprint();
+        float[] u = new float[4], w = new float[4];
         for (int k = 0; k < quads; k++) {
             int pb = k * 2 * PRIM_FLOATS;
-            float gain = Math.max(1.0f, p[pb + PRIM_GAIN_LANE]);
+            float gain = p[pb + PRIM_GAIN_LANE];
             p[pb + PRIM_GAIN_LANE] = p[pb + PRIM_FLOATS + PRIM_GAIN_LANE] = 0.0f;
             int materialId = Float.floatToRawIntBits(p[pb + 8]);
             RtMaterialDesc desc = materials.material(materialId);
@@ -192,6 +298,11 @@ final class RtLightCollector {
             if (factor <= EMISSION_EPS) {
                 continue;
             }
+            if (gain == GAIN_SEEN_ONLY) {
+                markListed(p, pb);
+                continue;
+            }
+            gain = Math.max(1.0f, gain);
             RtEmissionGrid grid = materials.emissionGrid(materialId);
             if (grid == null && source != RtMaterialDesc.EmissionSource.STATE_UNIFORM) {
                 continue; // masked source with no emissive texels
@@ -214,99 +325,33 @@ final class RtLightCollector {
             // Corner atlas UVs: triangle A carries corners 0,1,2 (6 floats at 12k), triangle B's third
             // vertex is corner 3 (floats 12k+6+4, +5).
             int ub = k * 12;
-            float u0 = uv[ub], v0 = uv[ub + 1];
-            float u1 = uv[ub + 2], v1 = uv[ub + 3];
-            float u2 = uv[ub + 4], v2 = uv[ub + 5];
-            float u3 = uv[ub + 10], v3 = uv[ub + 11];
+            for (int c = 0; c < 4; c++) {
+                int at = ub + (c < 3 ? 2 * c : 10);
+                u[c] = uv[at];
+                w[c] = uv[at + 1];
+            }
             TextureAtlasSprite sprite = sprites[2 * k];
-            float su0 = 0.0f, sv0 = 0.0f, invDu = 1.0f, invDv = 1.0f;
-            boolean localUv = sprite != null;
-            if (localUv) {
-                su0 = sprite.getU0();
-                sv0 = sprite.getV0();
-                float du = sprite.getU1() - su0;
-                float dv = sprite.getV1() - sv0;
-                invDu = Math.abs(du) > 1.0e-12f ? 1.0f / du : 0.0f;
-                invDv = Math.abs(dv) > 1.0e-12f ? 1.0f / dv : 0.0f;
-            }
-
-            // Footprint scan over the quad's (a,b) parameter square. Fluid quads (null sprite) can't be
-            // localized into the sprite rect; they sample the grid by (a,b) directly — positionally
-            // approximate but color-exact, and fluid emitters (lava) are near-uniform anyway.
-            float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f;
-            int emissive = 0;
-            int aMin = SCAN, aMax = -1, bMin = SCAN, bMax = -1;
-            for (int sb = 0; sb < SCAN; sb++) {
-                float b = (sb + 0.5f) / SCAN;
-                for (int sa = 0; sa < SCAN; sa++) {
-                    float a = (sa + 0.5f) / SCAN;
-                    float lu;
-                    float lv;
-                    if (localUv) {
-                        float au = (1 - a) * (1 - b) * u0 + a * (1 - b) * u1 + a * b * u2 + (1 - a) * b * u3;
-                        float av = (1 - a) * (1 - b) * v0 + a * (1 - b) * v1 + a * b * v2 + (1 - a) * b * v3;
-                        lu = (au - su0) * invDu;
-                        lv = (av - sv0) * invDv;
-                    } else {
-                        lu = a;
-                        lv = b;
-                    }
-                    float w;
-                    float r;
-                    float g;
-                    float bl;
-                    if (grid != null) {
-                        int cx = RtEmissionGrid.cellIndex(lu);
-                        int cy = RtEmissionGrid.cellIndex(lv);
-                        w = grid.weight(cx, cy);
-                        r = grid.r(cx, cy);
-                        g = grid.g(cx, cy);
-                        bl = grid.b(cx, cy);
-                    } else {
-                        w = 1.0f; // uniform source without a grid: flat white (albedo unknown)
-                        r = 1.0f;
-                        g = 1.0f;
-                        bl = 1.0f;
-                    }
-                    sumR += r;
-                    sumG += g;
-                    sumB += bl;
-                    if (w > WEIGHT_EPS) {
-                        emissive++;
-                        if (sa < aMin) aMin = sa;
-                        if (sa > aMax) aMax = sa;
-                        if (sb < bMin) bMin = sb;
-                        if (sb > bMax) bMax = sb;
-                    }
-                }
-            }
-            if (emissive == 0) {
+            if (!glow.scan(u, w, sprite, grid)) {
                 continue;
             }
-
-            // Emissive-footprint bounding rectangle in (a,b), expanded to the scan cells' outer edges.
-            float aLo = aMin / (float) SCAN, aHi = (aMax + 1) / (float) SCAN;
-            float bLo = bMin / (float) SCAN, bHi = (bMax + 1) / (float) SCAN;
-            int rectSamples = (aMax - aMin + 1) * (bMax - bMin + 1);
-            float fill = emissive / (float) rectSamples;
-            float rectArea = quadArea * (aHi - aLo) * (bHi - bLo);
+            float aLo = glow.aLo, aHi = glow.aHi, bLo = glow.bLo, bHi = glow.bHi;
+            float share = (aHi - aLo) * (bHi - bLo);
+            float rectArea = quadArea * share;
             if (rectArea <= AREA_EPS) {
                 continue;
             }
 
-            // Rectangle-mean radiance: every emissive sample lies inside the rectangle, so
-            // sum/rectSamples preserves the quad's total emissive power at rectArea. emissionStrength()
+            // The quad's mean radiance over the rectangle's share of it preserves its power. emissionStrength()
             // is the material's final HDR strength (EMISSIVE_STRENGTH baseline * any JSON multiplier,
             // baked in RtMaterialRegistry). The shader applies the runtime block-emissive global scale
             // consistently to this RIS path and to world.rchit's direct-hit emission.
-            float tintR = p[pb + 4], tintG = p[pb + 5], tintB = p[pb + 6];
-            float scale = factor * desc.emissionStrength() * gain / rectSamples;
-            float leR = sumR * scale * tintR;
-            float leG = sumG * scale * tintG;
-            float leB = sumB * scale * tintB;
-            float lum = 0.2126f * leR + 0.7152f * leG + 0.0722f * leB;
+            float scale = factor * desc.emissionStrength() * gain / share;
+            float leR = glow.r * scale * p[pb + 4];
+            float leG = glow.g * scale * p[pb + 5];
+            float leB = glow.b * scale * p[pb + 6];
             // A block that needs the gain is listed however sparse its glow: left out, it would stay dim.
-            if (lum < LE_LUM_EPS || (fill < minFillRatio && gain <= 1.0f)) {
+            if (luminance(leR, leG, leB) * share < LE_LUM_EPS * glow.extent
+                    || (glow.fill < minFillRatio && gain <= 1.0f)) {
                 continue; // excluded: always-gathered on path hits, no energy lost
             }
 
@@ -314,26 +359,16 @@ final class RtLightCollector {
             float bC = 0.5f * (bLo + bHi);
             // Sprite-local UV frame of the rectangle (S3 exact-Le fetch): affine map from the light's
             // (s,t) in [-1,1]^2 to sprite-local UV, evaluated from the same bilinear corner map.
-            float uvCu;
-            float uvCv;
-            float uvHuU;
-            float uvHuV;
-            float uvHvU;
-            float uvHvV;
-            if (localUv) {
-                uvCu = localU(aC, bC, u0, u1, u2, u3, su0, invDu);
-                uvCv = localU(aC, bC, v0, v1, v2, v3, sv0, invDv);
-                uvHuU = localU(aHi, bC, u0, u1, u2, u3, su0, invDu) - uvCu;
-                uvHuV = localU(aHi, bC, v0, v1, v2, v3, sv0, invDv) - uvCv;
-                uvHvU = localU(aC, bHi, u0, u1, u2, u3, su0, invDu) - uvCu;
-                uvHvV = localU(aC, bHi, v0, v1, v2, v3, sv0, invDv) - uvCv;
-            } else {
-                uvCu = aC;
-                uvCv = bC;
-                uvHuU = 0.5f * (aHi - aLo);
-                uvHuV = 0.0f;
-                uvHvU = 0.0f;
-                uvHvV = 0.5f * (bHi - bLo);
+            float uvCu = aC, uvCv = bC;
+            float uvHuU = 0.5f * (aHi - aLo), uvHuV = 0.0f;
+            float uvHvU = 0.0f, uvHvV = 0.5f * (bHi - bLo);
+            if (sprite != null && grid != null) {
+                uvCu = bilinear(aC, bC, glow.u);
+                uvCv = bilinear(aC, bC, glow.v);
+                uvHuU = bilinear(aHi, bC, glow.u) - uvCu;
+                uvHuV = bilinear(aHi, bC, glow.v) - uvCv;
+                uvHvU = bilinear(aC, bHi, glow.u) - uvCu;
+                uvHvV = bilinear(aC, bHi, glow.v) - uvCv;
             }
 
             append(out,
@@ -346,12 +381,18 @@ final class RtLightCollector {
                     packHalf2(uvHvU, uvHvV),
                     leR, leG, leB, packHalf2(uvCu, uvCv));
 
-            // OR (never overwrite) so unrelated TerrainPrim.flags bits — the portal tags written by
-            // RtTerrainMesher — survive the light-buffer membership stamp on both triangles.
-            int flagsA = Float.floatToRawIntBits(p[pb + PRIM_FLAGS_LANE]) | PRIM_FLAG_IN_LIGHT_BUFFER;
-            int flagsB = Float.floatToRawIntBits(p[pb + PRIM_FLOATS + PRIM_FLAGS_LANE]) | PRIM_FLAG_IN_LIGHT_BUFFER;
-            p[pb + PRIM_FLAGS_LANE] = Float.intBitsToFloat(flagsA);
-            p[pb + PRIM_FLOATS + PRIM_FLAGS_LANE] = Float.intBitsToFloat(flagsB);
+            markListed(p, pb);
+        }
+    }
+
+    /**
+     * Stamp the light-buffer membership on both triangles of the quad whose records start at {@code pb}. OR
+     * (never overwrite) so unrelated TerrainPrim.flags bits — the portal tags written by RtTerrainMesher —
+     * survive.
+     */
+    private static void markListed(float[] p, int pb) {
+        for (int flags = pb + PRIM_FLAGS_LANE; flags < pb + 2 * PRIM_FLOATS; flags += PRIM_FLOATS) {
+            p[flags] = Float.intBitsToFloat(Float.floatToRawIntBits(p[flags]) | PRIM_FLAG_IN_LIGHT_BUFFER);
         }
     }
 
@@ -401,11 +442,9 @@ final class RtLightCollector {
         }
     }
 
-    /** Bilinear corner interpolation localized into the sprite rect (shared by U and V lanes). */
-    private static float localU(float a, float b, float q0, float q1, float q2, float q3,
-                                float origin, float inverse) {
-        float atlas = (1 - a) * (1 - b) * q0 + a * (1 - b) * q1 + a * b * q2 + (1 - a) * b * q3;
-        return (atlas - origin) * inverse;
+    /** What lies at (a, b) of a quad with these values at its corners. */
+    private static float bilinear(float a, float b, float[] q) {
+        return (1 - a) * (1 - b) * q[0] + a * (1 - b) * q[1] + a * b * q[2] + (1 - a) * b * q[3];
     }
 
     /** Two halves in one float lane (world_common.slang {@code unpackHalf2} order: x low, y high). */

@@ -6,7 +6,9 @@ import dev.comfyfluffy.caustica.mixin.SpriteContentsAccessor;
 import dev.comfyfluffy.caustica.mixin.TextureAtlasAccessor;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
@@ -37,6 +39,8 @@ public final class RtBlockMaterials {
     private static final int GUTTER = 8;
     private static final int MAX_VALID_LOD = 3;
     private static final int PACK_ALIGNMENT = 1 << MAX_VALID_LOD;
+    /** Frames of an animated sprite its mean glow is taken from, evenly spread. Vanilla's have up to 32. */
+    private static final int MAX_GLOW_FRAMES = 32;
 
     private final Map<TextureAtlasSprite, Entry> entries = new IdentityHashMap<>();
     // Logical full-texture/sprite name (entity/zombie/zombie or entity/chest/normal) to canonical page
@@ -50,11 +54,16 @@ public final class RtBlockMaterials {
     private RtBlockMaterials() {
     }
 
-    /** Immutable per-sprite page mapping consumed by the material registry. */
+    /**
+     * Immutable per-sprite page mapping consumed by the material registry. A {@code darkPart} does not glow
+     * though the block it is on gives light (RtEmissionSemantics). {@code animatedGlow} is 0 or, for an animated
+     * sprite that glows by its bright spots, the brightness that counts as full (MaterialHeader).
+     */
     public record Entry(int features, int pageIndex, int maxLod,
                         float materialU, float materialV, float materialDu, float materialDv,
                         float albedoU, float albedoV, float albedoInvDu, float albedoInvDv,
-                        RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid) {
+                        RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid,
+                        boolean darkPart, float animatedGlow) {
     }
 
     private record Page(RtMaterialPageTexture surface0, RtMaterialPageTexture normalAo,
@@ -267,9 +276,9 @@ public final class RtBlockMaterials {
         float fallbackUv = GUTTER / (float) pageSize;
         fallback = new Entry(0, 0, 0, fallbackUv, fallbackUv,
                 1.0f / pageSize, 1.0f / pageSize, 0, 0, 1, 1,
-                RtMaterialDesc.EmissionSummary.NONE, null);
+                RtMaterialDesc.EmissionSummary.NONE, null, false, 0.0f);
         for (TextureAtlasSprite sprite : sprites) {
-            if (sprite != null) entries.put(sprite, fallbackFor(sprite));
+            if (sprite != null) entries.put(sprite, fallbackFor(sprite, emissionSemantics.darkPart(sprite)));
         }
         for (Candidate candidate : authored) {
             if (candidate.page < 0) continue;
@@ -281,7 +290,9 @@ public final class RtBlockMaterials {
                     candidate.blockSprite() ? candidate.sprite.getV0() : 0.0f,
                     candidate.blockSprite() ? inverseExtent(candidate.sprite.getU1() - candidate.sprite.getU0()) : 1.0f,
                     candidate.blockSprite() ? inverseExtent(candidate.sprite.getV1() - candidate.sprite.getV0()) : 1.0f,
-                    candidate.emissionSummary, candidate.emissionGrid);
+                    candidate.emissionSummary, candidate.emissionGrid,
+                    candidate.blockSprite() && emissionSemantics.darkPart(candidate.sprite),
+                    glows(candidate) && candidate.sprite.contents().isAnimated() ? candidate.emissionReference : 0.0f);
             if (candidate.blockSprite()) entries.put(candidate.sprite, entry);
             else resourceEntries.put(candidate.name, entry);
         }
@@ -321,20 +332,58 @@ public final class RtBlockMaterials {
         reset();
     }
 
-    private Entry fallbackFor(TextureAtlasSprite sprite) {
+    private Entry fallbackFor(TextureAtlasSprite sprite, boolean darkPart) {
         return new Entry(0, fallback.pageIndex(), 0,
                 fallback.materialU, fallback.materialV, fallback.materialDu, fallback.materialDv,
                 sprite.getU0(), sprite.getV0(), inverseExtent(sprite.getU1() - sprite.getU0()),
-                inverseExtent(sprite.getV1() - sprite.getV0()), RtMaterialDesc.EmissionSummary.NONE, null);
+                inverseExtent(sprite.getV1() - sprite.getV0()), RtMaterialDesc.EmissionSummary.NONE, null, darkPart, 0.0f);
     }
 
     private record Decoded(List<RtMaterialTextureData.Level> levels,
                            RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid) {
     }
 
+    /** Whether the glow of this sprite is read from its own bright spots. */
+    private static boolean glows(Candidate candidate) {
+        return (candidate.features & RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION) != 0;
+    }
+
+    /** The frames an animated sprite's mean glow is taken from, at most {@link #MAX_GLOW_FRAMES}. */
+    private static int[] glowFrames(SpriteContents contents) {
+        IntList unique = contents.getUniqueFrames();
+        int[] frames = new int[Math.min(unique.size(), MAX_GLOW_FRAMES)];
+        for (int f = 0; f < frames.length; f++) {
+            frames[f] = unique.getInt(f * unique.size() / frames.length);
+        }
+        return frames;
+    }
+
+    /** One frame of an animated sprite as linear RGBA. */
+    private static void readFrame(NativeImage image, int frame, int width, int height, float[] rgba) {
+        int perRow = Math.max(1, image.getWidth() / width);
+        int left = frame % perRow * width;
+        int top = frame / perRow * height;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int i = (y * width + x) * 4;
+                int pixel = image.getPixel(left + x, top + y);
+                rgba[i] = RtMaterialTextureData.srgbToLinear(ARGB.red(pixel));
+                rgba[i + 1] = RtMaterialTextureData.srgbToLinear(ARGB.green(pixel));
+                rgba[i + 2] = RtMaterialTextureData.srgbToLinear(ARGB.blue(pixel));
+                rgba[i + 3] = ARGB.alpha(pixel) / 255.0f;
+            }
+        }
+    }
+
     /** Reduce a per-texel emission mask to the light collector's summary grid (premultiplied by albedo). */
     private static RtEmissionGrid emissionGrid(float[] linearAlbedo, float[] mask, int width, int height) {
         RtEmissionGrid.Builder builder = new RtEmissionGrid.Builder(width, height);
+        addGlow(builder, linearAlbedo, mask, width, height);
+        return builder.build();
+    }
+
+    private static void addGlow(RtEmissionGrid.Builder builder, float[] linearAlbedo, float[] mask,
+                                int width, int height) {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 int pixel = y * width + x;
@@ -344,7 +393,6 @@ public final class RtBlockMaterials {
                         linearAlbedo[i + 2] * weight, weight);
             }
         }
-        return builder.build();
     }
 
     private static Decoded decode(Candidate candidate) throws Exception {
@@ -419,16 +467,27 @@ public final class RtBlockMaterials {
                 emissionSummary = RtEmissionHeuristic.summarize(linearAlbedo, authoredEmission);
                 grid = emissionGrid(linearAlbedo, authoredEmission, width, height);
             }
-            boolean heuristic = (candidate.features & RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION) != 0;
-            if (heuristic) {
-                RtEmissionHeuristic.Result emission = RtEmissionHeuristic.compile(linearAlbedo,
-                        candidate.emissionReference);
-                float[] mask = emission.mask();
-                for (int pixel = 0; pixel < mask.length; pixel++) {
-                    surface0[pixel * 4 + 2] = mask[pixel];
+            if (glows(candidate)) {
+                // A page holds one mask per sprite. For an animated one that is the mean of its frames, which
+                // is what its light and its look from afar come to; the closest-hit judges the frame on show.
+                int[] frames = candidate.sprite.contents().isAnimated() && albedo != null
+                        ? glowFrames(candidate.sprite.contents()) : new int[1];
+                float[] texels = frames.length > 1 ? new float[linearAlbedo.length] : linearAlbedo;
+                RtEmissionHeuristic.Mean mean = new RtEmissionHeuristic.Mean(frames.length, width * height);
+                RtEmissionGrid.Builder builder = new RtEmissionGrid.Builder(width, height);
+                for (int frame : frames) {
+                    if (frames.length > 1) readFrame(albedo, frame, width, height, texels);
+                    RtEmissionHeuristic.Result glow =
+                            RtEmissionHeuristic.compile(texels, candidate.emissionReference);
+                    mean.add(glow);
+                    addGlow(builder, texels, glow.mask(), width, height);
                 }
+                grid = builder.build();
+                RtEmissionHeuristic.Result emission = mean.result();
                 emissionSummary = emission.summary();
-                grid = emissionGrid(linearAlbedo, mask, width, height);
+                for (int pixel = 0; pixel < width * height; pixel++) {
+                    surface0[pixel * 4 + 2] = emission.mask()[pixel];
+                }
             }
             int maxLod = maxLodFor(width, height);
             return new Decoded(RtMaterialTextureData.mipChain(new RtMaterialTextureData.Level(width, height,

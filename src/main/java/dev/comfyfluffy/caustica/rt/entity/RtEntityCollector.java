@@ -1464,10 +1464,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             }
         }
         int color = ARGB.multiply(averageQuadColor(quad), tint);
-        if (quad.emissive()) {
-            emission = 1.0f;
-        } else if (state != null) {
-            emission = state.getLightEmission() / 15f;
+        if (quad.emissive() || state != null) {
+            emission = RtMaterialRegistry.INSTANCE.requireSnapshot()
+                    .faceLight(capture.currentMaterialId, state, quad.emissive());
         }
         capture.addDirectQuad(meshX, meshY, meshZ, meshU, meshV, 0f, 0f, 0f, color, emission);
     }

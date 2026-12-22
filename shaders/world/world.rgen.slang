@@ -703,14 +703,14 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         float3 diffAlb = albedo * (1.0 - metal);
         float3 F0 = payload.f0;
 
-        // End portal night sky: fully UNLIT. The portal's radiance is purely its own emission
+        // End portal night sky, glow around a redstone torch: UNLIT. The radiance is purely its own emission
         // (albedo * emission, same term the emissive block below would add), and the path ends
         // right here — before NEE, hand light, RIS, the SHaRC cache query and the indirect bounce.
         // Without this, a torch placed near the portal showed up as a specular glint (F0) and a
         // diffuse wash over the starfield, and the bounce could even carry that light back into
-        // the scene. The emitter gate mirrors the regular emission term below: a portal that RIS
+        // the scene. The emitter gate mirrors the regular emission term below: a surface that RIS
         // samples as a light source is not double-counted on continuations RIS already covered.
-        if ((payload.flags & PAYLOAD_END_PORTAL_UNLIT) != 0u) {
+        if ((payload.flags & PAYLOAD_UNLIT) != 0u) {
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal.
             if (!(lampSamplingOn() && payloadEmitterInList() && path.emittersSampled)) {
                 light.add(throughput * payloadEmittedLight(), path.lobe);

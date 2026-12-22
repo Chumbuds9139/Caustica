@@ -22,6 +22,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     hit.origin = WorldRayOrigin();
     hit.dir = WorldRayDirection();
     hit.shadow = (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) != 0u;
+    hit.light = hit.shadow || (payload.flags & PAYLOAD_SUN_MAP_RAY) != 0u;
     hit.tag = hitFaultTag(hit.instance, hit.geometry, payload.flags);
 
     // Compiled twice like world.rchit: world.rahit for terrain/LOD hit records, world_entity.rahit
