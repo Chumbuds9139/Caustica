@@ -23,6 +23,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.color.block.BlockTintSource;
@@ -96,6 +97,10 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float FLAME_EMISSION = 1.5f;
     // Vanilla draws beacon (and end gateway) beams unlit at full brightness: block light 15.
     private static final float BEACON_BEAM_EMISSION = 1.0f;
+    // Layers vanilla draws unlit over a mob: enderman, spider and copper golem eyes, a warden's heart.
+    private static final float UNLIT_LAYER_EMISSION = 1.0f;
+    private static final float ENERGY_SWIRL_EMISSION = 0.5f; // covers a whole creeper, blended in vanilla
+    private static final float LIGHTNING_EMISSION = 2.0f;
     // The entity fire overlay uses the block atlas's animated fire_0 sprite.
     private static final Identifier FIRE_SPRITE = Identifier.withDefaultNamespace("block/fire_0");
     // Portal sprites that may reach the entity path (block entities, held/displayed blocks).
@@ -167,6 +172,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     // captured (set by submitFlame, reset per entity in begin). RtEntities uses this to emit the
     // flame itself when the dispatcher's gate didn't fire for the RT capture.
     private boolean flameSubmittedThisEntity;
+    private final RtEntityGlow glow = new RtEntityGlow();
+    private float customGeometryEmission;
     // Vanilla already computes the Glowing-effect outline colour (opaque team colour, or 0 when not
     // glowing) per submitModel call — see EntityRenderer.extractCommon's outlineColor. Every submitModel
     // call for one entity carries the same value, so the last non-zero one seen this entity is enough.
@@ -188,6 +195,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             this.discardedSubmissions = 0;
             capture.currentEmission = 0.0f;
         }
+        this.glow.clear();
+    }
+
+    /** What the entity about to be captured claims to shine with; cleared by the next {@link #begin}. */
+    RtEntityGlow glow() {
+        return glow;
     }
 
     /**
@@ -257,6 +270,21 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             // Captured, it became a solid body. The glow colour recorded above still reaches the glow mask.
             return;
         }
+        // A layer drawn unlit (glowing eyes) or a body brighter than its surroundings (a blaze) shines.
+        // Set for the textured passes only: a glint shimmer has its own emission in world.rchit.
+        capture.currentEmission = isGlint(renderType) && !RtEntityTextures.INSTANCE.hasGlintSampler(renderType)
+                ? 0.0f : Math.max(unlitLayerGlow(renderType), glow.of(lightCoords));
+        try {
+            submitModelPasses(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor,
+                    uvMapping, order);
+        } finally {
+            capture.currentEmission = 0.0f;
+        }
+    }
+
+    private <S> void submitModelPasses(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
+                                       int lightCoords, int overlayCoords, int tintedColor, UvMapping uvMapping,
+                                       int order) {
         if (!isGlint(renderType)) {
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
                     order, PASS_BASE);
@@ -271,6 +299,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             // what it draws: the textured surface, then the glint over it.
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
                     order, PASS_BASE);
+            capture.currentEmission = 0.0f;
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
                     order, PASS_COMBINED_GLINT);
         }
@@ -944,6 +973,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         Font font = Minecraft.getInstance().font;
         textGlyphVisitor.pose = pose;
         textGlyphVisitor.lightCoords = lightCoords;
+        capture.currentEmission = glow.ofText(lightCoords); // glow ink
+        try {
+            captureText(font, x, y, string, dropShadow, displayMode, color, backgroundColor, outlineColor);
+        } finally {
+            capture.currentEmission = 0.0f;
+        }
+    }
+
+    private void captureText(Font font, float x, float y, FormattedCharSequence string, boolean dropShadow,
+                             Font.DisplayMode displayMode, int color, int backgroundColor, int outlineColor) {
         if (outlineColor == 0) {
             textGlyphVisitor.displayMode = displayMode;
             font.prepareText(string, x, y, color, dropShadow, false, backgroundColor).visit(textGlyphVisitor);
@@ -1348,8 +1387,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
-        addQuads(poseStack.last().pose(), quads.all(), tintLayers);
-        addMeshQuads(poseStack, mesh, tintLayers, true);
+        capture.currentEmission = glow.of(lightCoords);
+        try {
+            addQuads(poseStack.last().pose(), quads.all(), tintLayers);
+            addMeshQuads(poseStack, mesh, tintLayers, true);
+        } finally {
+            capture.currentEmission = 0.0f;
+        }
     }
 
     /** Capture a Fabric Renderer API mesh; each quad already carries final atlas UVs. */
@@ -1481,7 +1525,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
-        addQuads(poseStack.last().pose(), quads.all(), tintLayers);
+        capture.currentEmission = glow.of(lightCoords);
+        try {
+            addQuads(poseStack.last().pose(), quads.all(), tintLayers);
+        } finally {
+            capture.currentEmission = 0.0f;
+        }
     }
 
     @Override
@@ -1535,7 +1584,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         // Beacon and end gateway beams are full-bright in vanilla; without self-emission the beam would
         // only show where something else lights it.
-        capture.currentEmission = beaconBeam ? BEACON_BEAM_EMISSION : 0.0f;
+        // A lightning bolt is drawn unlit and without a texture; the guardian's beam asks for full light per
+        // vertex (see RtCustomQuadVertexConsumer).
+        boolean lightning = !lines && isLightning(renderType);
+        if (lightning) {
+            capture.currentTexSlot = RtEntityTextures.INSTANCE.whiteSlot();
+        }
+        customGeometryEmission = beaconBeam ? BEACON_BEAM_EMISSION
+                : lightning ? LIGHTNING_EMISSION : lines ? 0.0f : unlitLayerGlow(renderType);
+        capture.currentEmission = customGeometryEmission;
 
         try {
             if (lines) {
@@ -1551,6 +1608,27 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         } finally {
             capture.currentEmission = 0.0f;
         }
+    }
+
+    /** Emission of a layer whose pipeline ignores the lightmap: eyes, a warden's spots, the charged swirl. */
+    private static float unlitLayerGlow(RenderType renderType) {
+        if (renderType == null) {
+            return 0.0f;
+        }
+        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
+        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        if (!pipeline.getShaderDefines().flags().contains("EMISSIVE")) {
+            return 0.0f;
+        }
+        return pipeline == RenderPipelines.ENERGY_SWIRL ? ENERGY_SWIRL_EMISSION : UNLIT_LAYER_EMISSION;
+    }
+
+    private static boolean isLightning(RenderType renderType) {
+        if (renderType == null) {
+            return false;
+        }
+        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
+        return ((RenderSetupAccessor) setup).caustica$pipeline() == RenderPipelines.LIGHTNING;
     }
 
     private static boolean isBeaconBeam(RenderType renderType) {
@@ -1573,6 +1651,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private final class RtCustomQuadVertexConsumer implements VertexConsumer {
         private float x, y, z, u, v, nx, ny, nz;
         private int color;
+        private int light;
         private boolean pending;
 
         void begin() {
@@ -1587,6 +1666,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             if (!pending) {
                 return;
             }
+            capture.currentEmission = Math.max(customGeometryEmission, glow.of(light));
             capture.addVertex(x, y, z, color, u, v, 0, 0, nx, ny, nz);
             pending = false;
         }
@@ -1603,6 +1683,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             this.ny = 0f;
             this.nz = 0f;
             this.color = -1;
+            this.light = 0;
             this.pending = true;
             return this;
         }
@@ -1627,7 +1708,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
 
         @Override public VertexConsumer setUv1(int u, int v) { return this; }
-        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+
+        @Override
+        public VertexConsumer setUv2(int u, int v) {
+            light = (u & 0xFFFF) | (v << 16);
+            return this;
+        }
+
         @Override public VertexConsumer setUv3(float u, float v) { return this; }
 
         @Override

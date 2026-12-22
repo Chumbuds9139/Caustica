@@ -189,6 +189,7 @@ public final class RtEntityCapture implements VertexConsumer {
         target.currentPortalFlags = currentPortalFlags;
         target.currentPrimFlags = currentPrimFlags;
         target.currentGlintArmorSlot = currentGlintArmorSlot;
+        target.currentEmission = currentEmission;
         target.uvRemap = uvRemap;
         target.uvU0 = uvU0;
         target.uvV0 = uvV0;
@@ -355,7 +356,7 @@ public final class RtEntityCapture implements VertexConsumer {
             qnx[n] = 0f; qny[n] = 0f; qnz[n] = 0f; // no authored normal → emitQuad falls back to geometric
             qcol[n] = color;
             if (++n == 4) {
-                appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, emission);
+                appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, Math.max(emission, currentEmission));
                 n = 0;
             }
         }
@@ -378,7 +379,7 @@ public final class RtEntityCapture implements VertexConsumer {
     /** Append a direct quad with an explicit per-primitive emission strength. */
     void addDirectQuad(float[] x, float[] y, float[] z, float[] u, float[] v,
                        float nx, float ny, float nz, int color, float emission) {
-        appendQuad(x, y, z, null, u, v, nx, ny, nz, color, uvRemap, emission);
+        appendQuad(x, y, z, null, u, v, nx, ny, nz, color, uvRemap, Math.max(emission, currentEmission));
     }
 
     /** Fail fast before a later submission can accidentally complete a malformed custom-geometry quad. */
@@ -393,7 +394,7 @@ public final class RtEntityCapture implements VertexConsumer {
     /** Append a face whose positions reference a transformed eight-corner cube template. */
     void addIndexedDirectQuad(float[] x, float[] y, float[] z, int[] corners, float[] u, float[] v,
                               float nx, float ny, float nz, int color) {
-        appendQuad(x, y, z, corners, u, v, nx, ny, nz, color, uvRemap, 0f);
+        appendQuad(x, y, z, corners, u, v, nx, ny, nz, color, uvRemap, currentEmission);
     }
 
     private void appendQuad(float[] x, float[] y, float[] z, int[] corners, float[] u, float[] v,

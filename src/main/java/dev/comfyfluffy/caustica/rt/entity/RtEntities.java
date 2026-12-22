@@ -878,6 +878,7 @@ public final class RtEntities {
                     captureNameTag(level, state, ix, iy, iz, rbx, rby, rbz);
                 }
                 collector.begin(capture, true);
+                collector.glow().entity(entity, dispatcher.getRenderer(entity), state.lightCoords, level, partial);
                 resetPoseStack(entityPoseStack);
                 // Capture around the entity anchor. Per-frame placement moves into the TLAS instance,
                 // so ordinary world translation no longer changes the mesh or its float precision.
@@ -1619,6 +1620,7 @@ public final class RtEntities {
                 return; // distance-culled or no renderer
             }
             collector.begin(capture, false);
+            collector.glow().blockEntity();
             // Identity pose ⇒ block-local mesh; world placement is the per-frame instance transform in emitBe.
             resetPoseStack(blockEntityPoseStack);
             beDispatcher.submit(state, blockEntityPoseStack, collector, cameraState);
