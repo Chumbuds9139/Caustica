@@ -60,6 +60,14 @@ public final class RtMaterials {
             Blocks.POLISHED_DEEPSLATE, Blocks.POLISHED_BLACKSTONE,
             Blocks.PRISMARINE, Blocks.PRISMARINE_BRICKS, Blocks.DARK_PRISMARINE);
 
+    /**
+     * Blocks that sound like metal or glass but do not look it. One profile covers a whole block, and of these the
+     * greater part is something else: wooden sleepers under the rails, the posts of a bell, eggs, end stone.
+     */
+    private static final Set<Block> MATT = Set.of(
+            Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL,
+            Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME);
+
     /** Linear roughness (GGX alpha) for this block's surface. */
     public static float roughness(BlockState state) {
         return profile(state).roughness();
@@ -67,7 +75,7 @@ public final class RtMaterials {
 
     /** Stable, finite heuristic profile used as part of a compiled material key. */
     public static Profile profile(BlockState state) {
-        if (state == null) return Profile.DEFAULT;
+        if (state == null || MATT.contains(state.getBlock())) return Profile.DEFAULT;
         SoundType sound = state.getSoundType();
         if (isMetal(sound)) return Profile.METAL;
         if (sound == SoundType.GLASS) return Profile.GLASS;
@@ -81,7 +89,8 @@ public final class RtMaterials {
     }
 
     private static boolean isMetal(SoundType sound) {
-        return sound == SoundType.METAL || sound == SoundType.COPPER
+        return sound == SoundType.METAL || sound == SoundType.IRON || sound == SoundType.COPPER
+                || sound == SoundType.COPPER_GRATE || sound == SoundType.COPPER_BULB
                 || sound == SoundType.NETHERITE_BLOCK || sound == SoundType.ANVIL
                 || sound == SoundType.CHAIN;
     }
