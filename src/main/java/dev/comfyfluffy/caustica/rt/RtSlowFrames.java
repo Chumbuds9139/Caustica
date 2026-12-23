@@ -1,5 +1,8 @@
 package dev.comfyfluffy.caustica.rt;
 
+import java.lang.management.ClassLoadingMXBean;
+import java.lang.management.CompilationMXBean;
+import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -9,6 +12,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -17,9 +21,10 @@ import net.minecraft.client.Minecraft;
  *
  * <p>Always on, for the price of a few dozen clock readings per frame. A frame is slow when it takes a quarter and at least
  * {@value #SLOW_BY_MILLIS} ms longer than most of the {@value #WINDOW} frames before it. Slow frames close to each other are one
- * moment, and its line says what they spent more time on than an ordinary frame does.
+ * moment, and its line says what they spent more time on than an ordinary frame does. {@link RtLateFrameWatch} looks at the
+ * methods the render thread is in once a frame is late.
  *
- * <p>Render thread only.
+ * <p>Render thread only, but for {@link #memoryAllocated}.
  */
 public final class RtSlowFrames {
     /** What the render thread's time goes to. Its waits are taken out of the work they happen in. */
@@ -30,10 +35,17 @@ public final class RtSlowFrames {
         SCREEN("waiting for the screen"),
         /** Packets, the client tick, sounds, and what other mods do there. */
         GAME("packets and ticks"),
+        /** The light of new chunks and changed blocks, the camera, and what it points at. */
+        LIGHT("light updates and camera"),
+        /** Minecraft collecting what there is to draw, the HUD included. */
+        PREPARING("preparing the picture"),
         TERRAIN("terrain"),
         ENTITIES("mobs, items, block entities and particles"),
         TRACING("recording the RT frame"),
-        /** Minecraft's own preparation of the picture, the HUD, and everything without a clock of its own. */
+        /** What Minecraft still draws itself: the HUD, menus, maps of other mods. */
+        DRAWING("Minecraft's own drawing"),
+        SUBMIT("handing work to the graphics card"),
+        /** Presenting, the window's events, and everything without a clock of its own. */
         OTHER("everything else");
 
         final String text;
@@ -50,8 +62,9 @@ public final class RtSlowFrames {
     /** Slow frames less than this apart belong to one moment. */
     private static final long SAME_MOMENT_NANOS = 700_000_000L;
     static final int KEPT_MINUTES = 15;
-    private static final int MOST_KEPT = 300;
+    private static final int MOST_KEPT = 150;
     static final int LISTED = 10;
+    private static final int WATCH_LINES = 45;
     /** The world fills up for a while after joining. */
     private static final long JOINING_NANOS = 10_000_000_000L;
 
@@ -66,9 +79,47 @@ public final class RtSlowFrames {
         long longest;
         long lost;
         final long[] more = new long[PARTS];
-        long gcMillis;
+        Machine during = Machine.NOTHING;
         int sections;
         double moved;
+        final RtLateFrameWatch.Place seen = new RtLateFrameWatch.Place();
+    }
+
+    /**
+     * What else the computer was busy with, all of it counted from the start of the game: pauses for garbage collection,
+     * translating Java code that runs for the first time, loading its classes, and graphics memory taken from the driver.
+     */
+    record Machine(long gcMillis, long compileMillis, long classes, long memoryBlocks, long memoryBytes, long memoryNanos) {
+        static final Machine NOTHING = new Machine(0L, 0L, 0L, 0L, 0L, 0L);
+
+        static Machine now() {
+            return new Machine(RtFrameStats.gcPauseMillis(), COMPILER == null ? 0L : COMPILER.getTotalCompilationTime(),
+                    CLASSES.getTotalLoadedClassCount(), MEMORY_BLOCKS.get(), MEMORY_BYTES.get(), MEMORY_NANOS.get());
+        }
+
+        Machine plus(Machine from, Machine to) {
+            return new Machine(gcMillis + to.gcMillis - from.gcMillis, compileMillis + to.compileMillis - from.compileMillis,
+                    classes + to.classes - from.classes, memoryBlocks + to.memoryBlocks - from.memoryBlocks,
+                    memoryBytes + to.memoryBytes - from.memoryBytes, memoryNanos + to.memoryNanos - from.memoryNanos);
+        }
+    }
+
+    private static final CompilationMXBean COMPILER = compiler();
+    private static final ClassLoadingMXBean CLASSES = ManagementFactory.getClassLoadingMXBean();
+    private static final AtomicLong MEMORY_BLOCKS = new AtomicLong();
+    private static final AtomicLong MEMORY_BYTES = new AtomicLong();
+    private static final AtomicLong MEMORY_NANOS = new AtomicLong();
+
+    private static CompilationMXBean compiler() {
+        CompilationMXBean bean = ManagementFactory.getCompilationMXBean();
+        return bean != null && bean.isCompilationTimeMonitoringSupported() ? bean : null;
+    }
+
+    /** Any thread: the driver was asked for {@code blocks} blocks of graphics memory, which took {@code nanos}. */
+    static void memoryAllocated(int blocks, long bytes, long nanos) {
+        MEMORY_BLOCKS.addAndGet(blocks);
+        MEMORY_BYTES.addAndGet(bytes);
+        MEMORY_NANOS.addAndGet(nanos);
     }
 
     private final long[] took = new long[WINDOW];
@@ -80,7 +131,10 @@ public final class RtSlowFrames {
     private int sections;
     private long frameStart;
     private boolean counted;
-    private long gcMillis;
+    private long phaseStart;
+    private long knownBefore;
+    private Machine machine = Machine.NOTHING;
+    private final RtLateFrameWatch watch = new RtLateFrameWatch();
     private double x;
     private double z;
     private Object level;
@@ -101,16 +155,26 @@ public final class RtSlowFrames {
         boolean playing = mc.level != null && mc.player != null && now - joined > JOINING_NANOS && mc.gui.screen() == null
                 && !mc.isPaused() && mc.isWindowActive() && RtComposite.enabled() && !RtPerfSweep.INSTANCE.running();
         frame(now, System.currentTimeMillis(), playing, playing ? mc.player.getX() : 0.0, playing ? mc.player.getZ() : 0.0,
-                playing ? RtFrameStats.gcPauseMillis() : 0L);
+                playing ? Machine.now() : Machine.NOTHING);
     }
 
-    /** The loop is done with packets, ticks and sounds and goes on to the picture. */
-    public void pictureStarts() {
+    /** Whatever ran since this was called last, besides work with clocks of its own, was {@code part}. */
+    public void was(Part part) {
+        was(part, System.nanoTime());
+    }
+
+    void was(Part part, long now) {
+        spent[part.ordinal()] += Math.max(0L, now - phaseStart - (known() - knownBefore));
+        phaseStart = now;
+        knownBefore = known();
+    }
+
+    private long known() {
         long known = 0L;
         for (long part : spent) {
             known += part;
         }
-        spent[Part.GAME.ordinal()] += Math.max(0L, System.nanoTime() - frameStart - known);
+        return known;
     }
 
     /** The render thread did nothing but wait. */
@@ -144,32 +208,40 @@ public final class RtSlowFrames {
         counted = false;
     }
 
-    void frame(long now, long wallMillis, boolean playing, double atX, double atZ, long gcTotalMillis) {
+    void frame(long now, long wallMillis, boolean playing, double atX, double atZ, Machine total) {
         long nanos = now - frameStart;
+        Moment slow = null;
         // A frame counts when the player was in the game at both ends of it.
         if (!playing) {
             forget(); // a menu can change the settings
         } else if (counted) {
-            long known = 0L;
-            for (long part : spent) {
-                known += part;
-            }
-            spent[Part.OTHER.ordinal()] += Math.max(0L, nanos - known);
-            judge(now, wallMillis, nanos, Math.hypot(atX - x, atZ - z), gcTotalMillis - gcMillis);
+            spent[Part.OTHER.ordinal()] += Math.max(0L, nanos - known());
+            slow = judge(now, wallMillis, nanos, Math.hypot(atX - x, atZ - z), total);
+        }
+        RtLateFrameWatch.Place seen = watch.next(playing && count >= ENOUGH ? now + tolerated(usual()) : 0L);
+        if (slow != null && seen != null) {
+            slow.seen.add(seen);
         }
         counted = playing;
-        frameStart = now;
+        frameStart = phaseStart = now;
+        knownBefore = 0L;
         x = atX;
         z = atZ;
-        gcMillis = gcTotalMillis;
+        machine = total;
         Arrays.fill(spent, 0L);
         waited = 0L;
         sections = 0;
     }
 
-    private void judge(long now, long wallMillis, long nanos, double moved, long gc) {
+    /** A frame that takes longer than this is slow. */
+    private static long tolerated(long usual) {
+        return usual + Math.max(usual / 4, SLOW_BY_MILLIS * 1_000_000L);
+    }
+
+    /** The moment this frame belongs to if it was slow, or null. */
+    private Moment judge(long now, long wallMillis, long nanos, double moved, Machine total) {
         long usual = usual();
-        boolean slow = count >= ENOUGH && nanos > usual + Math.max(usual / 4, SLOW_BY_MILLIS * 1_000_000L);
+        boolean slow = count >= ENOUGH && nanos > tolerated(usual);
         took[next] = nanos;
         next = (next + 1) % WINDOW;
         count = Math.min(count + 1, WINDOW);
@@ -177,7 +249,7 @@ public final class RtSlowFrames {
             for (int i = 0; i < PARTS; i++) {
                 usually[i] += (spent[i] - usually[i]) / Math.min(count, 32);
             }
-            return;
+            return null;
         }
         Moment moment = moments.peekLast();
         if (moment == null || now - moment.lastNanos > SAME_MOMENT_NANOS) {
@@ -195,9 +267,10 @@ public final class RtSlowFrames {
         for (int i = 0; i < PARTS; i++) {
             moment.more[i] += Math.round(spent[i] - usually[i]);
         }
-        moment.gcMillis += gc;
+        moment.during = moment.during.plus(machine, total);
         moment.sections += sections;
         moment.moved += moved;
+        return moment;
     }
 
     /** The middle one of the last frame times. */
@@ -241,12 +314,37 @@ public final class RtSlowFrames {
             if (moment.sections > 0) {
                 sb.append(", ").append(moment.sections).append(" sections copied");
             }
-            if (moment.gcMillis > 0L) {
-                sb.append(", garbage collection ").append(moment.gcMillis).append(" ms");
+            Machine during = moment.during;
+            if (during.gcMillis > 0L) {
+                sb.append(", garbage collection ").append(during.gcMillis).append(" ms");
+            }
+            if (during.compileMillis >= 10L || during.classes >= 10L) {
+                sb.append(String.format(Locale.ROOT, ", %d classes loaded and %d ms of compiling", during.classes,
+                        during.compileMillis));
+            }
+            if (during.memoryBlocks > 0L) {
+                sb.append(String.format(Locale.ROOT, ", %d MB of graphics memory in %d blocks taken in %.0f ms",
+                        during.memoryBytes >> 20, during.memoryBlocks, during.memoryNanos / 1.0e6));
+            }
+            String hotSpot = moment.seen.hotSpot();
+            if (hotSpot != null) {
+                sb.append("; mostly in ").append(hotSpot);
             }
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    /** What the render thread was doing in all the slow frames of late, from when they were late on. */
+    String places(long wallMillis) {
+        RtLateFrameWatch.Place all = new RtLateFrameWatch.Place();
+        for (Moment moment : moments) {
+            if (wallMillis - moment.startMillis <= KEPT_MINUTES * 60_000L) {
+                all.add(moment.seen);
+            }
+        }
+        return all.nanos == 0L ? "" : String.format(Locale.ROOT,
+                "where the render thread was while those frames were late (%.0f ms):\n", all.nanos / 1.0e6) + all.text(WATCH_LINES);
     }
 
     /** What took longer than usual, the most expensive first; trifles are left out. */

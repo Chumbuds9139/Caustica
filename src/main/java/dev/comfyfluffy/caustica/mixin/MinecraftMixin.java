@@ -57,7 +57,7 @@ public abstract class MinecraftMixin {
 	@Inject(method = "runTick",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;renderFrame(Z)V"))
 	private void caustica$reflexSimEnd(boolean advanceGameTime, CallbackInfo ci) {
-		RtSlowFrames.INSTANCE.pictureStarts();
+		RtSlowFrames.INSTANCE.was(RtSlowFrames.Part.GAME);
 		if (RtBackgroundPause.paused()) {
 			return;
 		}
@@ -65,6 +65,31 @@ public abstract class MinecraftMixin {
 		if (device != null) {
 			RtReflex.INSTANCE.marker(device.vkDevice(), RtReflex.MARKER_SIMULATION_END);
 		}
+	}
+
+	/** What a slow frame spent its time on, for the F8 report. Nothing else depends on these four. */
+	@Inject(method = "renderFrame", require = 0, at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/client/renderer/GameRenderer;extract(Lnet/minecraft/client/DeltaTracker;Z)V"))
+	private void caustica$lightIsUpToDate(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.was(RtSlowFrames.Part.LIGHT);
+	}
+
+	@Inject(method = "renderFrame", require = 0, at = @At(value = "INVOKE",
+			target = "Lcom/mojang/blaze3d/systems/RenderSystem;executePendingTasks()V"))
+	private void caustica$pictureIsPrepared(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.was(RtSlowFrames.Part.PREPARING);
+	}
+
+	@Inject(method = "renderFrame", require = 0, at = @At(value = "INVOKE",
+			target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V"))
+	private void caustica$pictureIsDrawn(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.was(RtSlowFrames.Part.DRAWING);
+	}
+
+	@Inject(method = "renderFrame", require = 0, at = @At(value = "INVOKE",
+			target = "Lcom/mojang/renderpearl/api/device/GpuSurface;present()V"))
+	private void caustica$pictureIsSubmitted(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.was(RtSlowFrames.Part.SUBMIT);
 	}
 
 	/**

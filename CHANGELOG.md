@@ -55,8 +55,9 @@
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
 - **F8 also says why the game stuttered.** The report of the performance test lists the slow moments of the last 15 minutes
-  and what took longer than usual in each: the graphics card, the screen, new terrain, mobs, packets or garbage collection. The
-  test itself is shorter, and the report names the screen, frame generation and the video memory in use.
+  and what took longer than usual in each: the graphics card, the screen, new terrain, mobs, packets or garbage collection.
+  Below them it says what the game was doing while those frames were late. The test itself is shorter, and the report names
+  the screen, frame generation and the video memory in use.
 - **PBR packs need less video memory.** Their normal and specular maps no longer fill the game's own texture atlases as
   well, which a pack could make four times as large.
 - **Relief stops where it is too small to see.** Beyond about 8 blocks it fades into the normal map, which costs less.
