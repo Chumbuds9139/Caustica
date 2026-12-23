@@ -187,7 +187,8 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
 
     // As far as a path of pass B can look through glass and water (see MAX_FREE_LAYERS there).
     for (uint crossing = 0u; crossing < (worldPush.maxBounces & 0xFFu) + MAX_FREE_LAYERS; ++crossing) {
-        traceGuide(CULL_PRIMARY, ro, RAY_TMIN, direction, 10000.0,
+        // From 0, as pass B's rays: a block that touches the glass is a tenth of RAY_TMIN behind it.
+        traceGuide(CULL_PRIMARY, ro, 0.0, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         if (payload.hitT <= 0.0) {
             setTransmissionGuide((ro + direction * 1.0e6) - worldPush.camOffset,

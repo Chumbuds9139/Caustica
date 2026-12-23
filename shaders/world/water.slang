@@ -352,7 +352,8 @@ public float3 waterWaveContinueOrigin(WaterWaves waves, float3 rd, float bias) {
         if (planeSide < bias) origin += waves.geometricNormal * (bias - planeSide);
     } else {
         if (planeSide > -bias) origin -= waves.geometricNormal * (planeSide + bias);
-        origin.xz = waves.planePos.xz;
+        // The side of a waterfall has no waves, and its bias is all horizontal.
+        if (abs(waves.geometricNormal.y) >= 0.5) origin.xz = waves.planePos.xz;
     }
     return origin;
 }
