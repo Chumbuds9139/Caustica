@@ -19,7 +19,7 @@ final class RtEntityCaptureCoplanarTest {
         int model = capture.verts.size() / 3;
         add(capture, 8.0f, true, 2, WHITE, RtAccel.ENTITY_BUCKET_OPAQUE);
         add(capture, 8.0f, true, 3, GREEN, RtAccel.ENTITY_BUCKET_ANY_HIT);
-        capture.resolveCoplanar(model);
+        capture.resolveCoplanar(model, null);
 
         assertEquals(3, quads(capture));
         assertEquals(5.0f, z(capture, 0), 0.0f);
@@ -35,7 +35,7 @@ final class RtEntityCaptureCoplanarTest {
         add(capture, 8.0f, false, 4, WHITE, RtAccel.ENTITY_BUCKET_ANY_HIT);
         add(capture, 8.0f, true, 4, WHITE, RtAccel.ENTITY_BUCKET_ANY_HIT);
         add(capture, 9.0f, true, 5, WHITE, RtAccel.ENTITY_BUCKET_OPAQUE);
-        capture.resolveCoplanar(0);
+        capture.resolveCoplanar(0, null);
 
         assertEquals(2, quads(capture));
         assertEquals(24, capture.verts.size());
@@ -50,6 +50,49 @@ final class RtEntityCaptureCoplanarTest {
         assertEquals(RtAccel.ENTITY_BUCKET_ANY_HIT, capture.alphaBuckets.getInt(1));
         assertEquals(RtAccel.ENTITY_BUCKET_OPAQUE, capture.alphaBuckets.getInt(2));
         capture.packGeometry(); // counts still add up
+    }
+
+    /** The glow around a redstone torch's head goes in every frame, and nothing goes where there is none. */
+    @Test
+    void theGlowAroundATorchIsLeftOutEveryTime() {
+        Object torch = new Object(), lamp = new Object();
+        for (int frame = 0; frame < 3; frame++) {
+            RtEntityCapture capture = new RtEntityCapture();
+            box(capture, 0.45f, 0.55f, 1.0f);
+            capture.resolveCoplanar(0, lamp);
+            assertEquals(6, quads(capture));
+            int model = capture.verts.size() / 3;
+            box(capture, 0.45f, 0.55f, 1.0f);
+            box(capture, 0.40f, 0.60f, -1.0f);
+            capture.resolveCoplanar(model, torch);
+            assertEquals(6 + 6, quads(capture));
+        }
+        // The same name for something else: a repeater that has been switched on.
+        RtEntityCapture capture = new RtEntityCapture();
+        box(capture, 0.45f, 0.55f, 1.0f);
+        box(capture, 0.40f, 0.60f, -1.0f);
+        capture.resolveCoplanar(0, lamp);
+        assertEquals(6, quads(capture));
+    }
+
+    /** The six faces of a cube; {@code facing} is 1 when they look outward and -1 when they look in. */
+    private static void box(RtEntityCapture capture, float lo, float hi, float facing) {
+        capture.currentMaterialId = 1;
+        capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_OPAQUE;
+        for (int axis = 0; axis < 3; axis++) {
+            for (int side = 0; side < 2; side++) {
+                float[][] corner = new float[3][4];
+                for (int k = 0; k < 4; k++) {
+                    corner[axis][k] = side == 0 ? lo : hi;
+                    corner[(axis + 1) % 3][k] = k == 0 || k == 3 ? lo : hi;
+                    corner[(axis + 2) % 3][k] = k < 2 ? lo : hi;
+                }
+                float[] normal = new float[3];
+                normal[axis] = side == 0 ? -facing : facing;
+                capture.addDirectQuad(corner[0], corner[1], corner[2], new float[]{0, 1, 1, 0}, new float[]{0, 0, 1, 1},
+                        normal[0], normal[1], normal[2], WHITE);
+            }
+        }
     }
 
     private static void add(RtEntityCapture capture, float z, boolean south, int material, int color, int bucket) {

@@ -18,14 +18,19 @@ public final class RtInsideOutBoxes {
     private RtInsideOutBoxes() {
     }
 
-    /** Set {@link RtCoplanarQuads.Quad#insideOut} on the first {@code n} quads, true for those of such a box. */
-    public static void mark(List<? extends RtCoplanarQuads.Quad> quads, int n) {
+    /**
+     * Set {@link RtCoplanarQuads.Quad#insideOut} on the first {@code n} quads, true for those of such a box.
+     *
+     * @return whether there is one
+     */
+    public static boolean mark(List<? extends RtCoplanarQuads.Quad> quads, int n) {
         for (int i = 0; i < n; i++) {
             quads.get(i).insideOut = false;
         }
         if (n <= MIN_FACES || !anyFaceToFace(quads, n)) {
-            return;
+            return false;
         }
+        boolean found = false;
         boolean[] done = new boolean[n];
         int[] part = new int[n];
         for (int first = 0; first < n; first++) {
@@ -45,11 +50,13 @@ public final class RtInsideOutBoxes {
                 }
             }
             if (size >= MIN_FACES && insideOut(quads, n, part, size)) {
+                found = true;
                 for (int k = 0; k < size; k++) {
                     quads.get(part[k]).insideOut = true;
                 }
             }
         }
+        return found;
     }
 
     private static boolean candidate(RtCoplanarQuads.Quad q) {

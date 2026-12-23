@@ -513,7 +513,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             for (BakedQuad q : quads) {
                 addQuad(pose, q, tintLayers);
             }
-            capture.resolveCoplanar(firstVertex);
+            capture.resolveCoplanar(firstVertex, quads.isEmpty() ? null : quads.getFirst());
         } finally {
             RtFrameStats.FRAME.endStage("entity.capture.submit.bakedQuads", started);
             countBakedOutput(idxStart);
@@ -1271,7 +1271,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.clearUvRemap();
             emittedBlockRandom.setSeed(seed);
             model.emitQuads(blockQuadEmitter, view, pos, state, emittedBlockRandom, NEVER_CULL);
-            capture.resolveCoplanar(firstVertex);
+            capture.resolveCoplanar(firstVertex, model);
         } finally {
             emittedBlockPose = null;
             emittedBlockView = null;
@@ -1371,7 +1371,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.clearUvRemap();
             mesh.forEach(quad -> addMeshQuad(pose, quad, tintLayers, itemMesh,
                     null, null, null, 0f, 0f, 0f));
-            capture.resolveCoplanar(firstVertex);
+            capture.resolveCoplanar(firstVertex, null);
         } finally {
             RtFrameStats.FRAME.endStage("entity.capture.submit.bakedQuads", started);
             countBakedOutput(idxStart);
