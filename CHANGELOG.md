@@ -46,7 +46,7 @@
   the size and brightness of their glowing pixels: a placed torch gave a tenth of what the same torch gives in the hand.
   They now cast at least the light their light level stands for, not counting what their own block keeps in: campfires,
   candles and sea pickles too. The flame itself looks the same. New option: Boost Weak Lamps (on by default). If lamps are too
-  bright for you outdoors at night, lower Block Emissive Intensity.
+  bright for you outdoors at night, lower Emissive Block Intensity.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a
