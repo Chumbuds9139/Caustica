@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica 자체 엔진은 어떤 GPU에서도 되고 최대 4배입니다. AMD FSR 3.1은 2배 고정입니다.",
 	"caustica.options.rt.fgEngine.native": "Caustica 자체 엔진",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "균일한 프레임 간격",
+	"caustica.options.rt.fgEvenPacing.tooltip": "생성한 프레임과 렌더링한 프레임을 같은 간격으로 표시합니다. 주사율이 높은 화면에서 더 부드럽습니다. 끄면 바로 이어서 표시하며 렌더링한 프레임이 최대 반 프레임 일찍 나옵니다.",
 	"caustica.options.rt.fogHeader": "체적 안개",
 	"caustica.options.rt.fog": "체적 안개",
 	"caustica.options.rt.fog.tooltip": "실제 빛이 비추는 안개. 햇살, 달빛, 횃불 빛이 보이고 벽에 가려집니다.",

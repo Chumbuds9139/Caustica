@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica natif fonctionne sur tout GPU et va jusqu'à 4x. AMD FSR 3.1 est fixé à 2x.",
 	"caustica.options.rt.fgEngine.native": "Caustica natif",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "Intervalle d'images régulier",
+	"caustica.options.rt.fgEvenPacing.tooltip": "Affiche les images générées et rendues à intervalles égaux : plus fluide sur les écrans rapides. Désactivé, elles se suivent directement et les images rendues arrivent jusqu'à une demi-image plus tôt.",
 	"caustica.options.rt.fogHeader": "Brouillard volumétrique",
 	"caustica.options.rt.fog": "Brouillard volumétrique",
 	"caustica.options.rt.fog.tooltip": "Brouillard éclairé par une vraie lumière : rayons du soleil, clair de lune et lueur des torches, bloqués par les murs.",

@@ -3,9 +3,13 @@ package dev.comfyfluffy.caustica.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.rt.RtGpuWatchdog;
 import dev.comfyfluffy.caustica.rt.RtLoadGovernor;
+import dev.comfyfluffy.caustica.rt.RtReflex;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
@@ -18,12 +22,20 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(VulkanCommandEncoder.class)
 public abstract class VulkanCommandEncoderMixin {
+    @Shadow
+    @Final
+    private VulkanDevice device;
+
     @WrapOperation(
             method = "submit",
             at = @At(value = "INVOKE",
                     target = "Lcom/mojang/renderpearl/backend/vulkan/VulkanCommandEncoder;awaitSubmitCompletion(JJ)Z"))
     private boolean caustica$patientSubmitWait(VulkanCommandEncoder encoder, long submitIndex, long timeoutNanos,
                                                Operation<Boolean> original) {
+        // The frame's work is with the driver now; the wait below belongs to the frame before.
+        if (RtReflex.enabled()) {
+            RtReflex.INSTANCE.marker(this.device.vkDevice(), RtReflex.MARKER_RENDERSUBMIT_END);
+        }
         long started = System.nanoTime();
         try {
             return RtGpuWatchdog.await(slice -> original.call(encoder, submitIndex, slice), timeoutNanos,

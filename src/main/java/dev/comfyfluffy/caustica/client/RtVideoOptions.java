@@ -1688,6 +1688,30 @@ public final class RtVideoOptions {
         return button;
     }
 
+    /**
+     * Whether generated and rendered pictures are shown at equal intervals or right after each other
+     * ({@code RtPresentThread}). Null while frame generation is off, and on devices without a queue to spare for it.
+     */
+    public static Button fgEvenPacingButton() {
+        if (!CausticaConfig.Rt.Fg.ENABLED.value() || !dev.comfyfluffy.caustica.rt.RtPresentThread.available()
+                || RtUpscalerSupport.MODE_NONE.equals(RtUpscalerSupport.currentUpscalerMode())) {
+            return null;
+        }
+        CausticaConfig.BooleanSetting setting = CausticaConfig.Rt.Fg.EVEN_PACING;
+        Button button = Button.builder(fgEvenPacingLabel(), clicked -> {
+            setting.set(!setting.value());
+            clicked.setMessage(fgEvenPacingLabel());
+        }).width(310).build();
+        button.setTooltip(Tooltip.create(Component.translatable("caustica.options.rt.fgEvenPacing.tooltip")));
+        return button;
+    }
+
+    private static Component fgEvenPacingLabel() {
+        return Options.genericValueLabel(
+                Component.translatable("caustica.options.rt.fgEvenPacing"),
+                Component.translatable(CausticaConfig.Rt.Fg.EVEN_PACING.value() ? "options.on" : "options.off"));
+    }
+
     private static Component fgEngineLabel() {
         return Options.genericValueLabel(
                 Component.translatable("caustica.options.rt.fgEngine"),

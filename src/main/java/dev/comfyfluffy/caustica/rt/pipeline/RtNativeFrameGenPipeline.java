@@ -5,18 +5,11 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
-import org.lwjgl.vulkan.VkDescriptorImageInfo;
-import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
-import org.lwjgl.vulkan.VkDescriptorPoolSize;
-import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
-import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
-import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
-import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,20 +38,16 @@ public final class RtNativeFrameGenPipeline {
     private static final int PUSH_BYTES = 5 * Integer.BYTES;
 
     private final RtContext ctx;
-    private final long descriptorSetLayout;
-    private final long descriptorPool;
-    private final long descriptorSet;
+    private final RtDescriptorRing sets;
     private final long pipelineLayout;
     private final long pipelineSdr; // rgba8 variant
     private final long pipelineHdr; // rgba16f variant
     private boolean destroyed;
 
-    private RtNativeFrameGenPipeline(RtContext ctx, long dsl, long pool, long set, long layout,
+    private RtNativeFrameGenPipeline(RtContext ctx, RtDescriptorRing sets, long layout,
                                      long pipelineSdr, long pipelineHdr) {
         this.ctx = ctx;
-        this.descriptorSetLayout = dsl;
-        this.descriptorPool = pool;
-        this.descriptorSet = set;
+        this.sets = sets;
         this.pipelineLayout = layout;
         this.pipelineSdr = pipelineSdr;
         this.pipelineHdr = pipelineHdr;
@@ -67,40 +56,22 @@ public final class RtNativeFrameGenPipeline {
     public static RtNativeFrameGenPipeline create(RtContext ctx) {
         VkDevice vk = ctx.vk();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(4, stack);
-            for (int i = 0; i < 4; i++) {
-                binds.get(i).binding(i).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                        .descriptorCount(1).stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
-            }
-            VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
+            RtDescriptorRing sets = RtDescriptorRing.create(ctx, "native fg", RtNativeFrameGen.MAX_GENERATED_FRAMES,
+                    VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                    VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
             LongBuffer p = stack.mallocLong(1);
-            check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout(native fg)");
-            long dsl = p.get(0);
-            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, dsl, "native fg descriptor set layout");
-
-            VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(1, stack);
-            poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(4);
-            VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
-                    .maxSets(1).pPoolSizes(poolSizes);
-            check(VK10.vkCreateDescriptorPool(vk, dpci, null, p), "vkCreateDescriptorPool(native fg)");
-            long pool = p.get(0);
-
-            VkDescriptorSetAllocateInfo dsai = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
-                    .descriptorPool(pool).pSetLayouts(stack.longs(dsl));
-            check(VK10.vkAllocateDescriptorSets(vk, dsai, p), "vkAllocateDescriptorSets(native fg)");
-            long set = p.get(0);
 
             VkPushConstantRange.Buffer pushRange = VkPushConstantRange.calloc(1, stack);
             pushRange.get(0).stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT).offset(0).size(PUSH_BYTES);
             VkPipelineLayoutCreateInfo plci = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                    .pSetLayouts(stack.longs(dsl)).pPushConstantRanges(pushRange);
+                    .pSetLayouts(stack.longs(sets.layout)).pPushConstantRanges(pushRange);
             check(VK10.vkCreatePipelineLayout(vk, plci, null, p), "vkCreatePipelineLayout(native fg)");
             long layout = p.get(0);
 
             long pipelineSdr = createPipeline(ctx, vk, stack, layout, "native_fg_interp_rgba8.comp.spv", "native fg (rgba8)");
             long pipelineHdr = createPipeline(ctx, vk, stack, layout, "native_fg_interp.comp.spv", "native fg (rgba16f)");
 
-            return new RtNativeFrameGenPipeline(ctx, dsl, pool, set, layout, pipelineSdr, pipelineHdr);
+            return new RtNativeFrameGenPipeline(ctx, sets, layout, pipelineSdr, pipelineHdr);
         }
     }
 
@@ -123,28 +94,17 @@ public final class RtNativeFrameGenPipeline {
     /**
      * Interpolate one generated frame in place: writes the frame at temporal position {@code t}
      * (0 = prev, 1 = cur) between {@code prevView} and {@code curView} into {@code outView}, using
-     * the render-res motion guide. Bindings are rewritten on every call — the images change per
-     * generated frame and per resolution.
+     * the render-res motion guide.
      */
     public void dispatch(VkCommandBuffer cmd, long outView, long curView, long prevView, long motionView,
                          int displayWidth, int displayHeight, int renderWidth, int renderHeight,
                          float t, boolean hdr) {
         try (MemoryStack stack = MemoryStack.stackPush();
              RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "native fg interp")) {
-            long[] views = {outView, curView, prevView, motionView};
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(4, stack);
-            for (int i = 0; i < 4; i++) {
-                VkDescriptorImageInfo.Buffer info = VkDescriptorImageInfo.calloc(1, stack);
-                info.get(0).imageView(views[i]).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
-                writes.get(i).sType$Default().dstSet(descriptorSet).dstBinding(i)
-                        .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                        .pImageInfo(info);
-            }
-            VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
-
+            long set = sets.next(ctx, 0L, outView, curView, prevView, motionView);
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, hdr ? pipelineHdr : pipelineSdr);
             VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0,
-                    stack.longs(descriptorSet), null);
+                    stack.longs(set), null);
             ByteBuffer push = stack.malloc(PUSH_BYTES);
             push.putInt(0, displayWidth);
             push.putInt(4, displayHeight);
@@ -165,8 +125,7 @@ public final class RtNativeFrameGenPipeline {
         VK10.vkDestroyPipeline(vk, pipelineSdr, null);
         VK10.vkDestroyPipeline(vk, pipelineHdr, null);
         VK10.vkDestroyPipelineLayout(vk, pipelineLayout, null);
-        VK10.vkDestroyDescriptorPool(vk, descriptorPool, null);
-        VK10.vkDestroyDescriptorSetLayout(vk, descriptorSetLayout, null);
+        sets.destroy(ctx);
     }
 
     private static long loadModule(VkDevice vk, MemoryStack stack, String name) {

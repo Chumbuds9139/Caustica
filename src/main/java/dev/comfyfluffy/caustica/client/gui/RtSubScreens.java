@@ -69,7 +69,8 @@ public final class RtSubScreens {
                         RtSettingsSubScreen.Section.buttons(
                                 RtVideoOptions.frameGenerationButton(reopen),
                                 RtVideoOptions.fgMultiplierButton(),
-                                RtVideoOptions.fgEngineButton(reopen)),
+                                RtVideoOptions.fgEngineButton(reopen),
+                                RtVideoOptions.fgEvenPacingButton()),
                         RtSettingsSubScreen.Section.of(
                                 Component.translatable("caustica.options.rt.reflexHeader"),
                                 RtVideoOptions.reflexOptions(),
@@ -280,6 +281,7 @@ public final class RtSubScreens {
                 CausticaConfig.Rt.Fg.ENABLED,
                 CausticaConfig.Rt.Fg.MULTI_FRAME_COUNT,
                 CausticaConfig.Rt.Fg.NATIVE_ENGINE,
+                CausticaConfig.Rt.Fg.EVEN_PACING,
                 CausticaConfig.Rt.Reflex.ENABLED,
                 CausticaConfig.Rt.Reflex.LOW_LATENCY_BOOST,
                 CausticaConfig.Rt.Reflex.MINIMUM_INTERVAL_US);

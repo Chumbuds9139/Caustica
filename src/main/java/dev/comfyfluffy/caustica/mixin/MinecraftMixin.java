@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.client.RtBackgroundPause;
+import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 
@@ -25,8 +26,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * <p>SIMULATION_START/END bracket the tick/extract work that happens before rendering (from here through
  * just before {@code renderFrame} is called); RENDERSUBMIT/PRESENT markers are set from
- * {@code GameRendererMixin}/{@code VulkanGpuSurfaceMixin} respectively. No-ops entirely unless Reflex is
- * enabled AND {@link RtReflex#applySleepMode} has already succeeded for the current swapchain.
+ * {@code GameRendererMixin}/{@code VulkanCommandEncoderMixin}/{@code VulkanGpuSurfaceMixin} respectively. No-ops entirely
+ * unless Reflex is enabled and has taken hold of the current swapchain.
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
@@ -44,13 +45,11 @@ public abstract class MinecraftMixin {
 			return;
 		}
 		VulkanDevice device = caustica$reflexDevice();
-		long swapchain = RtReflex.INSTANCE.appliedSwapchain();
-		if (device == null || swapchain == 0L) {
+		if (device == null) {
 			return;
 		}
-		RtReflex.INSTANCE.sleep(device.vkDevice(), swapchain);
-		RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_SIMULATION_START,
-				RtReflex.INSTANCE.currentSimFrameId());
+		RtReflex.INSTANCE.sleep(device.vkDevice());
+		RtReflex.INSTANCE.marker(device.vkDevice(), RtReflex.MARKER_SIMULATION_START);
 	}
 
 	@Inject(method = "runTick",
@@ -60,12 +59,9 @@ public abstract class MinecraftMixin {
 			return;
 		}
 		VulkanDevice device = caustica$reflexDevice();
-		long swapchain = RtReflex.INSTANCE.appliedSwapchain();
-		if (device == null || swapchain == 0L) {
-			return;
+		if (device != null) {
+			RtReflex.INSTANCE.marker(device.vkDevice(), RtReflex.MARKER_SIMULATION_END);
 		}
-		RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_SIMULATION_END,
-				RtReflex.INSTANCE.currentSimFrameId());
 	}
 
 	/**
@@ -83,8 +79,9 @@ public abstract class MinecraftMixin {
 		return false;
 	}
 
+	/** The device if it can do Reflex, whether it is switched on or not: {@link RtReflex} follows the setting itself. */
 	private static VulkanDevice caustica$reflexDevice() {
-		if (!RtReflex.enabled()) {
+		if (!RtDeviceBringup.reflexEnabled()) {
 			return null;
 		}
 		return ((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device

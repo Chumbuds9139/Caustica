@@ -5,6 +5,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.client.RtUpscalerSupport;
+import dev.comfyfluffy.caustica.mixin.VulkanCommandEncoderAccessor;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg;
 import dev.comfyfluffy.caustica.rt.pipeline.RtFsrFrameGen;
@@ -28,6 +29,7 @@ import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
 
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.util.Arrays;
 
 /**
  * DLSS Frame Generation present engine (slice 2). Shows more than one image per rendered frame: the
@@ -39,7 +41,8 @@ import java.nio.LongBuffer;
  * once-per-frame {@code submit()} flushes our work in the same {@code vkQueueSubmit} that signals the real
  * frame — this is what makes our present semaphores actually get signaled (the deferred-submit model is why
  * a self-contained present here failed validation). Then at {@code present()} HEAD we present the extra
- * image(s) before MC presents the real one, giving display order generated-then-real.
+ * image(s) before MC presents the real one, giving display order generated-then-real. Where the device has a queue to
+ * spare, all of them go to {@link RtPresentThread} instead ({@link #presentEvenly}), which shows them at equal distances.
  *
  * <p>The generated frame is {@link RtDlssFg}'s real DLSSG-interpolated output (via
  * {@link RtComposite#fgInterpolate}); when there's simply no captured RT frame this tick (menu/loading/
@@ -66,6 +69,8 @@ public final class RtFramePresenter {
     private int[] pendingImageIndex = new int[0];
     private long[] pendingPresentSem = new long[0];
     private int pendingCount;
+    // Minecraft's encoder while this frame's pictures are to be shown evenly by RtPresentThread, else null.
+    private VulkanCommandEncoder evenly;
 
     // Present-rate diagnostics: real vs generated vkQueuePresentKHR calls per second, independent of MC's own
     // fps counter (which only counts rendered/simulated frames, not our extra presents).
@@ -125,6 +130,7 @@ public final class RtFramePresenter {
         if (failed || swapchain == 0L || srcImage == 0L || generatedCount <= 0) {
             return;
         }
+        evenly = RtPresentThread.INSTANCE.usable() ? enc : null;
         if (swapchainImages.size() != loggedImageCount) {
             loggedImageCount = swapchainImages.size();
             CausticaMod.LOGGER.info("FG: swapchain has {} images (each generated frame needs one per "
@@ -164,7 +170,8 @@ public final class RtFramePresenter {
                     // acquire keeps the worst-case stall at ~4ms, nowhere near the frame budget;
                     // the old unbounded wait (pre-diagnostic) is what froze the loop, not a short
                     // bounded one. Still non-fatal: on miss, present what we already recorded.
-                    int r = KHRSwapchain.vkAcquireNextImageKHR(device.vkDevice(), swapchain, 1_000_000L, acquireSem, 0L, pIndex);
+                    int r = RtPresentThread.INSTANCE.acquire(1_000_000L, timeout -> KHRSwapchain.vkAcquireNextImageKHR(
+                            device.vkDevice(), swapchain, timeout, acquireSem, 0L, pIndex));
                     if (r != VK10.VK_SUCCESS && r != 1000001003 /* SUBOPTIMAL */) {
                         acquireSkippedInWindow++;
                         break; // present what we already recorded this frame
@@ -187,14 +194,49 @@ public final class RtFramePresenter {
     }
 
     /**
+     * Whether this frame's pictures, the rendered one included, go out through {@link #presentEvenly}. True from
+     * {@link #prepareExtraFrames} until then.
+     */
+    public boolean presentsEvenly() {
+        return evenly != null;
+    }
+
+    /**
+     * Instead of Minecraft's own present: hand the generated pictures and the rendered one, which {@code rendered} was going
+     * to present, to {@link RtPresentThread}.
+     *
+     * @param presentId the frame's Reflex id, 0 without Reflex
+     * @return what the present would have returned
+     */
+    public int presentEvenly(VulkanDevice device, long swapchain, VkPresentInfoKHR rendered, long presentId) {
+        int generated = pendingCount;
+        int[] images = Arrays.copyOf(pendingImageIndex, generated + 1);
+        long[] waits = Arrays.copyOf(pendingPresentSem, generated + 1);
+        images[generated] = rendered.pImageIndices().get(0);
+        waits[generated] = rendered.pWaitSemaphores().get(0);
+        VulkanCommandEncoderAccessor submits = (VulkanCommandEncoderAccessor) (Object) evenly;
+        evenly = null;
+        pendingCount = 0;
+        logPresentRate(generated);
+        return RtPresentThread.INSTANCE.show(new RtPresentThread.Frame(device.vkDevice(), RtPresentThread.INSTANCE.queue(),
+                swapchain, images, waits, submits.caustica$submitSemaphore(), submits.caustica$currentSubmitIndex() - 1L,
+                presentId));
+    }
+
+    /**
      * Present the frames acquired in {@link #prepareExtraFrames} (call at {@code present()} HEAD, after MC's
      * {@code submit()} has flushed — so the present semaphores are signaled — and before MC presents the real
-     * frame, giving generated-then-real order).
+     * frame, giving generated-then-real order). When they are shown evenly this leaves them to {@link #presentEvenly}.
      */
     public void flushPendingPresents(long swapchain, VkQueue presentQueue) {
         if (suspendedPresents > 0) {
             suspendedPresents--;
         }
+        if (evenly != null) {
+            return;
+        }
+        // Minecraft presents this frame by itself, on another queue: the frames before it must be on the screen first.
+        RtPresentThread.INSTANCE.drain();
         int presentedThisFrame = 0;
         if (!failed && pendingCount != 0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -243,13 +285,14 @@ public final class RtFramePresenter {
         double seconds = elapsed / 1.0e9;
         double realFps = realFramesInWindow / seconds;
         double totalFps = (realFramesInWindow + generatedFramesInWindow) / seconds;
+        String gaps = RtPresentThread.INSTANCE.takeGaps();
         CausticaMod.LOGGER.info(
                 "[FG present-rate] real={} gen={} realFps={} totalPresentFps={} configuredMultiFrameCount={} "
-                        + "interpOk={} interpFallbackDuplicate={} acquireSkipped={} {}",
+                        + "interpOk={} interpFallbackDuplicate={} acquireSkipped={} shown generated/real={} {}",
                 realFramesInWindow, generatedFramesInWindow,
                 String.format("%.1f", realFps), String.format("%.1f", totalFps),
                 RtComposite.fgGeneratedCount(), interpOkInWindow, interpFallbackInWindow,
-                acquireSkippedInWindow, RtComposite.INSTANCE.fgProbeSummary());
+                acquireSkippedInWindow, gaps == null ? "back to back" : gaps, RtComposite.INSTANCE.fgProbeSummary());
         logWindowStartNs = now;
         realFramesInWindow = 0;
         generatedFramesInWindow = 0;
@@ -330,8 +373,15 @@ public final class RtFramePresenter {
         acquireCursor = 0;
     }
 
-    /** Destroy the acquire-semaphore pool (device teardown). */
-    public void destroy(VulkanDevice device) {
+    /** Device teardown. */
+    public void shutdown(VulkanDevice device) {
+        RtPresentThread.INSTANCE.stop();
+        evenly = null;
+        destroy(device);
+    }
+
+    /** Destroy the acquire-semaphore pool. */
+    private void destroy(VulkanDevice device) {
         for (long sem : acquireSemaphores) {
             if (sem != 0L) {
                 VK10.vkDestroySemaphore(device.vkDevice(), sem, null);

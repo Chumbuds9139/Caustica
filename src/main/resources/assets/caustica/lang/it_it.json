@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica nativo funziona su qualsiasi GPU e arriva a 4x. AMD FSR 3.1 è fisso a 2x.",
 	"caustica.options.rt.fgEngine.native": "Caustica nativo",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "Intervallo uniforme dei fotogrammi",
+	"caustica.options.rt.fgEvenPacing.tooltip": "Mostra i fotogrammi generati e renderizzati a intervalli uguali: più fluido sugli schermi veloci. Disattivato, si susseguono subito e quelli renderizzati arrivano fino a mezzo fotogramma prima.",
 	"caustica.options.rt.fogHeader": "Nebbia volumetrica",
 	"caustica.options.rt.fog": "Nebbia volumetrica",
 	"caustica.options.rt.fog.tooltip": "Nebbia illuminata da luce reale: raggi di sole, luce lunare e bagliore delle torce, bloccati dai muri.",

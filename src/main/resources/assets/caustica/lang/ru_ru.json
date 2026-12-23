@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Собственный движок Caustica работает на любой видеокарте, до 4x. AMD FSR 3.1 — только 2x.",
 	"caustica.options.rt.fgEngine.native": "Собственный движок Caustica",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "Равномерный вывод кадров",
+	"caustica.options.rt.fgEvenPacing.tooltip": "Показывает созданные и отрисованные кадры через равные промежутки: плавнее на быстрых экранах. Выкл. — сразу друг за другом, отрисованные кадры выходят раньше на величину до полукадра.",
 	"caustica.options.rt.fogHeader": "Объёмный туман",
 	"caustica.options.rt.fog": "Объёмный туман",
 	"caustica.options.rt.fog.tooltip": "Туман, освещённый настоящим светом: солнечные лучи, лунный свет и сияние факелов, перекрываемые стенами.",

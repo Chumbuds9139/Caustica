@@ -5,6 +5,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
+import dev.comfyfluffy.caustica.rt.RtContext;
 
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -135,7 +136,12 @@ public final class NrdRuntime {
     /** Best-effort {@code vkDeviceWaitIdle} on the renderer's device; ignored if it is unavailable. */
     private static void waitDeviceIdle() {
         if (((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
-            VK10.vkDeviceWaitIdle(device.vkDevice());
+            RtContext ctx = RtContext.currentOrNull();
+            if (ctx != null && ctx.device() == device) {
+                ctx.waitIdle(); // keeps the other threads that use a queue out meanwhile
+            } else {
+                VK10.vkDeviceWaitIdle(device.vkDevice());
+            }
         }
     }
 

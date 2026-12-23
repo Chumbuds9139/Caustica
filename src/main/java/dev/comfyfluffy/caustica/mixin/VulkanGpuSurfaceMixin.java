@@ -12,6 +12,7 @@ import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtHdr;
+import dev.comfyfluffy.caustica.rt.RtPresentThread;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import it.unimi.dsi.fastutil.longs.LongList;
 import org.lwjgl.system.MemoryStack;
@@ -117,7 +118,8 @@ public abstract class VulkanGpuSurfaceMixin {
 			com.llamalad7.mixinextras.injector.wrapoperation.Operation<Integer> original) {
 		int[] result = {org.lwjgl.vulkan.VK10.VK_TIMEOUT};
 		dev.comfyfluffy.caustica.rt.RtGpuWatchdog.await(slice -> {
-			result[0] = original.call(vkDevice, swapchainHandle, slice, semaphore, fence, imageIndex);
+			result[0] = RtPresentThread.INSTANCE.acquire(slice,
+					timeout -> original.call(vkDevice, swapchainHandle, timeout, semaphore, fence, imageIndex));
 			return result[0] != org.lwjgl.vulkan.VK10.VK_TIMEOUT;
 		}, timeoutNanos, "the next swapchain image");
 		return result[0];
@@ -204,12 +206,15 @@ public abstract class VulkanGpuSurfaceMixin {
 	}
 
 	/**
-	 * The FG image-pool target: room for the DLSS MFG maximum (4 generated = 5x) + 1 real + 1 on
-	 * display + spares. FSR 3.1 only ever generates 1 frame per real one, but the pool is sized for
-	 * the best case of any backend so the same swapchain works whichever FG rides on it.
+	 * The fewest images a swapchain gets: enough for one generated picture per rendered frame. Three frames can be on
+	 * their way at once (recorded, on the graphics card, waiting for their turn on the screen).
 	 */
 	@Unique
 	private static final int caustica$FG_SWAPCHAIN_IMAGES = 8;
+
+	/** What {@link #caustica$imagesForFrameGeneration} said when the swapchain was made. */
+	@Unique
+	private int caustica$sizedForFrameGeneration;
 
 	/** The present mode the swapchain was actually created with (after the FIFO forcing), -1 = unknown. */
 	@Unique
@@ -217,6 +222,13 @@ public abstract class VulkanGpuSurfaceMixin {
 
 	@Unique
 	private void caustica$configureSwapchainForFg(VkSwapchainCreateInfoKHR pCreateInfo) {
+		// Its pictures are drawn on the graphics queue and may be presented from RtPresentThread's.
+		int graphicsFamily = this.device.graphicsQueue().queueFamilyIndex();
+		if (RtPresentThread.available() && RtDeviceBringup.presentQueueFamilyIndex() != graphicsFamily) {
+			// In the stack frame of the calling configure(), which is still open when the swapchain is made.
+			pCreateInfo.imageSharingMode(VK10.VK_SHARING_MODE_CONCURRENT)
+					.pQueueFamilyIndices(MemoryStack.stackGet().ints(graphicsFamily, RtDeviceBringup.presentQueueFamilyIndex()));
+		}
 		// Applied UNCONDITIONALLY (not gated on the FG toggle): FG is flipped on/off at runtime from
 		// the Video Settings screen, but present mode and image count are swapchain-CREATION-time
 		// properties. If we only deepened the pool when FG was already enabled at creation, toggling
@@ -238,8 +250,9 @@ public abstract class VulkanGpuSurfaceMixin {
 		// Deepen the image pool: each generated frame needs its own swapchain image on top of the
 		// real frame's and the one the display scans out — vanilla's ~3-image pool hard-caps FG
 		// at ~2x no matter the multiplier.
-		if (pCreateInfo.minImageCount() < caustica$FG_SWAPCHAIN_IMAGES) {
-			int target = caustica$FG_SWAPCHAIN_IMAGES;
+		this.caustica$sizedForFrameGeneration = caustica$imagesForFrameGeneration();
+		int target = Math.max(caustica$FG_SWAPCHAIN_IMAGES, this.caustica$sizedForFrameGeneration);
+		if (pCreateInfo.minImageCount() < target) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR caps =
 						org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR.calloc(stack);
@@ -258,17 +271,29 @@ public abstract class VulkanGpuSurfaceMixin {
 		}
 	}
 
-	/**
-	 * Reflex Phase 1b: (re)apply the sleep-mode config for the just-(re)configured swapchain. Per spec this
-	 * is scoped to a specific swapchain object, so it must be re-called whenever {@code configure()} builds a
-	 * new one (e.g. resize) — {@link RtReflex#applySleepMode} is idempotent (no-op if unchanged), so calling
-	 * it unconditionally here is cheap. No-op when Reflex isn't enabled + device-supported.
-	 */
-	@Inject(method = "configure", at = @At("TAIL"))
-	private void caustica$applyReflexSleepMode(GpuSurface.Configuration config, CallbackInfo ci) {
-		if (RtDeviceBringup.reflexEnabled()) {
-			RtReflex.INSTANCE.applySleepMode(this.device.vkDevice(), this.swapchain);
+	/** Three frames of the chosen multiplier, where the backend can generate that many; 0 while frame generation is off. */
+	@Unique
+	private static int caustica$imagesForFrameGeneration() {
+		return CausticaConfig.Rt.Fg.ENABLED.value()
+				? 3 * (dev.comfyfluffy.caustica.rt.RtComposite.fgGeneratedCount() + 1) : 0;
+	}
+
+	/** The present thread and Reflex use the swapchain between frames too: they must let go of it first. */
+	@Inject(method = "destroySwapchain", at = @At("HEAD"))
+	private void caustica$releaseSwapchain(CallbackInfo ci) {
+		if (this.swapchain != 0L) {
+			RtPresentThread.INSTANCE.swapchainGoing();
+			RtReflex.INSTANCE.swapchainGoing();
 		}
+	}
+
+	/** Reflex's sleep mode belongs to one swapchain object, so it is applied again to every new one (e.g. resize). */
+	@Inject(method = "configure", at = @At("TAIL"))
+	private void caustica$swapchainCreated(GpuSurface.Configuration config, CallbackInfo ci) {
+		if (RtDeviceBringup.reflexEnabled()) {
+			RtReflex.INSTANCE.swapchainCreated(this.device.vkDevice(), this.swapchain);
+		}
+		RtPresentThread.INSTANCE.swapchainCreated(this.device, this.surface);
 		// DLSS-FG diagnostic: MAILBOX/IMMEDIATE present modes let a later present silently replace/skip an
 		// earlier queued-but-not-yet-scanned-out one, which would drop FG's generated frame before the
 		// display ever shows it — even though our vkQueuePresentKHR call itself reports success. FIFO is the
@@ -296,30 +321,42 @@ public abstract class VulkanGpuSurfaceMixin {
 	}
 
 	/**
-	 * Reflex Phase 1b: PRESENT_START/END markers around the real frame's present, plus (when
-	 * {@code VK_KHR_present_id} is enabled) chaining a {@code VkPresentIdKHR} onto it so the marker's
-	 * {@code presentID} correlates with this exact present call. The FG-generated extra presents
-	 * ({@link RtFramePresenter}) are deliberately NOT marked/present-id'd — Reflex paces/measures the real
-	 * frame only. No-op passthrough unless Reflex has successfully applied sleep mode for this swapchain.
+	 * The rendered frame's present. With frame generation it goes to {@link RtPresentThread} together with the generated
+	 * ones, which shows them at equal distances; otherwise it happens here.
+	 *
+	 * <p>Reflex: PRESENT_START/END markers around it, plus (when {@code VK_KHR_present_id} is enabled) a
+	 * {@code VkPresentIdKHR} so the marker's {@code presentID} correlates with this exact present call. The generated
+	 * presents carry no id — Reflex paces/measures the rendered frame only. Nothing of this while Reflex has not
+	 * applied its sleep mode to this swapchain.
 	 */
 	@Redirect(method = "present",
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkQueuePresentKHR(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkPresentInfoKHR;)I"))
-	private int caustica$presentWithReflex(VkQueue queue, VkPresentInfoKHR presentInfo) {
+	private int caustica$present(VkQueue queue, VkPresentInfoKHR presentInfo) {
+		int result = caustica$presentFrame(queue, presentInfo);
+		int images = caustica$imagesForFrameGeneration();
+		if (result == VK10.VK_SUCCESS && images > this.swapchainImages.size() && images > this.caustica$sizedForFrameGeneration) {
+			// More pictures per frame were asked for than this swapchain has images for: Minecraft makes a new one.
+			return KHRSwapchain.VK_SUBOPTIMAL_KHR;
+		}
+		return result;
+	}
+
+	@Unique
+	private int caustica$presentFrame(VkQueue queue, VkPresentInfoKHR presentInfo) {
+		boolean evenly = RtFramePresenter.INSTANCE.presentsEvenly();
 		boolean reflexActive = RtReflex.enabled() && this.swapchain == RtReflex.INSTANCE.appliedSwapchain();
 		if (!reflexActive) {
-			return KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+			return evenly ? RtFramePresenter.INSTANCE.presentEvenly(this.device, this.swapchain, presentInfo, 0L)
+					: KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
 		}
 		VkDevice vkDevice = this.device.vkDevice();
-		// Own counter (not currentSimFrameId()): Minecraft can present outside the normal tick loop (e.g.
-		// Minecraft.setScreenAndShow's synchronous redraw when opening a world), so presentID must advance on
-		// every actual vkQueuePresentKHR call, not just once per sleep()/runTick — otherwise a stale, already-
-		// used id gets resent and VUID-VkPresentIdKHR-presentIds-04999 fires.
 		long presentId = RtReflex.INSTANCE.advancePresentId();
-		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_RENDERSUBMIT_END, presentId);
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_START, presentId);
 		int result;
-		if (RtDeviceBringup.presentIdEnabled()) {
+		if (evenly) {
+			result = RtFramePresenter.INSTANCE.presentEvenly(this.device, this.swapchain, presentInfo, presentId);
+		} else if (RtDeviceBringup.presentIdEnabled()) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				VkPresentIdKHR vkPresentId = VkPresentIdKHR.calloc(stack).sType$Default()
 						.pNext(presentInfo.pNext())
@@ -427,7 +464,8 @@ public abstract class VulkanGpuSurfaceMixin {
 
 	// Present the FG-generated frame(s) acquired/recorded at blitFromTexture TAIL — at present() HEAD, after
 	// Minecraft.java's encoder.submit() has flushed (so our present semaphores are signaled) and before MC
-	// presents the real frame, giving display order generated-then-real.
+	// presents the real frame, giving display order generated-then-real. When they are shown evenly, the
+	// present below takes them along instead.
 	@Inject(method = "present", at = @At("HEAD"))
 	private void caustica$flushGeneratedPresents(CallbackInfo ci) {
 		RtFramePresenter.INSTANCE.flushPendingPresents(this.swapchain, this.presentQueue);

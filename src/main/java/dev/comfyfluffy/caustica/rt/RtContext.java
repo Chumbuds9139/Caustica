@@ -639,7 +639,7 @@ public final class RtContext {
     public void waitIdle() {
         // vkDeviceWaitIdle is externally synchronized against every queue owned by the device.
         synchronized (deviceQueueHostLock) {
-            check(VK10.vkDeviceWaitIdle(vk), "vkDeviceWaitIdle");
+            RtPresentThread.INSTANCE.exclusively(() -> check(VK10.vkDeviceWaitIdle(vk), "vkDeviceWaitIdle"));
         }
     }
 
