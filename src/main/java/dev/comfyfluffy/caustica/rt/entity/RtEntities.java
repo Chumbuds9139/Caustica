@@ -1635,7 +1635,10 @@ public final class RtEntities {
                 return;
             }
         } else if (late && entry.accel != null && entry.owner == be && entry.lastEmitFrame == now - 1L
-                && now - entry.lastCapture < BE_CAPTURED_EVERY) {
+                && now - entry.lastCapture < BE_CAPTURED_EVERY
+                && entry.textureGeneration == RtEntityTextures.INSTANCE.generation()
+                && entry.signature == beSignature(be, Minecraft.getInstance().level, partial)) {
+            // Not where something is seen to have changed: a lid would take one step, stand still and then jump.
             entry.lastSeen = now;
             emitBe(ctx, build, entry, null, rbx, rby, rbz);
             entry.lastEmitFrame = now;
