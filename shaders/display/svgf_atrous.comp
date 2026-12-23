@@ -33,6 +33,7 @@ layout(binding = 2, set = 0, r32f)    uniform readonly  image2D viewZ;    // lin
 layout(binding = 3, set = 0, rgba16f) uniform readonly  image2D normal;   // world normal (xyz) + roughness (w)
 layout(binding = 4, set = 0, rgba16f) uniform readonly  image2D moments;  // z = accumulated frame count
 layout(binding = 5, set = 0, rgba16f) uniform readonly  image2D albedo;   // reflectance guide (weights, re-modulation)
+layout(binding = 6, set = 0, rgba16f) uniform readonly  image2D ownLight; // what the first stage left out of the light
 
 layout(push_constant) uniform Push {
     int width;
@@ -137,7 +138,7 @@ void main() {
     if (centerSky) {
         vec3 skyOut = cc;
         if (pc.modulate != 0) {
-            skyOut *= reflectance(pix);
+            skyOut = skyOut * reflectance(pix) + imageLoad(ownLight, pix).rgb;
         }
         imageStore(colorOut, pix, vec4(max(skyOut, vec3(0.0)), cv));
         return;
@@ -293,7 +294,7 @@ void main() {
         // Final iteration: leave lighting space. Everything above filtered demodulated radiance so
         // the kernels never averaged across texture detail; putting the albedo back now restores it
         // at full contrast, undimmed by the filter's reach.
-        filtered *= centerShare;
+        filtered = filtered * centerShare + imageLoad(ownLight, pix).rgb;
     }
     // ---- Diagnostic overlay. Final pass only, so nothing above is perturbed.
     if (pc.modulate != 0 && pc.debugMode != 0) {

@@ -83,6 +83,15 @@ float3 payloadEmittedLight() {
     return (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u ? light + unpackRgb9e5(payload.iorTransmission) : light;
 }
 
+// What a surface in plain view gives off itself. The built-in denoiser leaves it out of the light that it filters: there is
+// no noise in it, and lava put a pale rim on the blocks that lie in it.
+void tellOwnLight(int bounce, float3 light) {
+    if (bounce == 0 && builtInDenoiser()) {
+        uint2 pixel = DispatchRaysIndex().xy;
+        gNrdDiff[pixel] = gNrdDiff[pixel] + float4(light / float(samplesPerPixel()), 0.0);
+    }
+}
+
 // The share of the sun's or moon's light that arrives from `lightDir` on one side of a surface (`side` is its
 // normal there).
 //
@@ -632,6 +641,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
             float particleEmission = payloadEmission();
             if (particleEmission > 0.0) {
                 light.add(throughput * albedo * particleEmission * max(worldPush.lightScales.y, 0.0), path.lobe);
+                tellOwnLight(bounce, throughput * albedo * particleEmission * max(worldPush.lightScales.y, 0.0));
             }
 
             float3 lightDir = worldPush.lightDir.xyz;
@@ -776,6 +786,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal.
             if (!(lampSamplingOn() && payloadEmitterInList() && path.emittersSampled)) {
                 light.add(throughput * payloadEmittedLight(), path.lobe);
+                tellOwnLight(bounce, throughput * payloadEmittedLight());
                 if (path.updatesSharc) {
                     sharcBringBack(worldPush, sharcState, payloadEmittedLight(), throughput);
                 }
@@ -847,6 +858,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
             light.add(throughput * emissive, path.lobe);
+            tellOwnLight(bounce, throughput * emissive);
         }
 
         // NEE: direct light from the dominant celestial body (sun by day, moon by night) — Lambert
@@ -1122,6 +1134,9 @@ void main() {
     }
     // SHaRC debug view state, aggregated over every sample and split leaf this pixel traced.
     gv_sharcDbg = 0u;
+    if (builtInDenoiser()) {
+        gNrdDiff[dispatchIndex] = float4(0.0, 0.0, 0.0, 0.0); // see tellOwnLight
+    }
     PixelLight light;
     light.diffuse = float3(0.0, 0.0, 0.0);
     light.specular = float3(0.0, 0.0, 0.0);

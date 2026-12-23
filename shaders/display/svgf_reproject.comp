@@ -40,6 +40,7 @@ layout(binding = 8, set = 0, rgba16f) uniform readonly  image2D normal;     // w
 layout(binding = 9, set = 0, r32f)    uniform readonly  image2D prevViewZ;  // linear view depth, previous frame
 layout(binding = 10, set = 0, rgba16f) uniform readonly image2D prevNormal; // world normal, previous frame
 layout(binding = 11, set = 0, rgba16f) uniform readonly image2D albedo;     // reflectance guide (demodulation)
+layout(binding = 12, set = 0, rgba16f) uniform readonly image2D ownLight;   // what the surface gives off itself
 
 layout(push_constant) uniform Push {
     int width;
@@ -118,7 +119,9 @@ vec3 reflectance(ivec2 p) {
 // bare clamp: clamp() propagates NaN on most implementations.
 vec3 loadCurrent(ivec2 p, out float weight) {
     ivec2 q = clamp(p, ivec2(0), ivec2(pc.width - 1, pc.height - 1));
-    vec3 c = imageLoad(current, q).rgb;
+    // Lava's own light is no light that falls on it. In the filter it spread over the blocks beside it as if it were, and
+    // they got a pale rim. The last pass of the second stage puts it back.
+    vec3 c = imageLoad(current, q).rgb - imageLoad(ownLight, q).rgb;
     vec3 share = reflectance(q);
     weight = dot(share, LUMA);
     if (any(isnan(c)) || any(isinf(c))) {

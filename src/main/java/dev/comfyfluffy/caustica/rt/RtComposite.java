@@ -1847,7 +1847,8 @@ public final class RtComposite {
         gSpecMotion = ctx.createStorageImage(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide specular motion " + renderW + "x" + renderH);
         // gViewZ is live on every denoised path (SVGF's sky cutoff and NRD's IN_VIEWZ). The per-lobe
         // signal images are bound unconditionally because the world pipeline's descriptor layout
-        // carries their bindings, but the tracer only writes them under FEATURE_NRD.
+        // carries their bindings, but the tracer only writes them under FEATURE_NRD. SVGF gets the light that surfaces
+        // give off themselves in the first of the two.
         gViewZ = ctx.createStorageImage(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT, "nrd viewZ " + renderW + "x" + renderH);
         gNrdDiff = ctx.createStorageImage(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "nrd diffuse radiance+hitdist " + renderW + "x" + renderH);
         gNrdSpec = ctx.createStorageImage(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "nrd specular radiance+hitdist " + renderW + "x" + renderH);
@@ -1967,9 +1968,7 @@ public final class RtComposite {
             boolean fsrPath = !rrPath && RtFsrUpscaler.enabled() && debugView == 0;
             boolean xessPath = !rrPath && !fsrPath && RtXessUpscaler.enabled() && debugView == 0;
             // The denoise slot, in the same priority order ensureOutput allocated for:
-            // RR > NRD > SVGF. Both denoisers want a jittered trace — their temporal stage
-            // integrates the sub-pixel sequence, which is what resolves detail below the pixel grid
-            // and lets the upscaler reconstruct it — and both are told the exact jitter used.
+            // RR > NRD > SVGF.
             boolean nrdPath = !rrPath && RtNrdDenoiser.active() && debugView == 0;
             // SVGF is the fallback as well as the primary: if NRD is selected but its denoise call
             // fails this frame, the gate below (svgfPath && !nrdDone) lets SVGF take the slot
@@ -1998,14 +1997,9 @@ public final class RtComposite {
                 CausticaJitter.INSTANCE.prepareXess();
                 jitterX = CausticaJitter.INSTANCE.jitterPixelsX() * jitterSignX();
                 jitterY = CausticaJitter.INSTANCE.jitterPixelsY() * jitterSignY();
-            } else if (nrdPath || svgfPath) {
-                // A denoiser with no upscaler: still jitter, because the denoiser's temporal stage
-                // integrates the sequence into sub-pixel detail. FSR's phase-count rule is the
-                // renderer's long-standing default for this case.
-                CausticaJitter.INSTANCE.prepareFsr(renderW, displayW);
-                jitterX = CausticaJitter.INSTANCE.jitterPixelsX() * jitterSignX();
-                jitterY = CausticaJitter.INSTANCE.jitterPixelsY() * jitterSignY();
             }
+            // With a denoiser alone the rays stay in the middle of their pixels. It averages the light only and takes edges
+            // and textures from the frame at hand, so with jitter a still picture trembled by half a pixel.
             // FG reads the frame's jitter at present time (PREPARE wants the offset the rays used).
             fgJitterX = jitterX;
             fgJitterY = jitterY;
@@ -2490,7 +2484,7 @@ public final class RtComposite {
                             upscaleSource.view, historyIn.view, momentsIn.view,
                             historyOut.view, momentsOut.view, svgfFilterPing.view,
                             gMotion.view, gViewZ.view, gNormal.view,
-                            svgfPrevViewZ.view, svgfPrevNormal.view, gAlbedo.view,
+                            svgfPrevViewZ.view, svgfPrevNormal.view, gAlbedo.view, gNrdDiff.view,
                             svgfReset, SVGF_MAX_FRAMES, svgfCamForwardDelta);
                     VulkanCommandEncoder.memoryBarrier(cmd, stack); // reprojection visible to the wavelet
 
@@ -2510,7 +2504,7 @@ public final class RtComposite {
                         boolean lastPass = pass == RtSvgfDenoiser.ATROUS_PASSES - 1;
                         svgfDenoiser.atrous(cmd, renderW, renderH, pass, svgfParity,
                                 src.view, dst.view, gViewZ.view, gNormal.view, momentsOut.view,
-                                gAlbedo.view,
+                                gAlbedo.view, gNrdDiff.view,
                                 SVGF_PHI_LUMINANCE, SVGF_PHI_NORMAL, SVGF_PHI_DEPTH,
                                 extraSkySmooth, lastPass, svgfDebugView ? debugView : 0);
                         VulkanCommandEncoder.memoryBarrier(cmd, stack);
