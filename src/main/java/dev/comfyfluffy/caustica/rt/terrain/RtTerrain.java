@@ -48,6 +48,8 @@ import net.minecraft.data.AtlasIds;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.FluidState;
 import org.joml.Vector3fc;
 
@@ -474,7 +476,7 @@ public final class RtTerrain {
             drainDirty();
             for (LongIterator it = replacedColumnDrain.iterator(); it.hasNext(); ) {
                 long column = it.nextLong();
-                handleReplacedColumn(columnX(column), columnZ(column), loY, hiY);
+                handleReplacedColumn(chunkSource, columnX(column), columnZ(column), loY, hiY);
             }
             for (DirtyEvent event : dirtyEventDrain) {
                 handleDirtyEvent(event);
@@ -598,7 +600,7 @@ public final class RtTerrain {
                     continue;
                 }
                 loadedColumns.add(column);
-                addDesiredColumnSections(scx, scz, loY, hiY);
+                addDesiredColumnSections(chunkSource, scx, scz, loY, hiY);
             }
         }
 
@@ -648,7 +650,7 @@ public final class RtTerrain {
                 desiredColumns.add(column);
                 if (chunkSource.hasChunk(scx, scz)) {
                     loadedColumns.add(column);
-                    addDesiredColumnSections(scx, scz, loY, hiY);
+                    addDesiredColumnSections(chunkSource, scx, scz, loY, hiY);
                 }
             }
         }
@@ -668,7 +670,7 @@ public final class RtTerrain {
             }
             if (loaded) {
                 loadedColumns.add(column);
-                addDesiredColumnSections(scx, scz, loY, hiY);
+                addDesiredColumnSections(chunkSource, scx, scz, loY, hiY);
             } else {
                 loadedColumns.remove(column);
                 removeDesiredColumnSections(scx, scz, loY, hiY, removed);
@@ -676,20 +678,28 @@ public final class RtTerrain {
         }
     }
 
-    private void addDesiredColumnSections(int scx, int scz, int loY, int hiY) {
+    private void addDesiredColumnSections(ClientChunkCache chunkSource, int scx, int scz, int loY, int hiY) {
+        LevelChunk chunk = chunkSource.getChunk(scx, scz, ChunkStatus.FULL, false);
         for (int scy = loY; scy <= hiY; scy++) {
             long key = sectionKey(scx, scy, scz);
             desired.add(key);
-            enqueueMissingIfNeeded(key);
+            if (chunk != null && !resident.containsKey(key) && RtSectionSnapshots.isOnlyAir(chunk, scy)) {
+                // About half of a column is sky. There is nothing to build in it, whatever the neighbours are.
+                clearQueuedWork(key, true);
+                inFlight.left(key); // a build of what was there before may not go on show any more
+                empty.add(key);
+            } else {
+                enqueueMissingIfNeeded(key);
+            }
         }
     }
 
     private void removeDesiredColumnSections(int scx, int scz, int loY, int hiY, List<SectionGeom> removed) {
+        // Unloaded or out of the window — the chunk may reload with different data, so the cached
+        // snapshots can't be trusted past this point.
+        snapshots.invalidateColumn(scx, scz, loY, hiY);
         for (int scy = loY; scy <= hiY; scy++) {
             long key = sectionKey(scx, scy, scz);
-            // Unloaded or out of the window — the chunk may reload with different data, so the cached
-            // snapshot can't be trusted past this point.
-            snapshots.invalidate(key);
             desired.remove(key);
             clearQueuedWork(key, true);
             inFlight.left(key);
@@ -750,7 +760,8 @@ public final class RtTerrain {
     }
 
     private boolean handleDirtySection(long key, long dirtyGroup) {
-        snapshots.invalidate(key); // block data changed — the cached palette snapshot is stale
+        // block data changed — the cached palette snapshot is stale
+        snapshots.invalidate(sectionX(key), sectionY(key), sectionZ(key));
         // A build under way does not have this edit yet. First of all, because giving one up can break up
         // its group, and that notes the group's sections as empty again: after the removal below, the note
         // would keep this edit from being queued.
@@ -973,18 +984,20 @@ public final class RtTerrain {
     }
 
     /** Rebuild what was built from a chunk that has been replaced: its own sections and those that border it. */
-    private void handleReplacedColumn(int scx, int scz, int loY, int hiY) {
-        for (int scy = loY; scy <= hiY; scy++) {
-            // Also for sections nobody has built yet: a neighbour's build may have copied the old blocks.
-            snapshots.invalidate(sectionKey(scx, scy, scz));
-        }
+    private void handleReplacedColumn(ClientChunkCache chunkSource, int scx, int scz, int loY, int hiY) {
+        // Also for sections nobody has built yet: a neighbour's build may have copied the old blocks.
+        snapshots.invalidateColumn(scx, scz, loY, hiY);
         for (int x = scx - 1; x <= scx + 1; x++) {
             for (int z = scz - 1; z <= scz + 1; z++) {
                 if (!loadedColumns.contains(columnKey(x, z))) {
                     continue;
                 }
+                LevelChunk chunk = chunkSource.getChunk(x, z, ChunkStatus.FULL, false);
                 for (int scy = loY; scy <= hiY; scy++) {
                     long key = sectionKey(x, scy, z);
+                    if (empty.contains(key) && chunk != null && RtSectionSnapshots.isOnlyAir(chunk, scy)) {
+                        continue; // was and is without a block
+                    }
                     if (resident.containsKey(key) || empty.contains(key) || inFlight.isCurrent(key)) {
                         handleDirtySection(key, NO_DIRTY_GROUP);
                     }

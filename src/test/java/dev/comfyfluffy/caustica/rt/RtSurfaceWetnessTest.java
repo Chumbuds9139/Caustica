@@ -83,6 +83,8 @@ final class RtSurfaceWetnessTest {
                 "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtTerrainMesher.java"));
         String snapshots = Files.readString(root.resolve(
                 "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtSectionSnapshots.java"));
+        String columns = Files.readString(root.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtRainColumns.java"));
         assertTrue(common.contains("public float4   surfaceWetness;"));
         // Which SURFACES respond is per prim (see rainSurfaceResponseIsDecidedPerColumnNotPerCamera);
         // this lane is only the storm-wide switch that drives the wet/dry clock.
@@ -105,10 +107,9 @@ final class RtSurfaceWetnessTest {
         assertTrue(mesher.contains("snapshot.isRainExposed(m)"));
         assertTrue(mesher.contains("snapshot.isLiquidRainColumn(m)"));
         assertTrue(mesher.contains("snapshot.rainShelterDistance(m)"));
-        assertTrue(snapshots.contains("Heightmap.Types.MOTION_BLOCKING"));
+        assertTrue(columns.contains("Heightmap.Types.MOTION_BLOCKING"));
         assertTrue(snapshots.contains("boolean isRainExposed(BlockPos pos)"));
-        assertTrue(snapshots.contains("private void bakeRainShelterDistances()"));
-        assertTrue(snapshots.contains("private static final int RAIN_TRANSITION_RADIUS = 12;"),
+        assertTrue(columns.contains("static final int TRANSITION_RADIUS = 12;"),
                 "the baked shelter-distance map must cover the full slider range");
         assertTrue(hit.contains("bool rainWettable = (!nonSolid || cutoutSurface) && !translucentSurface"),
                 "solid and cutout surfaces are wettable, while translucent materials stay excluded");
@@ -147,6 +148,8 @@ final class RtSurfaceWetnessTest {
                 "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java"));
         String snapshots = Files.readString(root.resolve(
                 "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtSectionSnapshots.java"));
+        String columns = Files.readString(root.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtRainColumns.java"));
         String precipitation = Files.readString(root.resolve(
                 "src/main/java/dev/comfyfluffy/caustica/rt/RtPrecipitation.java"));
         String mesher = Files.readString(root.resolve(
@@ -161,21 +164,19 @@ final class RtSurfaceWetnessTest {
                 "the query must be clamped into the level before it reaches getBiome");
 
         // --- it is baked per column into the terrain snapshot ---
-        assertTrue(snapshots.contains("record RainColumnMap(int[] motionBlockingTopY, boolean[] liquidRain)"),
-                "the per-chunk snapshot must carry the biome answer alongside the heightmap");
-        assertTrue(snapshots.contains("liquid[index] = RtPrecipitation.isLiquidRain(level, blockX, blockZ, top);"),
-                "each apron column must be sampled at its own surface height");
+        assertTrue(columns.contains("liquid[z * 16 + x] = RtPrecipitation.isLiquidRain(level, minBlockX + x, "
+                + "minBlockZ + z, top);"), "each column must be sampled at its own surface height");
         assertTrue(snapshots.contains("boolean isLiquidRainColumn(BlockPos pos)"),
                 "the snapshot must expose the per-column biome answer on its own, next to the sky answer");
-        assertTrue(snapshots.contains("liquidRainColumn[(z + RAIN_TRANSITION_RADIUS) * RAIN_MAP_SIZE"),
-                "the biome answer must be read at this prim's own apron column");
+        assertTrue(snapshots.contains("return liquidRainColumn[z * 16 + x];"),
+                "the biome answer must be read at this prim's own column");
         assertTrue(mesher.contains("capture.rainBiome = snapshot.isLiquidRainColumn(m);"),
                 "every solid prim must carry its column's biome answer into the mesh");
         assertTrue(mesher.contains("flags |= TERRAIN_PRIM_RAIN_BIOME;"),
                 "that answer must reach the shader as a hard prim bit");
-        assertTrue(snapshots.contains("distance[i] = surfaceY >= motionBlockingTopY[i] - 1"),
+        assertTrue(columns.contains("distance[i] = blockY >= motionBlockingTopY[i] - 1 ? 0.0f : DISTANCE_INFINITY;"),
                 "the shelter field must keep seeding on sky exposure only, so its edge still fades");
-        assertFalse(snapshots.contains("&& liquidRainColumn[i]"),
+        assertFalse(columns.contains("&& liquidRain["),
                 "the biome answer must not enter the distance field: a fading field would blend it "
                         + "across the border and put rings several blocks inside the snow");
 
