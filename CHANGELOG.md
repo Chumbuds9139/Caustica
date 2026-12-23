@@ -85,6 +85,8 @@
   is the same one.
 - **Smoke, flames and rain show behind windows.** Behind glass or water they were missing or just a faint trace. Behind two or
   more panes the picture was full of black and red dots, and the Nether's haze began anew after every pane.
+- **Stained glass colours what is behind it.** Through a block of it things had only a hint of its colour, through a pane next
+  to none. Both now colour the view as strongly as in vanilla. Tinted glass, ice, slime and honey are a little stronger too.
 - **Less stutter on the way into rooms full of signs, chests and heads.** Each of them was worked out anew about a dozen times
   when it came into view. Now twice is enough, and where there are many the work is spread over more frames.
 - **Distant terrain interrupts the game less.** With Distant Horizons or Voxy, taking over new LODs kept the picture waiting

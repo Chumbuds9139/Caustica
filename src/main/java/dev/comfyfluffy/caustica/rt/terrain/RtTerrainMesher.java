@@ -107,6 +107,8 @@ final class RtTerrainMesher {
     static final int TERRAIN_PRIM_GOES_ON_DOWN = 8192;
     /** The corners are not meant to fit the normal: {@link RtTerrainDamage#markBent}. */
     static final int TERRAIN_PRIM_BENT = 16384;
+    /** A large face of a glass pane: {@link RtGlassJoins#isSideOfPane}. */
+    static final int TERRAIN_PRIM_PANE = 32768;
 
     /** Whether some rays go through this triangle even where its texture is opaque, by its TerrainPrim flags. */
     static boolean someRaysPass(float[] prim, int triangle) {
@@ -856,6 +858,7 @@ final class RtTerrainMesher {
 
         /** Emit one resolved quad, a face of glass without the frames it is not to have. */
         private void emit(PendingQuad q) {
+            q.sideOfPane = q.translucent && RtGlassJoins.isSideOfPane(state, q, originX, originZ);
             if (!q.translucent) {
                 write(q, 0.0f);
                 return;
@@ -938,6 +941,9 @@ final class RtTerrainMesher {
                 if (q.translucent) {
                     flags |= TERRAIN_PRIM_TRANSLUCENT;
                 }
+                if (q.sideOfPane) {
+                    flags |= TERRAIN_PRIM_PANE;
+                }
                 if (q.twoSided) {
                     flags |= TERRAIN_PRIM_TWO_SIDED;
                 }
@@ -1008,6 +1014,7 @@ final class RtTerrainMesher {
         float rainShelterDistance;
         TextureAtlasSprite sprite;
         boolean flame;
+        boolean sideOfPane;
     }
 
     /** Append one triangle's 3 corner UVs (6 floats) from packed UVPairs. UVPair packs u in the high 32

@@ -102,11 +102,12 @@ public float3 waterExtinction(float3 tint) {
 // it maps to extinction by inverting Beer-Lambert over that reference distance: transmittance t after one
 // block means sigma = -ln(t). `transmission` scales that transmittance, so it keeps the sense the
 // material's authored factor has everywhere else — 1 passes the tint through unchanged, 0 is opaque.
-// Clamped away from zero so a fully saturated texel stays finite instead of producing an infinite sigma.
+// Clamped away from zero so a fully saturated texel stays finite instead of producing an infinite sigma. Panes bring the
+// eighth power of theirs (surface.slang), so the limit is far below what a block can have.
 public static const float VOLUME_TINT_REFERENCE_DISTANCE = 1.0; // blocks
 public float3 volumeExtinction(float3 tint, float transmission) {
     float3 blockTransmittance = clamp(clamp(tint, 0.0, 1.0) * clamp(transmission, 0.0, 1.0),
-            1.0e-3, 1.0);
+            1.0e-7, 1.0);
     return -log(blockTransmittance) / VOLUME_TINT_REFERENCE_DISTANCE;
 }
 

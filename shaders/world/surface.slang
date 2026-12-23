@@ -790,19 +790,22 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     }
 
     // Stained glass / ice: a thin colored filter resolved in raygen
-    // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 − opacity),
-    // so a more opaque texel tints transmitted light more strongly.
+    // (material 3). albedo carries the transmission tint: what vanilla makes of a white wall behind the texel. It
+    // blends the texel over the picture as the screen gets it, in sRGB. The same done with light left stained glass
+    // almost without its colour.
     if (materialHeader.model == MATERIAL_DIELECTRIC) {
         float4 gtex = blockAlbedoAtlas.SampleLevel(uv, blockLod);
-        float3 gtexRgb = srgbToLinear(gtex.rgb);
-        float3 glassAlbedo = lerp(float3(1.0, 1.0, 1.0), gtexRgb * tint, gtex.a);
+        float3 glassAlbedo = srgbToLinear(lerp(float3(1.0, 1.0, 1.0), gtex.rgb, gtex.a))
+                * lerp(float3(1.0, 1.0, 1.0), tint, gtex.a);
         Surface glassSurface = evaluateMaterial(pc, materialHeader, uv, blockLod, glassAlbedo, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
                 materialHeader.params.x, materialHeader.params.y, 0.0, false, float3(0.0, 0.0, 0.0));
         n = glassSurface.normal;
         // Translucent blocks (glass, ice, …) are breakable too — apply the same overlay here, reusing
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
-        payload.albedo = half3(applyBreaking(pc, hit, glassAlbedo * glassSurface.ao, rayCone, n));
+        float3 filter = applyBreaking(pc, hit, glassAlbedo * glassSurface.ao, rayCone, n);
+        // The tint stands for a block of glass (see volumeExtinction). A pane has the same in an eighth of the way.
+        payload.albedo = half3((pr.flags & TERRAIN_PRIM_PANE) != 0u ? pow(filter, 8.0) : filter);
         payload.normal = half3(n);
         payload.hitT = hit.t;
         payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
