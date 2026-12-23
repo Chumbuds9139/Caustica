@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "Quanto da luz do cache é usada. Mais baixo escurece um pouco a luz refletida, mas suaviza as bordas do cache.",
 	"caustica.options.sharc.frameLifetime": "Vida do Quadro",
 	"caustica.options.sharc.frameLifetime.tooltip": "Por quanto tempo a luz fica no cache. Mais longo é mais suave, mas pode deixar luz antiga após grandes mudanças.",
-	"caustica.options.sharc.normalThreshold": "Limiar de Normal",
-	"caustica.options.sharc.normalThreshold.tooltip": "O quanto as superfícies precisam estar viradas para o mesmo lado para dividir a luz. Mais baixo divide mais, mas é menos preciso.",
 	"caustica.options.sharc.stableFrames": "Amostras Mínimas",
 	"caustica.options.sharc.stableFrames.tooltip": "Aumente se aparecerem clarões ao mover a câmera.",
 	"caustica.options.sharc.debug": "Registro de depuração",

@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "Part de la lumière du cache utilisée. Plus bas assombrit un peu la lumière renvoyée mais adoucit les bords du cache.",
 	"caustica.options.sharc.frameLifetime": "Durée de vie (frames)",
 	"caustica.options.sharc.frameLifetime.tooltip": "Durée de conservation de la lumière. Plus long est plus doux, mais peut laisser de l'ancienne lumière après un gros changement.",
-	"caustica.options.sharc.normalThreshold": "Seuil de normale",
-	"caustica.options.sharc.normalThreshold.tooltip": "À quel point les surfaces doivent être orientées pareil pour partager la lumière. Plus bas partage plus mais est moins précis.",
 	"caustica.options.sharc.stableFrames": "Échantillons min.",
 	"caustica.options.sharc.stableFrames.tooltip": "Augmentez-le si des flashs apparaissent quand la caméra bouge.",
 	"caustica.options.sharc.debug": "Journal de débogage",

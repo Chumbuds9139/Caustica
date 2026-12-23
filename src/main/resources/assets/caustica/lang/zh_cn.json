@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "缓存光的使用比例。调低会让反弹光稍暗，但缓存边界较柔和。",
 	"caustica.options.sharc.frameLifetime": "帧寿命",
 	"caustica.options.sharc.frameLifetime.tooltip": "缓存光保留多久。越长越平滑，但光照大变后可能残留旧光。",
-	"caustica.options.sharc.normalThreshold": "法线阈值",
-	"caustica.options.sharc.normalThreshold.tooltip": "表面朝向要多接近才能共用缓存光。越低共用越多但越不准。",
 	"caustica.options.sharc.stableFrames": "最小采样数",
 	"caustica.options.sharc.stableFrames.tooltip": "镜头移动时若新缓存格像闪光般跳出，可调高。",
 	"caustica.options.sharc.debug": "调试日志",

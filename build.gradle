@@ -700,7 +700,7 @@ tasks.register("verifyModJar") {
 			}
 			["world.rgen.spv", "world_inline.rgen.spv", "world_primary_inline.rgen.spv", "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv",
 			 "world_entity.rahit.spv", "world.rmiss.spv",
-			 "world_primary.rgen.spv", "shadow.rmiss.spv", "display.comp.spv", "svgf_reproject.comp.spv",
+			 "world_primary.rgen.spv", "shadow.rmiss.spv", "sharc_resolve.comp.spv", "display.comp.spv", "svgf_reproject.comp.spv",
 			 "exposure_hist.comp.spv", "sdr_present.comp.spv", "hdr_ui_composite.comp.spv",
 			 "overlay_fullscreen_triangle.vert.spv", "block_outline.vert.spv"].each { shader ->
 				if (zip.getEntry("caustica/rt/${shader}") == null) {

@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "캐시된 빛을 얼마나 쓸지. 낮추면 반사광이 조금 어두워지지만 캐시 경계가 부드러워집니다.",
 	"caustica.options.sharc.frameLifetime": "프레임 수명",
 	"caustica.options.sharc.frameLifetime.tooltip": "캐시된 빛을 유지하는 기간. 길수록 부드럽지만 빛이 크게 바뀌면 예전 빛이 남을 수 있습니다.",
-	"caustica.options.sharc.normalThreshold": "법선 임곗값",
-	"caustica.options.sharc.normalThreshold.tooltip": "빛을 공유하려면 표면 방향이 얼마나 비슷해야 하는지. 낮을수록 더 많이 공유하지만 덜 정확합니다.",
 	"caustica.options.sharc.stableFrames": "최소 샘플 수",
 	"caustica.options.sharc.stableFrames.tooltip": "카메라를 움직일 때 새 캐시 칸이 번쩍이며 나타나면 올리세요.",
 	"caustica.options.sharc.debug": "디버그 로깅",

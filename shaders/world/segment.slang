@@ -195,6 +195,8 @@ public struct PathFlags {
     public property bool emittersSampled { get { return has(2u); } set { put(2u, newValue); } }
     // A diffuse or rough lobe has blurred what the path sees from here on.
     public property bool scatteredRough { get { return has(4u); } set { put(4u, newValue); } }
+    // Two of them have.
+    public property bool scatteredTwice { get { return has(128u); } set { put(128u, newValue); } }
     // The path still owes its first lamp-lit surface the ReSTIR estimate.
     public property bool restirPending { get { return has(8u); } set { put(8u, newValue); } }
     // One of the paths that warm the SHaRC cache.

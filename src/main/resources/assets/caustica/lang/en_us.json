@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "How much of the cached light is used. Lower darkens bounced light a little but softens cache edges.",
 	"caustica.options.sharc.frameLifetime": "Frame Lifetime",
 	"caustica.options.sharc.frameLifetime.tooltip": "How long cached light is kept. Longer is smoother but can leave old light behind after big lighting changes.",
-	"caustica.options.sharc.normalThreshold": "Normal Threshold",
-	"caustica.options.sharc.normalThreshold.tooltip": "How closely surfaces must face the same way to share cached light. Lower shares more but is less accurate.",
 	"caustica.options.sharc.stableFrames": "Min Samples",
 	"caustica.options.sharc.stableFrames.tooltip": "Raise this if new cache cells pop in as a bright flash when the camera moves.",
 	"caustica.options.sharc.debug": "Debug Logging",

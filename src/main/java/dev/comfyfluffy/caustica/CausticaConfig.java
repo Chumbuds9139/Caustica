@@ -77,8 +77,8 @@ public final class CausticaConfig {
             Rt.Fsr.ENABLED, Rt.Fsr.QUALITY, Rt.Xess.ENABLED, Rt.Xess.QUALITY,
             Rt.Denoise.ENABLED, Rt.Nrd.ENABLED, Rt.Nrd.VALIDATION,
             Rt.Sharc.ENABLED, Rt.Sharc.CELL_SIZE, Rt.Sharc.CACHE_ENTRIES, Rt.Sharc.UPDATE_COVERAGE,
-            Rt.Sharc.TEMPORAL_BLEND, Rt.Sharc.START_BOUNCE, Rt.Sharc.STRENGTH, Rt.Sharc.MAX_DISTANCE,
-            Rt.Sharc.FRAME_LIFETIME, Rt.Sharc.NORMAL_THRESHOLD, Rt.Sharc.STABLE_FRAMES, Rt.Sharc.DEBUG,
+            Rt.Sharc.TEMPORAL_BLEND, Rt.Sharc.START_BOUNCE, Rt.Sharc.STRENGTH,
+            Rt.Sharc.FRAME_LIFETIME, Rt.Sharc.STABLE_FRAMES, Rt.Sharc.DEBUG,
             Rt.Reflex.ENABLED, Rt.Lights.HELD_ITEM_LIGHT, Rt.Lights.DYNAMIC_INTENSITY, Rt.Lights.BLOCK_INTENSITY,
             Rt.Lights.RESTIR_SAMPLING, Rt.Lights.RESTIR_TEMPORAL_HISTORY, Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS,
             Rt.Lights.RESTIR_MAX_AGE, Rt.Hand.FOV_FOLLOWS_CAMERA, Rt.Hand.PATH_TRACED,
@@ -1706,18 +1706,18 @@ public final class CausticaConfig {
             /**
              * Flat spatial-hash capacity in entries. Larger caches cover more world before hash
              * collisions start rejecting writes. NVIDIA recommends ~4M entries for their samples;
-             * 256K (12 MiB) is a sane default here, and 1M (48 MiB) is available for big scenes.
+             * 256K (10 MiB) is a sane default here, and 1M (40 MiB) is available for big scenes.
              */
             public static final IntSetting CACHE_ENTRIES =
                     clampedInt("caustica.rt.sharc.cacheEntries", "sharc.cache-entries", 1 << 18,
                             2048, 1 << 20);
-            /** Fraction of shaded paths that actually write a cache entry. */
+            /** The share of the paths that bring their light to the cache. */
             public static final FloatSetting UPDATE_COVERAGE =
                     clampedFloat("caustica.rt.sharc.updateCoverage", "sharc.update-coverage", 0.35f, 0.0f, 1.0f);
             /**
-             * Inverse temporal accumulation window: the entry mean is a per-frame window of roughly
-             * {@code 1 / blend} frames (0.125 = an 8-frame window, like NVIDIA's
-             * accumulationFrameNum). Lower is smoother and slower to react; higher tracks lighting
+             * Inverse temporal accumulation window: an entry is the mean of roughly the last
+             * {@code 1 / blend} frames (0.125 = 8 frames, like NVIDIA's accumulationFrameNum), and of
+             * more where few rays come by. Lower is smoother and slower to react; higher tracks lighting
              * changes faster but flickers.
              */
             public static final FloatSetting TEMPORAL_BLEND =
@@ -1732,31 +1732,17 @@ public final class CausticaConfig {
              */
             public static final FloatSetting STRENGTH =
                     clampedFloat("caustica.rt.sharc.strength", "sharc.strength", 1.0f, 0.0f, 1.0f);
-            /**
-             * Reserved. Kept (and still published in WorldPush.sharcParams.w) so existing configs
-             * keep loading, but the shader no longer reads it: a query position is always inside its
-             * own cell, so a "distance from cell centre" limit could never reject anything.
-             */
-            public static final FloatSetting MAX_DISTANCE =
-                    clampedFloat("caustica.rt.sharc.maxDistance", "sharc.max-distance", 96.0f, 4.0f, 256.0f);
             /** Frames an entry stays usable before it is treated as stale and allowed to be replaced. */
             public static final IntSetting FRAME_LIFETIME =
                     clampedInt("caustica.rt.sharc.frameLifetime", "sharc.frame-lifetime", 120, 1, 240);
             /**
-             * Minimum cosine between the stored and query normals for a cache hit. A reject gate
-             * only — the cached radiance is never scaled by the normal agreement, which is what used
-             * to silently zero out marginal hits.
-             */
-            public static final FloatSetting NORMAL_THRESHOLD =
-                    clampedFloat("caustica.rt.sharc.normalThreshold", "sharc.normal-threshold", 0.35f, 0.0f, 1.0f);
-            /**
              * Minimum number of accumulated samples before an entry may be queried (the config key
-             * keeps its historical "stableFrames" name so existing configs keep loading). A fresh
-             * entry with a single sample is usable immediately — it is no noisier than the miss it
-             * prevents — but raising this holds brand-new cells back if pop-in flicker appears.
+             * keeps its historical "stableFrames" name so existing configs keep loading). Every path
+             * that comes to an entry takes the same light from it, so one that has only a few samples,
+             * and a lamp in one of them, shows as a bright blot. Until then the paths go on as usual.
              */
             public static final IntSetting STABLE_FRAMES =
-                    clampedInt("caustica.rt.sharc.stableFrames", "sharc.stable-frames", 1, 0, 30);
+                    clampedInt("caustica.rt.sharc.stableFrames", "sharc.stable-frames", 4, 4, 30);
             /**
              * Debug logging. When on, Caustica logs SHaRC state transitions (enable/disable, buffer
              * allocation/resize, cache resets) and a periodic summary of the active tuning parameters

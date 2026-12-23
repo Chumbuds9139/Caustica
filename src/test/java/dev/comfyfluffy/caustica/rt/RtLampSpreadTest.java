@@ -36,7 +36,7 @@ final class RtLampSpreadTest {
         String raygen = Files.readString(Path.of("shaders/world/world.rgen.slang")).replaceAll("\\s+", " ");
         assertTrue(raygen.contains("float spread = path.scatteredRough ? lampSpread(payload.hitT) : 0.0;"));
         assertTrue(raygen.contains("activeSss, spread, freshCandidates, seed, proposalSeed);"));
-        assertTrue(raygen.contains("twoSidedEmitter, activeSss, spread, path.lobe == LOBE_OPEN && nrdEnabled());"));
+        assertTrue(raygen.contains("twoSidedEmitter, activeSss, spread, path.updatesSharc || ("));
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang")).replaceAll("\\s+", " ");
         assertTrue(lighting.contains("if (spread <= 0.0) { return lamp; }"));
         // The shadow ray looks for the lamp itself, or it would pass whatever stands between the two places.

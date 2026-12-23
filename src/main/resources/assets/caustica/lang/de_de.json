@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "Wie viel vom gespeicherten Licht genutzt wird. Niedriger macht indirektes Licht etwas dunkler, aber Cache-Kanten weicher.",
 	"caustica.options.sharc.frameLifetime": "Frame-Lebensdauer",
 	"caustica.options.sharc.frameLifetime.tooltip": "Wie lange gespeichertes Licht gilt. Länger ist ruhiger, kann aber nach großen Lichtänderungen altes Licht zeigen.",
-	"caustica.options.sharc.normalThreshold": "Normalen-Schwellwert",
-	"caustica.options.sharc.normalThreshold.tooltip": "Wie ähnlich Flächen ausgerichtet sein müssen, um Licht zu teilen. Niedriger teilt mehr, ist aber ungenauer.",
 	"caustica.options.sharc.stableFrames": "Min. Samples",
 	"caustica.options.sharc.stableFrames.tooltip": "Erhöhe das, wenn neue Cache-Zellen beim Bewegen der Kamera kurz aufblitzen.",
 	"caustica.options.sharc.debug": "Debug-Logging",

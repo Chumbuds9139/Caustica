@@ -34,10 +34,18 @@ public float3 fresnelSchlick(float cosT, float3 f0) {
     return f0 + (1.0 - f0) * (m2 * m2 * m);
 }
 
+// How much of the light from everywhere the GGX lobe above sends back, as a mean over the directions it is seen from.
+// Fitted to the lobe itself, within 0.003 for a dielectric.
+public float3 meanSpecularAlbedo(float3 f0, float alpha) {
+    float smooth = 1.0 - alpha;
+    return f0 * (1.0 - 0.63 * alpha) + 0.048 * smooth * smooth * smooth;
+}
+
 // Henyey–Greenstein phase function (with 4π normalisation so it integrates to 1 over the sphere).
 // g=0 → isotropic; g>0 → forward-scatter peak at cosT=1 (light and view aligned through a thin slab).
 public static const float SSS_G        = 0.6; // forward-scatter anisotropy; leaves/grass are quite directional
 public static const float SSS_STRENGTH = 1.0; // 1.0 ≈ 2.5× the Lambertian at peak (sss=1, cosT=1, backNdl=1)
+public static const float SSS_MEAN     = 0.15; // the mean of hg(cosT, SSS_G) over all ways light and view can cross a slab
 // Keep SSS on the first two Pass B hits. Pass A's primary/interface prefix is outside this local depth.
 public static const int   MAX_SSS_INDIRECT_DEPTH = 1;
 public float hg(float cosT, float g) {
