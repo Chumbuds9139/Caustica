@@ -74,6 +74,7 @@ import dev.comfyfluffy.caustica.rt.pipeline.RtDisplayPipeline;
 import dev.comfyfluffy.caustica.rt.pipeline.RtDofPipeline;
 import dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg;
 import dev.comfyfluffy.caustica.rt.pipeline.RtDlssRr;
+import dev.comfyfluffy.caustica.rt.pipeline.RtFgCamera;
 import dev.comfyfluffy.caustica.rt.pipeline.RtFsrFrameGen;
 import dev.comfyfluffy.caustica.rt.pipeline.RtFsrUpscaler;
 import dev.comfyfluffy.caustica.rt.pipeline.RtXessUpscaler;
@@ -951,9 +952,8 @@ public final class RtComposite {
     private int fgPrevFrameH = -1;
     private int fgPrevFrameFormat = Integer.MIN_VALUE;
     private boolean fgPrevFrameValid;
-    private final Matrix4f fgClipToPrev = new Matrix4f();
-    private final Matrix4f fgPrevToClip = new Matrix4f();
-    private final Matrix4f fgMatTmp = new Matrix4f();
+    // What DLSS-G is told about the camera of the frame it works on.
+    private final RtFgCamera fgCamera = new RtFgCamera();
     // Jitter applied to this frame's trace (signed, render pixels) — the FG PREPARE input wants the
     // same sub-pixel offset the camera rays used; captured in recordFrame, read at present time.
     private float fgJitterX;
@@ -4035,11 +4035,19 @@ public final class RtComposite {
     }
 
     /**
+     * Whether the active FG backend has to be asked for every generated picture of a frame, the ones that find no place on
+     * the screen included: NVIDIA's guide calls it undefined behaviour when DLSS-G misses one.
+     */
+    static boolean fgNeedsEveryPicture() {
+        return !RtNativeFrameGen.enabled() && !RtFsrFrameGen.enabled();
+    }
+
+    /**
      * DLSS Frame Generation: record the DLSSG evaluate for generated frame {@code index} of {@code count}
      * (backbuffer = the final frame; HW depth = {@code gDepth}; motion = {@code gMotion}) into Minecraft's
      * command encoder, returning the interpolated output image (backbuffer size) for {@link RtFramePresenter}
      * to blit into a generated swapchain image. On {@code index == 1} it ensures the feature (created in its
-     * own synchronous submit), the per-index output images, and the jitter-free reprojection matrices.
+     * own synchronous submit), the per-index output images, and the description of the camera.
      * Returns {@code null} (caller falls back to duplicating the real frame for this one frame, no session
      * impact) when there's simply no captured RT frame to interpolate from right now — routine and expected
      * on menu/loading/transition frames, since {@link RtFramePresenter#isActive} only gates on being in a
@@ -4047,8 +4055,7 @@ public final class RtComposite {
      * never happen once RT is actively producing frames (DLSSG feature creation failing, an out-of-range
      * index, the evaluate itself failing) — the caller treats those as fatal and disables FG for the
      * session, same as any other FG present-record failure, rather than silently degrading to duplicated
-     * (non-interpolated) frames forever with no visible sign anything is wrong. Rotation-only matrices;
-     * camera translation is carried by the mvecs (cameraMotionIncluded).
+     * (non-interpolated) frames forever with no visible sign anything is wrong.
      *
      * <p>{@code hdrBackbuffer} selects the HDR path. Per the DLSS-FG programming guide's HDR section, scRGB is
      * explicitly unsupported as a DLSS-FG input ("not suitable as inputs to DLSS-FG" — it wants a
@@ -4113,17 +4120,9 @@ public final class RtComposite {
             }
             fgWatchdog.onEvaluation();
             ensureFgInterp(ctx, count, swapW, swapH, fmt);
-            // clipToPrevClip = prevVP * inverse(curVP); prevClipToClip = curVP * inverse(prevVP). Both from
-            // the (rotation-only, camera-relative) MV view-projections, so jitter-free.
-            fgMatTmp.set(mvCurProjView).invert();
-            fgClipToPrev.set(mvPrevProjView).mul(fgMatTmp);
-            fgMatTmp.set(mvPrevProjView).invert();
-            fgPrevToClip.set(mvCurProjView).mul(fgMatTmp);
-            // A singular view-projection (one odd frame) would hand DLSS-G non-finite matrices, the kind
-            // of bad input its history can stay stuck on. Feed identity and start its history over.
-            if (!fgClipToPrev.isFinite() || !fgPrevToClip.isFinite()) {
-                fgClipToPrev.identity();
-                fgPrevToClip.identity();
+            // A camera that cannot be described (one odd frame) would hand DLSS-G non-finite numbers, the kind
+            // of bad input its history can stay stuck on. Start its history over instead.
+            if (!describeFgCamera()) {
                 fgReset = true;
                 fgWatchdog.invalidate();
             }
@@ -4162,8 +4161,7 @@ public final class RtComposite {
                 out.view, out.image, fmt,
                 swapW, swapH, renderW, renderH, count, index, 1.0f, 1.0f,
                 true /* depthInverted (reversed-Z) */, hdrBackbuffer /* colorBuffersHDR */,
-                true /* cameraMotionIncluded (in mvecs) */, fgReset,
-                fgClipToPrev, fgPrevToClip);
+                true /* cameraMotionIncluded (in mvecs) */, fgReset, fgCamera);
         if (index == 1) {
             // The evaluate that restarts the history is not judged: what DLSS-G makes of its first frame
             // says nothing about whether the history is stuck.
@@ -4179,6 +4177,15 @@ public final class RtComposite {
         }
         enc.execute(cmd);
         return out;
+    }
+
+    /**
+     * Fill {@link #fgCamera} for the frame that was just composited. By now {@code mvPrevProjView} already holds this frame's
+     * view: the last frame's is the one the shaders got for their motion vectors.
+     */
+    private boolean describeFgCamera() {
+        return fgCamera.update(frameProjection, frameViewRotation, mvPushMatrix, mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ,
+                camX, camY, camZ, -fgJitterX, -fgJitterY);
     }
 
     /**

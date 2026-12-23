@@ -71,6 +71,9 @@
   holds frames back to shorten the input delay. Switching Reflex off now takes effect at once, not only in the next window.
 - **Frame generation at 3x and 4x with Caustica's own engine draws every picture.** All but the last generated picture of a
   frame kept an old image. Changing the multiplier no longer risks a crash, and the screen gets as many images as it needs.
+- **DLSS Frame Generation is told how the camera moves.** It was always told that the camera stood still, and nothing about
+  where it is or how wide it sees. NVIDIA lists all of that as required input: with it, DLSS tells what moved by itself from
+  what only moved because you did, so generated pictures should hold together better while you walk and turn.
 - **Ray tracing works without DLSS.** On AMD and Intel GPUs, and wherever DLSS could not start, a new install silently showed
   vanilla's graphics. The built-in denoiser now takes over, and a notice says so.
 - **Lamps and glowing eyes work with every PBR pack.** Torches, lanterns, redstone lamps, spider eyes and more went dark as

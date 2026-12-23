@@ -555,29 +555,40 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     return feature;
 }
 
+// Number of floats in ngxshim_evaluate_dlssg_v2's camera block. RtFgCamera fills it in this order:
+// cameraViewToClip, clipToCameraView, clipToPrevClip, prevClipToClip (16 each, row by row, for row vectors),
+// camera position, up, right, forward (3 each), near, far, vertical FOV in radians, aspect ratio, jitter x/y in pixels.
+#define NGX_SHIM_DLSSG_CAMERA_FLOATS 82
+
+static void copyFloats(float* to, const float** from, size_t count) {
+    std::memcpy(to, *from, count * sizeof(float));
+    *from += count;
+}
+
 // Records a DLSS Frame Generation evaluation: generate one interpolated frame (index multiFrameIndex of
 // multiFrameCount) into outputInterp from the final backbuffer + hardware depth + motion vectors. Optional
-// resources (hudless, ui, outputReal) are skipped when their view handle is 0. Matrices are 16-float
-// row-major (NGX left-multiply convention) and MUST be jitter-free; pass null to leave a matrix zeroed.
+// resources (hudless, ui, outputReal) are skipped when their view handle is 0. The camera block (see
+// NGX_SHIM_DLSSG_CAMERA_FLOATS) is required input, and its matrices MUST be jitter-free.
 // depthInverted/colorBuffersHDR/cameraMotionIncluded/reset are 0/1 flags. Each call generates ONE frame;
 // the caller presents generated frame(s) then the real frame with its own pacing.
-NGX_SHIM_EXPORT int ngxshim_evaluate_dlssg(VkCommandBuffer cmd, void* feature,
-                                           VkImageView backbufferView, VkImage backbufferImage, int backbufferFormat,
-                                           VkImageView depthView, VkImage depthImage, int depthFormat,
-                                           VkImageView mvecView, VkImage mvecImage, int mvecFormat,
-                                           VkImageView hudlessView, VkImage hudlessImage, int hudlessFormat,
-                                           VkImageView uiView, VkImage uiImage, int uiFormat,
-                                           VkImageView outputInterpView, VkImage outputInterpImage, int outputInterpFormat,
-                                           VkImageView outputRealView, VkImage outputRealImage, int outputRealFormat,
-                                           unsigned int width, unsigned int height,
-                                           unsigned int mvecDepthWidth, unsigned int mvecDepthHeight,
-                                           unsigned int multiFrameCount, unsigned int multiFrameIndex,
-                                           float mvecScaleX, float mvecScaleY,
-                                           int depthInverted, int colorBuffersHDR, int cameraMotionIncluded, int reset,
-                                           float* cameraViewToClip, float* clipToCameraView,
-                                           float* clipToPrevClip, float* prevClipToClip) {
+// "_v2": the first version took four matrix pointers instead of the camera block. A new name keeps a library
+// and a JAR of different age from calling each other with the wrong arguments.
+NGX_SHIM_EXPORT int ngxshim_evaluate_dlssg_v2(VkCommandBuffer cmd, void* feature,
+                                              VkImageView backbufferView, VkImage backbufferImage, int backbufferFormat,
+                                              VkImageView depthView, VkImage depthImage, int depthFormat,
+                                              VkImageView mvecView, VkImage mvecImage, int mvecFormat,
+                                              VkImageView hudlessView, VkImage hudlessImage, int hudlessFormat,
+                                              VkImageView uiView, VkImage uiImage, int uiFormat,
+                                              VkImageView outputInterpView, VkImage outputInterpImage, int outputInterpFormat,
+                                              VkImageView outputRealView, VkImage outputRealImage, int outputRealFormat,
+                                              unsigned int width, unsigned int height,
+                                              unsigned int mvecDepthWidth, unsigned int mvecDepthHeight,
+                                              unsigned int multiFrameCount, unsigned int multiFrameIndex,
+                                              float mvecScaleX, float mvecScaleY,
+                                              int depthInverted, int colorBuffersHDR, int cameraMotionIncluded, int reset,
+                                              const float camera[NGX_SHIM_DLSSG_CAMERA_FLOATS]) {
     DlssFeature* f = (DlssFeature*) feature;
-    if (!f) {
+    if (!f || !camera) {
         return -1;
     }
 
@@ -612,10 +623,22 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssg(VkCommandBuffer cmd, void* feature,
     opt.colorBuffersHDR = colorBuffersHDR != 0;
     opt.cameraMotionIncluded = cameraMotionIncluded != 0;
     opt.reset = reset != 0;
-    if (cameraViewToClip) std::memcpy(opt.cameraViewToClip, cameraViewToClip, sizeof(opt.cameraViewToClip));
-    if (clipToCameraView) std::memcpy(opt.clipToCameraView, clipToCameraView, sizeof(opt.clipToCameraView));
-    if (clipToPrevClip) std::memcpy(opt.clipToPrevClip, clipToPrevClip, sizeof(opt.clipToPrevClip));
-    if (prevClipToClip) std::memcpy(opt.prevClipToClip, prevClipToClip, sizeof(opt.prevClipToClip));
+    copyFloats(&opt.cameraViewToClip[0][0], &camera, 16);
+    copyFloats(&opt.clipToCameraView[0][0], &camera, 16);
+    copyFloats(&opt.clipToPrevClip[0][0], &camera, 16);
+    copyFloats(&opt.prevClipToClip[0][0], &camera, 16);
+    copyFloats(opt.cameraPos, &camera, 3);
+    copyFloats(opt.cameraUp, &camera, 3);
+    copyFloats(opt.cameraRight, &camera, 3);
+    copyFloats(opt.cameraFwd, &camera, 3);
+    copyFloats(&opt.cameraNear, &camera, 1);
+    copyFloats(&opt.cameraFar, &camera, 1);
+    copyFloats(&opt.cameraFOV, &camera, 1);
+    copyFloats(&opt.cameraAspectRatio, &camera, 1);
+    copyFloats(opt.jitterOffset, &camera, 2);
+    for (int i = 0; i < 4; i++) {
+        opt.clipToLensClip[i][i] = 1.0f; // no lens distortion
+    }
 
     NVSDK_NGX_Result r = NGX_VK_EVALUATE_DLSSG(cmd, f->handle, f->params, &eval, &opt);
     g_lastResult = (int) r;

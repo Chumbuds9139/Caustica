@@ -10,7 +10,6 @@ import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
 import dev.comfyfluffy.caustica.ngx.NgxLibrary;
 import dev.comfyfluffy.caustica.ngx.NgxRuntime;
 
-import org.joml.Matrix4fc;
 import org.lwjgl.vulkan.VK10;
 
 import java.lang.foreign.Arena;
@@ -156,8 +155,8 @@ public final class RtDlssFg {
      * {@code outputInterp}. {@code hudless} (the main scene before the combined UI overlay) and {@code ui}
      * (premultiplied combined overlay: RT world overlays, hand/screen effects and GUI) help the driver avoid
      * ghosting/smearing screen-fixed content in the generated frame; both are optional — pass 0 handles
-     * (view/image/format) to skip, same as {@code outputReal}. Matrices are jitter-free (NGX left-multiply
-     * layout); pass {@code null} to leave one out. Returns false on failure.
+     * (view/image/format) to skip, same as {@code outputReal}. {@code camera} describes the frame {@code backbuffer}
+     * shows. Returns false on failure.
      */
     public boolean evaluate(long cmd,
             long backbufferView, long backbufferImage, int backbufferFormat,
@@ -169,13 +168,11 @@ public final class RtDlssFg {
             int width, int height, int mvecDepthWidth, int mvecDepthHeight,
             int multiFrameCount, int multiFrameIndex, float mvScaleX, float mvScaleY,
             boolean depthInverted, boolean colorBuffersHDR, boolean cameraMotionIncluded, boolean reset,
-            Matrix4fc clipToPrevClip, Matrix4fc prevClipToClip) {
+            RtFgCamera camera) {
         if (!isReady()) {
             return false;
         }
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment clipToPrev = matrixSegment(arena, clipToPrevClip);
-            MemorySegment prevToClip = matrixSegment(arena, prevClipToClip);
             int rc = lib.evaluateDlssg(cmd, feature,
                     backbufferView, backbufferImage, backbufferFormat,
                     depthView, depthImage, depthFormat,
@@ -187,7 +184,7 @@ public final class RtDlssFg {
                     width, height, mvecDepthWidth, mvecDepthHeight,
                     multiFrameCount, multiFrameIndex, mvScaleX, mvScaleY,
                     depthInverted ? 1 : 0, colorBuffersHDR ? 1 : 0, cameraMotionIncluded ? 1 : 0, reset ? 1 : 0,
-                    MemorySegment.NULL, MemorySegment.NULL, clipToPrev, prevToClip);
+                    arena.allocateFrom(ValueLayout.JAVA_FLOAT, camera.values()));
             if (NgxRuntime.ngxFailed(rc)) {
                 throw new IllegalStateException("ngxshim_evaluate_dlssg failed: 0x" + Integer.toHexString(rc)
                         + " last=0x" + Integer.toHexString(lib.lastResult()));
@@ -198,31 +195,6 @@ public final class RtDlssFg {
             CausticaMod.LOGGER.error("DLSS-FG evaluate failed; frame generation disabled", t);
             return false;
         }
-    }
-
-    /** Format a JOML matrix into NGX left-multiply (row-major) layout, or NULL for a null matrix. */
-    private static MemorySegment matrixSegment(Arena arena, Matrix4fc m) {
-        if (m == null) {
-            return MemorySegment.NULL;
-        }
-        MemorySegment seg = arena.allocate(ValueLayout.JAVA_FLOAT, 16);
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 0, m.m00());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 1, m.m01());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 2, m.m02());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 3, m.m03());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 4, m.m10());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 5, m.m11());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 6, m.m12());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 7, m.m13());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 8, m.m20());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 9, m.m21());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 10, m.m22());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 11, m.m23());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 12, m.m30());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 13, m.m31());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 14, m.m32());
-        seg.setAtIndex(ValueLayout.JAVA_FLOAT, 15, m.m33());
-        return seg;
     }
 
     /**
