@@ -185,9 +185,8 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
     // waterWaveContinueOrigin so a crest/trough cannot immediately re-hit the rest-plane mesh).
     float3 ro = origin;
 
-    // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
-    // cap for deterministic guide crossings too.
-    for (uint crossing = 0u; crossing < (worldPush.maxBounces & 0xFFu); ++crossing) {
+    // As far as a path of pass B can look through glass and water (see MAX_FREE_LAYERS there).
+    for (uint crossing = 0u; crossing < (worldPush.maxBounces & 0xFFu) + MAX_FREE_LAYERS; ++crossing) {
         traceGuide(CULL_PRIMARY, ro, RAY_TMIN, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         if (payload.hitT <= 0.0) {

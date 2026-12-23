@@ -63,6 +63,8 @@
   spots in the sun and in lamp light.
 - **Light through glass and water is clean.** Ground under a glass roof, lamps behind a window and places beside a pool showed
   white specks. With SHaRC on, rooms lit through a window are a little brighter.
+- **You can look through any number of windows.** Behind the third pane in a row, behind glass blocks behind glass and in
+  stacks of slime or honey blocks the picture was black.
 - **Lamps glow where their textures glow.**
   - A lit redstone torch shows its head with a glow around it instead of a plain red cube, also on repeaters and
     comparators, and no longer throws red specks on the walls.
