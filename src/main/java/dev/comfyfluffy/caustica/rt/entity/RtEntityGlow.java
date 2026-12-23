@@ -25,7 +25,6 @@ final class RtEntityGlow {
     /** Fire and experience shine clearly, soft-glowing bodies stay readable without lighting up a room. */
     static final float FIERY = 0.6f;
     static final float SOFT = 0.3f;
-    private static final float TEXT = 0.4f;
 
     private static final int OFF = -1;
 
@@ -48,18 +47,11 @@ final class RtEntityGlow {
     };
 
     private int ambientBlock = OFF;
-    private boolean text;
     private float scale;
 
+    /** Nothing glows until an entity is known; block entities take their light from the world. */
     void clear() {
         ambientBlock = OFF;
-        text = false;
-    }
-
-    /** Block entities take their light from the world; only glow ink asks for more. */
-    void blockEntity() {
-        clear();
-        text = true;
     }
 
     void entity(Entity entity, EntityRenderer<?, ?> renderer, int lightCoords, Level level, float partial) {
@@ -67,7 +59,6 @@ final class RtEntityGlow {
         if (renderer instanceof DisplayRenderer) {
             return; // a brightness override mostly repairs a display that sits inside a block, not a lamp
         }
-        text = true;
         scale = scale(renderer.getClass());
         ambientBlock = overridesLight(renderer.getClass())
                 ? level.getBrightness(LightLayer.BLOCK, BlockPos.containing(entity.getLightProbePosition(partial)))
@@ -77,11 +68,6 @@ final class RtEntityGlow {
     /** Emission of a submission drawn with these lightmap coordinates. */
     float of(int lightCoords) {
         return ambientBlock == OFF ? 0.0f : glow(lightCoords, ambientBlock, scale);
-    }
-
-    /** Emission of text: glow ink is drawn at full light, plain ink at the light of its place. */
-    float ofText(int lightCoords) {
-        return text && lightCoords == LightCoordsUtil.FULL_BRIGHT ? TEXT : 0.0f;
     }
 
     static float glow(int lightCoords, int ambientBlock, float scale) {

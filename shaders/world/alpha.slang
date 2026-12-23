@@ -172,6 +172,9 @@ public RayAnswer atEntity(WorldPushConstants pc, RayCandidate hit) {
     float3 bary = hit.corners();
     float2 uv = bary.x * uvs[i0] + bary.y * uvs[i1] + bary.z * uvs[i2];
     Prim epr = ConstPtr<Prim>(g.primAddr)[pid];
+    if (hit.light && (epr.flags & PRIM_LIGHT_PASSES) != 0u) {
+        return rayGoesOn();
+    }
     int texSlot = int(epr.tint.w + 0.5);
     // Zero-initialised: only ENTITY_BIT instances carry a material record, and every read below is
     // gated on that kind. An explicit value keeps the SPIR-V free of OpUndef and satisfies Slang's

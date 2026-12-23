@@ -60,15 +60,8 @@ public static const float FOG_HEIGHT_BASE_Y = 90.0;
 // Steps of a segment lit by the sun map, one lookup each. More of them would only make thin shafts a little
 // less grainy: 16 leave a tenth less noise than 8.
 public static const int   FOG_SUN_STEPS = 8;
-// Quadrature steps used for the height profile where no sun map lights the segment, full tier / cheap tier
-// (see the cloud march budget for the same split). The uniform case needs no steps at all — closed form.
-public static const int   FOG_PROFILE_STEPS = 6;
+// Quadrature steps of the cheap tier under a height profile. Uniform fog needs no steps at all: closed form.
 public static const int   FOG_PROFILE_STEPS_CHEAP = 2;
-// Without a sun map the occlusion sample is taken at a stratified point FOG_SAMPLE_MIN..(MIN+SPAN) along the
-// segment. Not 0..1: an endpoint sample degenerates to "the receiver's own shadow test" at
-// d -> 0 and double-uses the surface's contact, where self-intersection bias lives.
-public static const float FOG_SAMPLE_MIN = 0.12;
-public static const float FOG_SAMPLE_SPAN = 0.76;
 // Hue-preserving firefly ceiling for the emitter term, matching the reservoir shading budget.
 public static const float FOG_MAX_SCATTER_LUMINANCE = 16.0;
 // Share of the pixel's light a lamp's fog cone has to add before its shadow ray is always fired (see
@@ -185,12 +178,11 @@ float3 fogSunColor(WorldPush push, float3 dir) {
 // the same way: scatter at the segment's entry throughput, then the transmittance darkens
 // whatever the path finds further on. Origin is block-space (the space hitPos/ro live in).
 //
-// Where the sun map lights the segment, fogSunlit does all of this. The rest is for the cheap tier, which needs
-// no light, and for a frame without the map. There the uniform case is a closed form:
-//   T(d) = exp(-sigma_t d),  ∫₀ᵈ T = (1 - T(d)) / sigma_t.
-// With a height profile the integral degrades to a front-to-back midpoint quadrature, stepping
-// the transmittance like cloudMarch does, because a straight segment across an exponential
-// gradient is exactly the case a single closed-form band would smear.
+// On the full tier fogSunlit does all of this with the sun map. Sunlight is scattered in ONLY there: in-scatter
+// is useless without its occlusion test. A cheap-tier segment that scattered the unshadowed sun would paint full
+// daylight into cave air the primary ray correctly found dark, every diffuse bounce adding the entire celestial
+// column. The cheap tier is therefore pure Beer-Lambert darkening, as the QUALITY TIERS header promises, and its
+// scatter stays 0. In uniform fog that is a closed form; a height profile takes a few midpoint steps.
 public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, float maxDistance,
                             inout uint seed, bool highQuality) {
     FogVolume v;
@@ -209,48 +201,15 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     if (highQuality && sunMapActive(push)) {
         return fogSunlit(push, originBlock, dir, d, sigmaS, seed);
     }
-    float sigmaT = sigmaS * FOG_EXTINCTION_SCALE;
-
-    // What the segment keeps, and how much of the light crossing it is scattered toward the eye. Neither
-    // depends on whether the sun is blocked, so both are settled before the shadow ray below: a value only
-    // needed afterwards still has to be stored while the ray is under way (see PathFlags in segment.slang).
-    float scattered = 0.0;
-    if (push.fogParams.w <= 0.0) {
-        float dTau = sigmaT * d;
-        v.transmittance = exp(-dTau);
-        scattered = sigmaS * (dTau < 1.0e-4 ? d : (1.0 - v.transmittance) / sigmaT);
-    } else {
-        // Height profile: one front-to-back march, at the cheap step count on the cheap tier.
-        int steps = highQuality ? FOG_PROFILE_STEPS : FOG_PROFILE_STEPS_CHEAP;
-        float stepLen = d / float(steps);
-        for (int i = 0; i < steps; i++) {
-            float t = (float(i) + 0.5) * stepLen;
-            float dens = fogHeightFactor(push, originBlock.y + dir.y * t);
-            scattered += sigmaS * dens * stepLen * v.transmittance;
-            v.transmittance *= exp(-sigmaT * dens * stepLen);
+    float fogBlocks = d; // the segment's length in fog of full density
+    if (push.fogParams.w > 0.0) {
+        float stepLen = d / float(FOG_PROFILE_STEPS_CHEAP);
+        fogBlocks = 0.0;
+        for (int i = 0; i < FOG_PROFILE_STEPS_CHEAP; i++) {
+            fogBlocks += stepLen * fogHeightFactor(push, originBlock.y + dir.y * (float(i) + 0.5) * stepLen);
         }
     }
-
-    // Without the sun map: one shadow ray from a random point of the segment.
-    //
-    // Sunlight is scattered in ONLY on the full tier: in-scatter is useless without its occlusion test. A
-    // cheap-tier segment that scattered the unshadowed sun would paint full daylight into cave air the
-    // primary ray correctly found dark — every diffuse bounce adding the entire celestial column. The
-    // cheap tier is therefore pure Beer-Lambert darkening, as the QUALITY TIERS header promises;
-    // v.scatter stays 0 and callers folding `L += throughput * v.scatter` become no-ops there for free.
-    if (highQuality) {
-        // Unjittered: the shaft edge stays temporally rock-stable while the surface penumbra
-        // softens from its own quad sampling — a jittered fog edge against a soft surface shadow
-        // is how "cone lit but ground dark" flicker starts.
-        float3 lightTerm = fogSunColor(push, dir) * scattered;
-        float tS = d * (FOG_SAMPLE_MIN + rndf(seed) * FOG_SAMPLE_SPAN);
-        float3 sunVis = visibility(originBlock + dir * tS, push.lightDir.xyz, 10000.0).transmittance;
-        if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {
-            // `worldPush`, not `push`: the ray lies in between, and this reads the settings again.
-            v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,
-                    originBlock + dir * tS - worldPush.camOffset, worldPush.lightDir.xyz);
-        }
-    }
+    v.transmittance = exp(-sigmaS * FOG_EXTINCTION_SCALE * fogBlocks);
     return v;
 }
 

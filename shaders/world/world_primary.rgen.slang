@@ -42,10 +42,9 @@ public PathSegment tracePrimary(PathSegment seg,
                                                rayConeWidth, rayConeSpread, seed, bounce,
                                                showCelestial);
         // A camera inside stone (spectator, free camera) sees past the back faces of terrain, as in vanilla.
-        gv_skipTerrainBackFaces = bounce == 0 && cameraInSolidBlock();
         tracePrimarySurface(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
-                      showCelestial, medium.current.water, rayConeWidth, rayConeSpread);
-        gv_skipTerrainBackFaces = false;
+                      showCelestial, medium.current.water, rayConeWidth, rayConeSpread,
+                      bounce == 0 && cameraInSolidBlock());
         // The hand has to be layered over the world here, before the miss/guide branches below read the
         // hit: any primary ray may really be a viewmodel pixel — including one that hit a block nearer than
         // the arm, which the hand still draws over. See traceViewmodelOverlay in trace.slang.
@@ -278,7 +277,7 @@ void main() {
         uint64_t cloudHistory = cameraCloudHalf(worldPush.cloudBufferAddr, dimensions, false);
         bool historyValid = cameraCloudHistoryValid(worldPush.cloudBufferAddr);
         // Under water with the underwater sky on, no camera-ray miss reads the deck (those misses carry
-        // PAYLOAD_RAY_IN_WATER, which traceRadianceMiss sets on exactly this condition), so nothing is
+        // PAYLOAD_RAY_IN_WATER, which radianceFlags sets on exactly this condition), so nothing is
         // marched. The blocks are marked empty instead (w < 0), so the first frame after surfacing starts
         // from fresh marches rather than blending into whatever this half last held.
         bool unread = cameraSubmerged() && worldPush.underwaterEffects.w > 0.0;

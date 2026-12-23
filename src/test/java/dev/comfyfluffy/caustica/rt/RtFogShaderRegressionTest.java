@@ -65,9 +65,8 @@ final class RtFogShaderRegressionTest {
     }
 
     /**
-     * God-ray occlusion must come from real rays through the BVH, gated to the full tier: from the sun map,
-     * or from a shadow ray where there is none. An unoccluded "optimisation" removes the whole point: it
-     * lights cave air.
+     * God-ray occlusion must come from real rays through the BVH, by way of the sun map, and only on the full
+     * tier. An unoccluded "optimisation" removes the whole point: it lights cave air.
      */
     @Test
     void sunInScatterIsOccludedOnTheFullTierAndAbsentOnTheCheapOne() throws IOException {
@@ -76,11 +75,8 @@ final class RtFogShaderRegressionTest {
                 "public float3 fogEmitterScatter(");
         assertInOrder(body,
                 "if (highQuality && sunMapActive(push)) {",
-                "return fogSunlit(",
-                "if (highQuality) {",
-                "float3 sunVis = visibility(",
-                "if (max(sunVis.x, max(sunVis.y, sunVis.z)) > 0.0) {",
-                "v.scatter = lightTerm * sunVis * cloudSunShadow(worldPush,");
+                "return fogSunlit(");
+        assertFalse(body.contains("v.scatter = l"), "without the sun map a segment only darkens what lies behind it");
         assertTrue(slice(source, "FogVolume fogSunlit(", "float3 fogSunColor(").contains("* path.at(push, "),
                 "every step of the march must be weighted by what the sun map says about it");
     }
@@ -102,7 +98,8 @@ final class RtFogShaderRegressionTest {
                 "if (blurred && !underwater && sunMapActive(worldPush)",
                 "&& sunMapOnSurface(worldPush, hitPos, side,",
                 "VisibilityResult shadow = surfaceVisibility(");
-        assertTrue(Files.readString(WORLD_RGEN).contains("sunOnSurface(hitPos, n, lightDir, path.scatteredRough, "),
+        assertTrue(Files.readString(WORLD_RGEN).contains(
+                        "sunOnSurface(hitPos, fromBehind ? -n : n, lightDir, path.scatteredRough,"),
                 "only a path that has scattered off a diffuse or rough surface counts as blurred");
     }
 
@@ -191,10 +188,10 @@ final class RtFogShaderRegressionTest {
         assertInOrder(body,
                 "sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);",
                 "return fogSunlit(push, originBlock, dir, d, sigmaS, seed);",
-                "float3 lightTerm = fogSunColor(push, dir) * scattered;");
+                "v.transmittance = exp(-sigmaS * FOG_EXTINCTION_SCALE * fogBlocks);");
         assertTrue(slice(source, "float3 fogSunColor(", "public FogVolume fogSegment(").contains(
                         "return fogTintNow(push) * phase * push.lightRadiance.xyz * (1.0 - FOG_RAIN_SUN_DIM * fogRain(push));"),
-                "with and without the sun map the sunlit air has one colour, dimmed by the rain");
+                "sunlit air has the fog's colour, dimmed by the rain");
         assertTrue(source.contains("worldFeature(push, FEATURE_WEATHER_LIGHTING) ? saturate(push.weather.x) : 0.0"),
                 "fog rain must ride the sky's weather lane behind the sky's feature flag");
         String emitter = source.substring(source.indexOf("public float3 fogEmitterScatter("));

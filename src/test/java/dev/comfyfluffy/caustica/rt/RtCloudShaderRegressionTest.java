@@ -89,8 +89,7 @@ final class RtCloudShaderRegressionTest {
                 "if (max(light.r, max(light.g, light.b)) > 0.0) {",
                 "light *= cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);");
         // Both sides of a surface get their sunlight there, so a cloud shades one like the other.
-        assertTrue(source.contains("float3 vis = sunOnSurface(hitPos, n, lightDir, "));
-        assertTrue(source.contains("float3 visB = sunOnSurface(hitPos, -n, lightDir, "));
+        assertTrue(source.contains("float3 vis = sunOnSurface(hitPos, fromBehind ? -n : n, lightDir, "));
     }
 
     /**

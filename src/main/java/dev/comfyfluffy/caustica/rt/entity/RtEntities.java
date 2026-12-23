@@ -1619,7 +1619,7 @@ public final class RtEntities {
                 return; // distance-culled or no renderer
             }
             collector.begin(capture, false);
-            collector.glow().blockEntity();
+            collector.glow().clear();
             // Identity pose ⇒ block-local mesh; world placement is the per-frame instance transform in emitBe.
             resetPoseStack(blockEntityPoseStack);
             beDispatcher.submit(state, blockEntityPoseStack, collector, cameraState);
@@ -2748,6 +2748,7 @@ public final class RtEntities {
         for (FrameLists lists : frameLists) {
             lists.releaseDeferred();
             lists.destroyPersistent();
+            lists.graphicsUse.clear();
         }
         for (EntityAccel ea : entityAccels.values()) {
             for (EntitySlot slot : ea.ring) {

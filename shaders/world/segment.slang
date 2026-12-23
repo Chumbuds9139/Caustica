@@ -34,7 +34,7 @@ public struct PathSegment {
 
 // Pass A traces the camera ray first, and what it found is what pass B's first step needs, so the ray is not
 // traced again. A surface is handed over whole (storeCameraSurface); for the sky pass B only runs the miss shader.
-public static const uint CAMERA_HIT_UNKNOWN = 0u; // not a camera ray, or not handed over: trace it
+public static const uint CAMERA_HIT_NONE = 0u; // not a camera ray
 public static const uint CAMERA_HIT_SKY = 1u;
 public static const uint CAMERA_HIT_SURFACE = 2u;
 
@@ -52,7 +52,7 @@ public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, Medi
     s.bounce = bounce;
     s.showCelestial = showCelestial;
     s.prefixScatterWeight = 0.0;
-    s.cameraHit = CAMERA_HIT_UNKNOWN;
+    s.cameraHit = CAMERA_HIT_NONE;
     return s;
 }
 // field is a uint, so Std430DataLayout gives this an exact 48-byte stride.

@@ -42,10 +42,7 @@ class RtEntityGlowTest {
     void nothingGlowsBeforeAnEntityIsKnown() {
         RtEntityGlow glow = new RtEntityGlow();
         assertEquals(0.0f, glow.of(LightCoordsUtil.FULL_BRIGHT));
-        assertEquals(0.0f, glow.ofText(LightCoordsUtil.FULL_BRIGHT));
-        glow.blockEntity();
+        glow.clear();
         assertEquals(0.0f, glow.of(LightCoordsUtil.FULL_BRIGHT));
-        assertTrue(glow.ofText(LightCoordsUtil.FULL_BRIGHT) > 0.0f);
-        assertEquals(0.0f, glow.ofText(LightCoordsUtil.pack(14, 15)));
     }
 }

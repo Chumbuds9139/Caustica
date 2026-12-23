@@ -324,16 +324,13 @@ public final class RtComposite {
     static final int FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864;
     static final int FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912;
     static final int FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824;
-    static final int FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
-    /** F8: no sun map, so the fog and bounced light fire shadow rays toward the sun again. Same picture, noisier fog. */
-    static volatile boolean probeNoSunMap;
     /**
-     * F8: the indirect pass follows the shadow rays nearly every pixel fires in its own shader (world_inline.rgen)
-     * instead of through the shader table. Same picture; which of the two is faster only the player's GPU can tell.
+     * F8: the indirect pass sends its shadow rays through the shader table again (world.rgen) instead of following
+     * them itself (world_inline.rgen). Same picture. On a laptop RTX 4050 that took 4.5 ms longer a frame.
      */
-    static volatile boolean probeInlineShadows;
+    static volatile boolean probeTableShadows;
     // The sky cache's buffer: world_common.slang's SKY_CACHE_W x SKY_CACHE_H float4 texels.
     private static final long SKY_CACHE_BYTES = 256L * 128L * 16L;
     // The sun map's: sunmap.slang's SUN_MAP_LEVELS grids of SUN_MAP_SIZE x SUN_MAP_SIZE sunrays, two uints each.
@@ -670,8 +667,8 @@ public final class RtComposite {
     // With Shader Execution Reordering on, the world pipeline carries a third raygen: the indirect pass
     // built without it, run while RtSerGuard holds the reorder back (-1 when there is no such raygen).
     private int plainIndirectRaygen = -1;
-    /** The raygen {@link #probeInlineShadows} switches to, or -1 when thread reordering is on and there is none. */
-    private int inlineShadowRaygen = -1;
+    /** The raygen {@link #probeTableShadows} switches to, or -1 when thread reordering is on and there is none. */
+    private int tableShadowRaygen = -1;
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -1372,7 +1369,7 @@ public final class RtComposite {
                 ? new String[]{RtDeviceBringup.worldPrimaryRaygenShader(), RtDeviceBringup.worldRaygenShader(),
                         RtDeviceBringup.worldPlainRaygenShader()}
                 : new String[]{RtDeviceBringup.worldPrimaryRaygenShader(), RtDeviceBringup.worldRaygenShader(),
-                        "world_inline.rgen.spv"};
+                        RtDeviceBringup.worldTableRaygenShader()};
         return new RtPipeline.Spec(raygens,
                 new String[]{"world.rmiss.spv", "world_guide.rmiss.spv"},
                 "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv", "world_entity.rahit.spv",
@@ -1405,7 +1402,7 @@ public final class RtComposite {
             }
             cloudNoise.bind(worldPipeline);
             plainIndirectRaygen = RtDeviceBringup.serEnabled() ? 2 : -1;
-            inlineShadowRaygen = RtDeviceBringup.serEnabled() ? -1 : 2;
+            tableShadowRaygen = RtDeviceBringup.serEnabled() ? -1 : 2;
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
@@ -2289,7 +2286,7 @@ public final class RtComposite {
                     // WorldPush.cloudBufferAddr: pass A fills it, pass B's camera-ray misses read it.
                     cameraCloudsAddress,
                     // WorldPush.sunMapAddr: pass A fills it, pass B's fog and bounced surfaces read it.
-                    sunMap != null && !probeNoSunMap ? sunMap.deviceAddress : 0L,
+                    sunMap != null ? sunMap.deviceAddress : 0L,
                     selectedPushSlot.tableLimits,
                     // WorldPush.hitFaultAddr: written by the hit shaders, read back and cleared above when
                     // this ring slot is selected again.
@@ -2353,7 +2350,7 @@ public final class RtComposite {
             // While the reorder is held back the indirect pass runs the raygen built without it, so a
             // hold keeps the reordering module itself off the GPU, not only its hit-object calls.
             int indirectRaygen = plainIndirectRaygen >= 0 && RtSerGuard.holding() ? plainIndirectRaygen
-                    : probeInlineShadows && inlineShadowRaygen >= 0 ? inlineShadowRaygen : 1;
+                    : probeTableShadows && tableShadowRaygen >= 0 ? tableShadowRaygen : 1;
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
                 active.trace(cmd, renderW, renderH, pushConstants, indirectRaygen);
@@ -3289,7 +3286,8 @@ public final class RtComposite {
 
     /**
      * WorldPush.glint: where vanilla's enchantment glint has moved to (TextureTransform.setupGlintTexturing), its
-     * strength, both with the player's accessibility options, and the light that the display shows as white.
+     * strength, both with the player's accessibility options, and the light that the display shows as white, by which
+     * hurt mobs and glow ink go too.
      */
     private Float4 glintPush() {
         var options = Minecraft.getInstance().options;

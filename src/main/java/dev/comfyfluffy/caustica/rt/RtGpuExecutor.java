@@ -575,6 +575,15 @@ public final class RtGpuExecutor {
             assertRenderThread();
             value = Math.max(value, graphicsUse.value);
         }
+
+        /**
+         * Forget the last use. For an owner that outlives the RT context it was marked in: the next
+         * context counts from zero again, so waiting for the old value would never end.
+         */
+        public void clear() {
+            assertRenderThread();
+            value = 0L;
+        }
     }
 
     /**

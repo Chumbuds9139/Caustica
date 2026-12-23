@@ -484,27 +484,24 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     return surface;
 }
 
+// Vanilla's hurt/death red flash and creeper white flash (PRIM_OVERLAY_*): what they add to the surface's colour, in
+// sRGB, and in w the share of its own colour the surface keeps. entity.fsh mixes the two before the lightmap.
+float4 entityOverlay(uint flags) {
+    // OverlayTexture's alpha bytes: 178 for the red rows, (int)((1 - u/15 * 0.75) * 255) for the white.
+    if ((flags & PRIM_OVERLAY_RED) != 0u) {
+        return float4(1.0 - 178.0 / 255.0, 0.0, 0.0, 178.0 / 255.0);
+    }
+    float white = float((flags >> PRIM_OVERLAY_WHITE_SHIFT) & 15u);
+    float keep = floor((1.0 - white / 15.0 * 0.75) * 255.0) / 255.0;
+    return float4(1.0 - keep, 1.0 - keep, 1.0 - keep, keep);
+}
+
 // Block-breaking overlay: shared by opaque terrain AND stained-glass/ice. Reconstructs the hit position
 // in the same rebased space the breaking list was pushed in, nudges it into the solid block along
 // -normal to get the block's integer coordinate, then decal-projects the local [0,1] position onto
 // whichever axis pair the normal is most aligned with (same idea as vanilla's
 // SheetedDecalTextureGenerator) and multiply-blends the matching destroy-stage crack texture in,
 // mirroring vanilla's crumbling blend (DST_COLOR*SRC_COLOR, doubled).
-// Vanilla's hurt/death red flash and creeper white flash (PRIM_OVERLAY_*): entity.fsh mixes the overlay
-// into the display-space colour, color = mix(overlay, color, overlayAlpha), before the lightmap. Mixed in
-// sRGB here too, so the flash reads as vanilla's tint, and before lighting, so the scene lights it.
-float3 applyEntityOverlay(float3 albedo, uint flags) {
-    uint white = (flags >> PRIM_OVERLAY_WHITE_SHIFT) & 15u;
-    bool red = (flags & PRIM_OVERLAY_RED) != 0u;
-    if (!red && white == 0u) {
-        return albedo;
-    }
-    float3 overlay = red ? float3(1.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
-    // OverlayTexture's alpha bytes: 178 for the red rows, (int)((1 - u/15 * 0.75) * 255) for the white.
-    float keep = red ? 178.0 / 255.0 : floor((1.0 - float(white) / 15.0 * 0.75) * 255.0) / 255.0;
-    return srgbToLinear(lerp(overlay, linearToSrgb(saturate(albedo)), keep));
-}
-
 float3 applyBreaking(float3 albedo, uint rayCone, float3 rayOrigin, float3 rayDir, float hitT, float3 n) {
     ConstPtr<WorldPush> pcRef = ConstPtr<WorldPush>(pc.worldPushAddr);
     uint breakCount = pcRef[0].breakCount;
@@ -560,6 +557,18 @@ float dhMaterialSss(uint material) {
     if (material == DH_MATERIAL_SNOW) return 0.08;
     return 0.0;
 }
+
+// ---- Light the display asks for ------------------------------------------------------------------
+//
+// Some of what vanilla draws on a mob or an item is there to be noticed, in a cave as at noon: the flash of a hurt
+// mob, glow ink, the enchantment glint. Lit by the scene like everything else it drowns in the first shadow, and with a
+// fixed light of its own it blinds in the dark, where the exposure is high. So these get light by what the display
+// makes of it (WorldPush.glint.w = the light it shows as white). Only for rays the eye looks along.
+
+// How bright glow ink is, of white.
+static const float FULL_BRIGHT_LIGHT = 0.7;
+// How much of its colour the flash of a hurt mob shows with no light on it: full light would outshine the scene.
+static const float FLASH_LIGHT = 0.4;
 
 // ---- Enchantment glint --------------------------------------------------------------------------
 
@@ -889,17 +898,20 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         }
         float4 entityTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(euvCoord, entityLod);
         float3 entityRgb = srgbToLinear(entityTexel.rgb);
-        float3 baseAlbedo = applyEntityOverlay(entityRgb * pr.tint.rgb, pr.flags);
-        // The glint goes on top of the finished picture in vanilla. Here it is part of the surface's colour, for the
-        // light that falls on it, and light of its own beside that, for the dark. A ray that has scattered off a
-        // dull surface would only see it blurred.
-        bool glinting = (pr.flags & PRIM_GLINT) != 0u && material == MATERIAL_OPAQUE && cameraOrMirrorRay;
-        float3 glintLight = float3(0.0, 0.0, 0.0);
-        if (glinting) {
-            float4 glint = ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint;
-            float3 added = enchantmentGlint(pr, header, euvCoord, glint);
+        float3 baseAlbedo = entityRgb * pr.tint.rgb;
+        // The flash of a hurt mob and the glint are part of the surface's colour, for the light that falls on it, and
+        // light of their own beside that, for the dark. Mixed in sRGB, so they read as vanilla's.
+        bool seenByEye = material == MATERIAL_OPAQUE && cameraOrMirrorRay;
+        float3 addedLight = float3(0.0, 0.0, 0.0); // of the light the display shows as white
+        float4 overlay = entityOverlay(pr.flags);
+        if (overlay.w < 1.0) {
+            baseAlbedo = srgbToLinear(overlay.rgb + linearToSrgb(saturate(baseAlbedo)) * overlay.w);
+            addedLight = srgbToLinear(overlay.rgb) * FLASH_LIGHT;
+        }
+        if ((pr.flags & PRIM_GLINT) != 0u && seenByEye) {
+            float3 added = enchantmentGlint(pr, header, euvCoord, ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint);
             baseAlbedo = srgbToLinear(min(linearToSrgb(baseAlbedo) + added, float3(1.0, 1.0, 1.0)));
-            glintLight = srgbToLinear(added) * glint.w;
+            addedLight += srgbToLinear(added);
         }
         float3 albedo = material == MATERIAL_DIELECTRIC
                 ? lerp(float3(1.0, 1.0, 1.0), baseAlbedo, entityTexel.a) : baseAlbedo;
@@ -929,9 +941,12 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
         payload.flags |= PAYLOAD_DYNAMIC_ENTITY;
-        if (glinting) {
-            payload.iorTransmission = packRgb9e5(glintLight);
-            payload.flags |= PAYLOAD_GLINT;
+        bool fullBright = (pr.flags & PRIM_FULL_BRIGHT) != 0u;
+        if (seenByEye && (fullBright || any(addedLight > 0.0))) {
+            // Vanilla draws glow ink in its own colour whatever the light there, so nothing else lights it.
+            float3 light = fullBright ? baseAlbedo * FULL_BRIGHT_LIGHT : addedLight;
+            payload.iorTransmission = packRgb9e5(light * ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint.w);
+            payload.flags |= PAYLOAD_ADDED_LIGHT | (fullBright ? PAYLOAD_UNLIT : 0u);
         }
         payloadSetDielectric(payload, material, entering);
         if (viewmodelGeom) {

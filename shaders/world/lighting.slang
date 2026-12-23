@@ -807,7 +807,7 @@ public float3 handLightIrradiance(float3 origin, float3 hitPos, float3 n, bool t
     float tmax = max(dist - 0.25, 2.0 * RAY_TMIN);
     // CULL_HAND_LIGHT: ordinary occluders except the first-person viewmodel — its captured arm/item
     // sits at the light position and otherwise floats a phantom shadow in the middle of the beam.
-    VisibilityResult shadow = visibilityCulled(origin, ldir, tmax, CULL_HAND_LIGHT);
+    VisibilityResult shadow = frequentVisibilityCulled(origin, ldir, tmax, CULL_HAND_LIGHT);
     float3 vis = shadow.transmittance;
     if (max(vis.r, max(vis.g, vis.b)) <= 0.0) {
         return float3(0.0, 0.0, 0.0);
@@ -849,7 +849,8 @@ public float3 nightVisionIrradiance(float3 origin, float3 n, inout uint seed) {
     }
     float3 n2 = n * n;
     float shade = n2.x * 0.6 + n2.z * 0.8 + n2.y * (n.y > 0.0 ? 1.0 : 0.5);
-    VisibilityResult open = visibilityCulled(origin, cosineDir(n, seed), NIGHT_VISION_AO_RADIUS, CULL_HAND_LIGHT);
+    VisibilityResult open = frequentVisibilityCulled(origin, cosineDir(n, seed), NIGHT_VISION_AO_RADIUS,
+            CULL_HAND_LIGHT);
     float3 occlusion = lerp(float3(NIGHT_VISION_AO_FLOOR, NIGHT_VISION_AO_FLOOR, NIGHT_VISION_AO_FLOOR),
                             float3(1.0, 1.0, 1.0), open.transmittance);
     return worldPush.nightVision.xyz * shade * occlusion;
