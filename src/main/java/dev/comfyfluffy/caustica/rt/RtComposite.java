@@ -2292,7 +2292,9 @@ public final class RtComposite {
                     // this ring slot is selected again.
                     selectedPushSlot.hitFaultAddress,
                     // WorldPush.glint: vanilla's enchantment glint this frame.
-                    glintPush()
+                    glintPush(),
+                    // WorldPush.dimensionSky: the Nether's air, or the End's sky flash.
+                    RtDimensionSky.of(level, partialTick)
             ).write(push);
             MemoryUtil.memCopy(MemoryUtil.memAddress(push), pushBuf.mapped, WORLD_PUSH_SIZE);
             int flushBytes = Math.max(WORLD_PUSH_SIZE, READY_MASK_OFFSET + readyMaskBytes);
@@ -3200,7 +3202,7 @@ public final class RtComposite {
      * widening that class's visibility for a single caller). The 26.3 environment color attributes
      * carry sRGB-encoded 0..1 vectors (raw /255 of the same hex colors), so decoding still applies.
      */
-    private static float srgbToLinear(float v) {
+    static float srgbToLinear(float v) {
         return v <= 0.04045f ? v / 12.92f : (float) Math.pow((v + 0.055f) / 1.055f, 2.4f);
     }
 

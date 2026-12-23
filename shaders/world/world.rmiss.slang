@@ -191,20 +191,17 @@ float3 stars(float3 dir, float starBrightness, float VdotS, float4 celestial) {
     return 0.2 * star * starCol * starBrightness;
 }
 
-static const float3 NETHER_SKY_LOW  = float3(0.36, 0.085, 0.030);
-static const float3 NETHER_SKY_HIGH = float3(0.085, 0.024, 0.020);
-static const float3 NETHER_SKY_HAZE = float3(0.052, 0.0125, 0.0065);
-float3 netherSky(float3 dir) {
-    float down = smoothstep(-0.75, 0.35, -dir.y);
-    float3 col = lerp(NETHER_SKY_HIGH, NETHER_SKY_LOW, down);
-    return lerp(col, col * 0.5 + NETHER_SKY_HAZE * 0.6, 0.5);
-}
-
 static const float3 END_SKY_DEEP  = float3(0.020, 0.010, 0.035);
 static const float3 END_SKY_BAND  = float3(0.055, 0.028, 0.080);
 static const float3 END_SKY_HAZE  = float3(0.010, 0.0055, 0.016);
 static const float  END_STAR_BRIGHTNESS = 0.55;
-float3 endSky(float3 dir) {
+// The End's sky flash at its strongest: vanilla's colour for the light of the End's sky, in a round glow as wide as
+// vanilla's sprite (the cosine of its edge). It lights the ground the way the rest of the sky does. Vanilla's light is
+// far stronger than its sprite looks, and a glow of that strength would be a white disc: the eye sees a share of it.
+static const float3 END_FLASH_LIGHT = float3(1.05, 0.30, 1.55);
+static const float  END_FLASH_EDGE = 0.857;
+static const float  END_FLASH_SEEN = 0.1;
+float3 endSky(WorldPush worldPush, float3 dir, bool seen) {
     float band = 1.0 - abs(dir.y);
     float3 col = lerp(END_SKY_DEEP, END_SKY_BAND, band * band);
     col = lerp(col, END_SKY_HAZE * 0.35, 0.35);
@@ -227,6 +224,12 @@ float3 endSky(float3 dir) {
             float3 starCol = lerp(float3(0.62, 0.55, 0.95), float3(0.90, 0.86, 1.0), hash13(id + 137.0));
             col += 0.2 * star * starCol * END_STAR_BRIGHTNESS * (0.55 + 0.45 * hash13(id + 71.0));
         }
+    }
+    float3 flash = worldPush.dimensionSky.xyz;
+    float strength = length(flash);
+    if (strength > 0.0) {
+        float glow = smoothstep(END_FLASH_EDGE, 1.0, dot(dir, flash / strength));
+        col += END_FLASH_LIGHT * (glow * glow * (seen ? strength * END_FLASH_SEEN : worldPush.dimensionSky.w));
     }
     return col;
 }
@@ -322,8 +325,8 @@ void main(inout Payload payload) {
 
     if (worldPush.dimension != DIMENSION_OVERWORLD) {
         writeSkyMiss(payload, worldPush.dimension == DIMENSION_NETHER
-                ? netherSky(dir)
-                : endSky(dir));
+                ? netherAir(worldPush, dir)
+                : endSky(worldPush, dir, (payload.flags & PAYLOAD_SHOW_CELESTIAL) != 0u));
         return;
     }
 

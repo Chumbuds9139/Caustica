@@ -172,6 +172,18 @@ float3 fogSunColor(WorldPush push, float3 dir) {
     return fogTintNow(push) * phase * push.lightRadiance.xyz * (1.0 - FOG_RAIN_SUN_DIM * fogRain(push));
 }
 
+// The Nether has no sun for its fog to scatter, and vanilla's fog there is not lit by anything: from
+// NETHER_HAZE_START blocks on it hides the terrain behind the biome's colour. The air glows by itself, so no ray has
+// to ask what reaches it, and every kind of path gets the same haze.
+static const float NETHER_HAZE_START = 10.0;
+
+FogVolume netherHaze(WorldPush push, float3 dir, float distance) {
+    FogVolume v;
+    v.transmittance = exp(-push.dimensionSky.w * max(0.0, distance - NETHER_HAZE_START));
+    v.scatter = netherAir(push, dir) * (1.0 - v.transmittance);
+    return v;
+}
+
 // ---- Celestial in-scatter over one segment.
 //
 // Returns the same {scatter, transmittance} pair the cloud block composites with, and is applied
@@ -185,6 +197,9 @@ float3 fogSunColor(WorldPush push, float3 dir) {
 // scatter stays 0. In uniform fog that is a closed form; a height profile takes a few midpoint steps.
 public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, float maxDistance,
                             inout uint seed, bool highQuality) {
+    if (push.dimension == DIMENSION_NETHER) {
+        return netherHaze(push, dir, maxDistance);
+    }
     FogVolume v;
     v.scatter = float3(0.0, 0.0, 0.0);
     v.transmittance = 1.0;
@@ -192,9 +207,9 @@ public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, floa
     sigmaS *= 1.0 + FOG_RAIN_DENSITY_GAIN * fogRain(push);
     float d = min(maxDistance, fogFarBlocks(push));
     float3 sun = push.lightRadiance.xyz;
-    // Degenerate segment, fog off, or no celestial light to scatter (the Nether and the End
-    // push a zeroed lightRadiance, so the whole term folds to this comparison there — the same
-    // gate that skips the sun NEE, kept deliberately so fog and sunlight can never disagree).
+    // Degenerate segment, fog off, or no celestial light to scatter (the End pushes a zeroed
+    // lightRadiance, so the whole term folds to this comparison there — the same gate that
+    // skips the sun NEE, kept deliberately so fog and sunlight can never disagree).
     if (sigmaS <= 0.0 || d <= 0.0 || max(sun.x, max(sun.y, sun.z)) <= 0.0) {
         return v;
     }

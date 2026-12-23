@@ -43,6 +43,25 @@ final class RtFogShaderRegressionTest {
     }
 
     /**
+     * What a ray sees where the Nether's terrain ends is the haze already. Fog on top would show the end of the loaded
+     * terrain as a step in brightness, and the haze has to run into exactly that colour.
+     */
+    @Test
+    void theNethersSkyIsItsHaze() throws IOException {
+        String miss = slice(Files.readString(WORLD_RGEN), "if (payload.hitT < 0.0) {",
+                "FogVolume segFog = fogSegment(");
+        assertInOrder(miss,
+                "if (fogEnabled(worldPush) && worldPush.dimension != DIMENSION_NETHER && fogAppliesHere(medium)) {",
+                "FogVolume skyFog = fogSegment(");
+        assertTrue(Files.readString(REPO_ROOT.resolve("shaders/world/world.rmiss.slang"))
+                .contains("? netherAir(worldPush, dir)"));
+        String fog = Files.readString(FOG);
+        assertInOrder(fog, "FogVolume netherHaze(", "v.scatter = netherAir(push, dir) * (1.0 - v.transmittance);",
+                "public FogVolume fogSegment(", "if (push.dimension == DIMENSION_NETHER) {",
+                "return netherHaze(push, dir, maxDistance);", "fogFarBlocks(push)");
+    }
+
+    /**
      * The Pass A prefix recovery owns the camera->surface fog for split dielectric continuations
      * (exactly like the clouds' "ocean drawn at full brightness above the deck" bug it mirrors),
      * and the primary pass itself must not also add fog there — that would double-count every
