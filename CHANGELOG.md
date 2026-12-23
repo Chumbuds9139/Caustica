@@ -39,8 +39,8 @@
   and test builds also their build number and commit. The F8 report names the build it ran on, the weather and the time of day.
 - **Torches, lanterns, redstone lamps and other weak lamps light their surroundings properly.** Their light came only from
   the size and brightness of their glowing pixels: a placed torch gave a tenth of what the same torch gives in the hand.
-  They now cast at least the light their light level stands for. The flame itself looks the same. New option: Boost Weak
-  Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
+  They now cast at least the light their light level stands for, not counting what their own block keeps in: campfires,
+  candles and sea pickles too. The flame itself looks the same. New option: Boost Weak Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a

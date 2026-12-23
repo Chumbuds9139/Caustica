@@ -570,11 +570,19 @@ final class RtTerrainMesher {
         private int pendingCount;
         float lampGain; // RtLightCollector.lampGain of the current block, 0 when it is not a lamp
 
-        /** Light the buffered quads of the current block give off (RtLightCollector.quadPower). */
+        /** Light that leaves the current block, over its buffered quads (RtLightCollector.quadPower). */
         float pendingPower() {
+            List<PendingQuad> solid = new ArrayList<>(pendingCount);
+            for (int i = 0; i < pendingCount; i++) {
+                PendingQuad q = pending.get(i);
+                if (!q.translucent && !q.insideOut && !q.flame) {
+                    solid.add(q);
+                }
+            }
             float power = 0.0f;
             float[] u = new float[4];
             float[] v = new float[4];
+            float[] place = new float[4];
             for (int i = 0; i < pendingCount; i++) {
                 PendingQuad q = pending.get(i);
                 if (q.translucent || q.insideOut) { // neither is ever a lamp
@@ -584,8 +592,11 @@ final class RtTerrainMesher {
                     u[k] = Float.intBitsToFloat((int) (q.uv[k] >>> 32));
                     v[k] = Float.intBitsToFloat((int) q.uv[k]);
                 }
-                power += RtLightCollector.quadPower(q.x, q.y, q.z, u, v, q.sprite, q.materialId, q.emission,
-                        q.tr, q.tg, q.tb, materials);
+                float own = RtLightCollector.quadPower(q.x, q.y, q.z, u, v, q.sprite, q.materialId, q.emission,
+                        q.tr, q.tg, q.tb, materials, place);
+                if (own > 0.0f) {
+                    power += own * RtLampShade.share(q, place, solid);
+                }
             }
             return power;
         }

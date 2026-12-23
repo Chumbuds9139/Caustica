@@ -32,7 +32,7 @@ final class RtLampGainTest {
     void gainScalesTheListedLight() throws Exception {
         RtMaterialRegistry.Snapshot materials = uniformGlow();
         float emission = 7 / 15.0f;
-        float power = RtLightCollector.quadPower(X, Y, Z, UV, UV, null, 0, emission, 0.2f, 0.2f, 0.2f, materials);
+        float power = RtLightCollector.quadPower(X, Y, Z, UV, UV, null, 0, emission, 0.2f, 0.2f, 0.2f, materials, new float[4]);
         assertEquals(0.2f * emission * RtMaterialRegistry.EMISSIVE_STRENGTH / 4, power, 1.0e-5f);
 
         for (float gain : new float[]{0.0f, 3.0f}) {
@@ -57,7 +57,7 @@ final class RtLampGainTest {
         assertEquals(3.0f / 16, out.getFloat(1), 0.02f, "height of its middle");
         assertTrue(out.getFloat(3) < 4.0f / 16, "area " + out.getFloat(3));
         assertTrue(out.getFloat(3) >= 1.9f / 16, "area " + out.getFloat(3));
-        assertEquals(RtLightCollector.quadPower(X, Y, Z, UV, UV, null, 0, 1.0f, 0.2f, 0.2f, 0.2f, materials), power(out),
+        assertEquals(RtLightCollector.quadPower(X, Y, Z, UV, UV, null, 0, 1.0f, 0.2f, 0.2f, 0.2f, materials, new float[4]), power(out),
                 1.0e-5f);
 
         java.util.Arrays.fill(rows, 0.5f);
