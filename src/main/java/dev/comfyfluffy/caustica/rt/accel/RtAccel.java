@@ -24,7 +24,6 @@ import org.lwjgl.vulkan.VkMicromapBuildSizesInfoEXT;
 import org.lwjgl.vulkan.VkMicromapCreateInfoEXT;
 import org.lwjgl.vulkan.VkMicromapTriangleEXT;
 import org.lwjgl.vulkan.VkMicromapUsageEXT;
-import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
@@ -116,7 +115,8 @@ public final class RtAccel {
     private final RtBuffer backing;
     private final boolean ownsBacking;
     private OpacityMicromap opacityMicromap;
-    private long compactionQueryPool;
+    /** Asks how small this can be copied, until the answer is read; null without a compact copy. */
+    private RtCompactionQueries.Query compactionQuery;
     private final VkDevice vk;
     private boolean destroyed;
 
@@ -150,9 +150,9 @@ public final class RtAccel {
             opacityMicromap.destroy();
             opacityMicromap = null;
         }
-        if (compactionQueryPool != 0L) {
-            VK10.vkDestroyQueryPool(vk, compactionQueryPool, null);
-            compactionQueryPool = 0L;
+        if (compactionQuery != null) {
+            compactionQuery.giveBack();
+            compactionQuery = null;
         }
         // An entity BLAS's backing is caller-owned (released via releaseEntityBlas, not destroyed here).
         if (ownsBacking) {
@@ -342,7 +342,7 @@ public final class RtAccel {
         }
 
         public boolean requestsCompaction() {
-            return accel.compactionQueryPool != 0L;
+            return accel.compactionQuery != null;
         }
 
         private void freeTransientBuildResources() {
@@ -440,14 +440,7 @@ public final class RtAccel {
             scratch = createScratchBuffer(ctx, sizes.buildScratchSize(), debugLabel + " build scratch");
             accel = createBlasOn(ctx, stack, backing, sizes.accelerationStructureSize(), true, debugLabel, opacityMicromap);
             if (effectiveCompact) {
-                VkQueryPoolCreateInfo queryCi = VkQueryPoolCreateInfo.calloc(stack).sType$Default()
-                        .queryType(VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR).queryCount(1);
-                java.nio.LongBuffer pQueryPool = stack.mallocLong(1);
-                RtContext.check(VK10.vkCreateQueryPool(vk, queryCi, null, pQueryPool),
-                        "vkCreateQueryPool(terrain BLAS compacted size)");
-                accel.compactionQueryPool = pQueryPool.get(0);
-                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_QUERY_POOL, accel.compactionQueryPool,
-                        debugLabel + " compacted-size query");
+                accel.compactionQuery = ctx.compactionQueries().take();
             }
             return PreparedBlas.terrain(accel, scratch, null, positions.deviceAddress, indices.deviceAddress, vertexCount - 1,
                     bucketTris, opacityMicromap, debugLabel);
@@ -469,19 +462,20 @@ public final class RtAccel {
      * Called only after the compute timeline confirms the build/query submission completed.
      */
     public static PreparedTerrainCompaction prepareTerrainCompaction(RtContext ctx, PreparedBlas source) {
-        if (!source.terrainSplit || source.accel.compactionQueryPool == 0L) {
+        RtCompactionQueries.Query query = source.accel.compactionQuery;
+        if (!source.terrainSplit || query == null) {
             throw new IllegalArgumentException("terrain BLAS has no pending compaction query");
         }
         long compactedSize;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             java.nio.LongBuffer result = stack.mallocLong(1);
-            RtContext.check(VK10.vkGetQueryPoolResults(ctx.vk(), source.accel.compactionQueryPool,
-                    0, 1, result, Long.BYTES, VK10.VK_QUERY_RESULT_64_BIT),
+            RtContext.check(VK10.vkGetQueryPoolResults(ctx.vk(), query.pool,
+                    query.index, 1, result, Long.BYTES, VK10.VK_QUERY_RESULT_64_BIT),
                     "vkGetQueryPoolResults(terrain BLAS compacted size)");
             compactedSize = result.get(0);
         }
-        VK10.vkDestroyQueryPool(ctx.vk(), source.accel.compactionQueryPool, null);
-        source.accel.compactionQueryPool = 0L;
+        source.accel.compactionQuery = null;
+        query.giveBack();
         if (compactedSize <= 0L) {
             throw new IllegalStateException("terrain BLAS compacted size is " + compactedSize);
         }
@@ -1358,7 +1352,7 @@ public final class RtAccel {
     private static void recordTerrainBlasBuild(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, PreparedBlas b) {
         boolean compact = b.requestsCompaction();
         if (compact) {
-            VK10.vkCmdResetQueryPool(cmd, b.accel.compactionQueryPool, 0, 1);
+            VK10.vkCmdResetQueryPool(cmd, b.accel.compactionQuery.pool, b.accel.compactionQuery.index, 1);
         }
         if (b.opacityMicromap != null) {
             recordMicromapBuild(cmd, stack, b.opacityMicromap);
@@ -1380,7 +1374,7 @@ public final class RtAccel {
             accelerationStructureBuildBarrier(cmd, stack);
             vkCmdWriteAccelerationStructuresPropertiesKHR(cmd, stack.longs(b.accel.handle),
                     VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
-                    b.accel.compactionQueryPool, 0);
+                    b.accel.compactionQuery.pool, b.accel.compactionQuery.index);
         }
     }
 

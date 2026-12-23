@@ -9,9 +9,11 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaAllocateDeviceMemoryFunction;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
 import org.lwjgl.util.vma.VmaAllocationInfo;
 import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
+import org.lwjgl.util.vma.VmaDeviceMemoryCallbacks;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -38,6 +40,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelinePropertiesKHR;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
+import dev.comfyfluffy.caustica.rt.accel.RtCompactionQueries;
 import dev.comfyfluffy.caustica.rt.accel.RtScratchPool;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
@@ -64,8 +67,13 @@ public final class RtContext {
     private final VulkanQueue computeQueue;
     /** Serializes device-wide host waits against submissions from the Caustica compute thread. */
     private final Object deviceQueueHostLock = new Object();
+    /** Taking a block of memory from the driver can take many times as long as finding room in one; the F8 report counts both. */
+    private static final VmaAllocateDeviceMemoryFunction MEMORY_BLOCK_TAKEN = VmaAllocateDeviceMemoryFunction.create(
+            (allocator, memoryType, memory, size, userData) -> RtSlowFrames.memoryAllocated(1, size, 0L));
+    private static final long SLOW_ALLOCATION_NANOS = 1_000_000L;
     private final RtGpuExecutor gpuExecutor;
     private final RtScratchPool scratchPool;
+    private final RtCompactionQueries compactionQueries;
     private final int shaderGroupHandleSize;
     private final int shaderGroupBaseAlignment;
     private final int shaderGroupHandleAlignment;
@@ -96,6 +104,7 @@ public final class RtContext {
         this.timestampPeriodNanos = timestampPeriodNanos;
         this.gpuExecutor = new RtGpuExecutor(this);
         this.scratchPool = RtScratchPool.create(this);
+        this.compactionQueries = RtCompactionQueries.create(this);
     }
 
     /** The RT context for the current Vulkan device, or null if RT/Vulkan isn't available. */
@@ -139,7 +148,8 @@ public final class RtContext {
                     .vulkanApiVersion(VK12.VK_API_VERSION_1_2)
                     .device(vk)
                     .physicalDevice(phys)
-                    .pVulkanFunctions(fns);
+                    .pVulkanFunctions(fns)
+                    .pDeviceMemoryCallbacks(VmaDeviceMemoryCallbacks.calloc(stack).pfnAllocate(MEMORY_BLOCK_TAKEN));
             PointerBuffer pVma = stack.mallocPointer(1);
             check(Vma.vmaCreateAllocator(aci, pVma), "vmaCreateAllocator(RT)");
 
@@ -210,6 +220,11 @@ public final class RtContext {
     /** Lends acceleration-structure build scratch; see {@link RtScratchPool}. */
     public RtScratchPool scratchPool() {
         return scratchPool;
+    }
+
+    /** Lends the questions how small a terrain structure can be copied; see {@link RtCompactionQueries}. */
+    public RtCompactionQueries compactionQueries() {
+        return compactionQueries;
     }
 
     public RtGpuExecutor gpuExecutor() {
@@ -330,8 +345,13 @@ public final class RtContext {
         long handle = 0L;
         long allocation = 0L;
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            // LWJGL's VMA binding does not expose vmaCreateBufferWithAlignment. Memory of its own from the driver would be
+            // aligned too, and was once used; but the driver hands it out one at a time while the frame waits to get at the
+            // driver itself, and a section of terrain with plants or torches needs two pieces for its outlines alone. So the
+            // buffer is a little larger than asked for and used from the first aligned address on.
             VkBufferCreateInfo bci = VkBufferCreateInfo.calloc(stack).sType$Default()
-                    .size(size).usage(usage | VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+                    .size(size + Math.max(0L, addressAlignment - 1L))
+                    .usage(usage | VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
                     .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
             if (asyncShared && graphicsQueue.queueFamilyIndex() != computeQueue.queueFamilyIndex()) {
                 bci.sharingMode(VK10.VK_SHARING_MODE_CONCURRENT)
@@ -343,18 +363,15 @@ public final class RtContext {
             if (hostVisible) {
                 aci.flags(hostAccessFlags | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             }
-            if (addressAlignment != 0L) {
-                // LWJGL's VMA binding does not expose vmaCreateBufferWithAlignment (the alignment
-                // overload lives in the C API only), so ask for a dedicated block instead: its base
-                // address sits on a whole-memory page, which satisfies AS scratch / SBT granularity.
-                // The resulting address is still verified below and creation fails loudly if a driver
-                // hands back something coarser than the request.
-                aci.flags(aci.flags() | Vma.VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT);
-            }
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             VmaAllocationInfo info = VmaAllocationInfo.calloc(stack);
+            long started = System.nanoTime();
             check(Vma.vmaCreateBuffer(vma, bci, aci, pBuf, pAlloc, info), "vmaCreateBuffer");
+            long took = System.nanoTime() - started;
+            if (took > SLOW_ALLOCATION_NANOS) {
+                RtSlowFrames.memoryAllocated(0, 0L, took);
+            }
             handle = pBuf.get(0);
             allocation = pAlloc.get(0);
             RtDebugLabels.nameBuffer(this, handle, label);
@@ -363,12 +380,9 @@ public final class RtContext {
             if (address == 0L) {
                 throw new IllegalStateException(label + " returned a null device address");
             }
-            if (addressAlignment != 0L && (address & (addressAlignment - 1L)) != 0L) {
-                throw new IllegalStateException(label + " device address 0x"
-                        + Long.toUnsignedString(address, 16) + " is not aligned to " + addressAlignment);
-            }
-            return new RtBuffer(vma, handle, allocation, address, hostVisible ? info.pMappedData() : 0L,
-                    size, usage, hostVisible, label);
+            long start = RtBuffer.firstAligned(address, addressAlignment);
+            return new RtBuffer(vma, handle, allocation, address + start, hostVisible ? info.pMappedData() + start : 0L,
+                    start, size, usage, hostVisible, label);
         } catch (Throwable t) {
             if (handle != 0L) {
                 Vma.vmaDestroyBuffer(vma, handle, allocation);
@@ -646,6 +660,7 @@ public final class RtContext {
     public void destroy() {
         gpuExecutor.shutdown(); // idles the device and runs the queued destroys, which return their scratch
         scratchPool.close();
+        compactionQueries.close();
         if (commandPool != 0L) {
             VK10.vkDestroyCommandPool(vk, commandPool, null);
             commandPool = 0L;

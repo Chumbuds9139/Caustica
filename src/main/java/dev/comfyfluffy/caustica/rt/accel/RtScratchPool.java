@@ -16,9 +16,7 @@ import java.util.TreeMap;
 /**
  * Reuses the scratch buffers acceleration-structure builds need for a moment and then drop.
  *
- * <p>Every build used to create its own scratch buffer and free it afterwards. Scratch must be aligned,
- * which this VMA binding can only promise through a dedicated allocation, so each one was a separate
- * driver allocation whose address range was unmapped again on free: hundreds a second while terrain
+ * <p>Every build used to create its own scratch buffer and free it afterwards, hundreds a second while terrain
  * streams. Here a returned buffer is kept and lent to the next build of a similar size.
  *
  * <p>A returned buffer is not lent again until both GPU timelines have passed the point they had reached

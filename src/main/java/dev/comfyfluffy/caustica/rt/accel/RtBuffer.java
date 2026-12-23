@@ -13,11 +13,17 @@ import org.lwjgl.util.vma.Vma;
  * cannot return the buffer while the next lease is using it.
  */
 public final class RtBuffer {
+    /**
+     * The Vulkan buffer. Whoever uses it instead of the address has to add {@link #start}, which only buffers that were asked
+     * for with an alignment have.
+     */
     public final long handle;
     public final long allocation;
     public final long deviceAddress;
     /** Host pointer if created host-visible, else 0. */
     public final long mapped;
+    /** How far into the Vulkan buffer the part behind {@link #deviceAddress} and {@link #mapped} begins. */
+    public final long start;
     /** Allocated capacity in bytes. */
     public final long size;
     /** Original usage flags passed to {@code createBuffer} (pre {@code SHADER_DEVICE_ADDRESS}). */
@@ -32,11 +38,17 @@ public final class RtBuffer {
 
     public RtBuffer(long vma, long handle, long allocation, long deviceAddress, long mapped, long size, int usage,
                     boolean hostVisible, String label) {
+        this(vma, handle, allocation, deviceAddress, mapped, 0L, size, usage, hostVisible, label);
+    }
+
+    public RtBuffer(long vma, long handle, long allocation, long deviceAddress, long mapped, long start, long size, int usage,
+                    boolean hostVisible, String label) {
         this.vma = vma;
         this.handle = handle;
         this.allocation = allocation;
         this.deviceAddress = deviceAddress;
         this.mapped = mapped;
+        this.start = start;
         this.size = size;
         this.usage = usage;
         this.hostVisible = hostVisible;
@@ -52,12 +64,18 @@ public final class RtBuffer {
         this.allocation = pooled.allocation;
         this.deviceAddress = pooled.deviceAddress;
         this.mapped = pooled.mapped;
+        this.start = pooled.start;
         this.size = pooled.size;
         this.usage = pooled.usage;
         this.hostVisible = pooled.hostVisible;
         this.pool = pool;
         this.pooled = pooled;
         VulkanDiagnostics.registerBuffer(deviceAddress, size, handle, label);
+    }
+
+    /** How far after {@code address} the next multiple of {@code alignment} is, a power of two or 0 for any address. */
+    public static long firstAligned(long address, long alignment) {
+        return alignment == 0L ? 0L : -address & (alignment - 1L);
     }
 
     /** True the first time a lease is handed back; the pool calls this under its own lock. */
@@ -99,7 +117,7 @@ public final class RtBuffer {
             throw new IndexOutOfBoundsException("Invalidate range " + offset + ".." + (offset + length)
                     + " exceeds buffer size " + size);
         }
-        Vma.vmaInvalidateAllocation(vma, allocation, offset, length);
+        Vma.vmaInvalidateAllocation(vma, allocation, start + offset, length);
     }
 
     /** Flush a written byte range; VMA handles non-coherent atom alignment internally. */
@@ -111,6 +129,6 @@ public final class RtBuffer {
             throw new IndexOutOfBoundsException("Flush range " + offset + ".." + (offset + length)
                     + " exceeds buffer size " + size);
         }
-        Vma.vmaFlushAllocation(vma, allocation, offset, length);
+        Vma.vmaFlushAllocation(vma, allocation, start + offset, length);
     }
 }

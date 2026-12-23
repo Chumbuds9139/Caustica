@@ -69,6 +69,9 @@
 - **No more stutter at every chunk border.** Whoever walked from one chunk into the next made the game work out how far each
   of several hundred new 16x16x16 sections is from the rain, sections of nothing but air too, and the picture waited for it.
   Other threads do that now, and air is skipped.
+- **New terrain asks the driver for less.** Every 16x16x16 section with plants or torches took several small pieces of memory
+  from the graphics driver and gave them back a moment later, hundreds of them at a chunk border, and the picture had to wait
+  whenever it needed the driver too. Those pieces are now cut from memory that stays.
 - **No white dots beside torches while you walk.** The spot of wall right behind a torch is so bright that the few rays which
   found it on their way through the room showed as white dots. Its light now reaches the room evenly, and dark corners of
   rooms lit by lamps are less grainy too.
