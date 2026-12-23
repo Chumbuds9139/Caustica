@@ -13,6 +13,7 @@ import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
 import org.lwjgl.vulkan.VkCommandBufferBeginInfo;
 import org.lwjgl.vulkan.VkCommandPoolCreateInfo;
 import org.lwjgl.vulkan.VkCommandBufferSubmitInfo;
+import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkSemaphoreSubmitInfo;
 import org.lwjgl.vulkan.VkSemaphoreTypeCreateInfo;
@@ -40,9 +41,22 @@ import static org.lwjgl.vulkan.KHRSynchronization2.VK_PIPELINE_STAGE_2_RAY_TRACI
  * queue-synchronization rule without coordinating a host mutex with Blaze3D.
  */
 public final class RtGpuExecutor {
+    /** What a job is for. The F8 report tells them apart. */
+    public enum Work {
+        TERRAIN("terrain"),
+        DISTANT_TERRAIN("distant terrain"),
+        LAMPS("lamp tables");
+
+        final String text;
+
+        Work(String text) {
+            this.text = text;
+        }
+    }
+
     private static final int MAX_BUILD_BATCH = 32;
-    private static final Job STOP = new Job(null, null, null, null, null);
-    private static final Job WAKE = new Job(null, null, null, null, null);
+    private static final Job STOP = new Job(null, null, null, null, null, null);
+    private static final Job WAKE = new Job(null, null, null, null, null, null);
     private static final long TERRAIN_READ_STAGES =
             VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
                     | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
@@ -67,6 +81,8 @@ public final class RtGpuExecutor {
     private long submittedBuildValue;
     private final Thread thread;
     private long commandPool;
+    /** The time a batch starts at and that each kind of work in it is done at, or 0 where the queue has no clock. */
+    private long timerPool;
     private volatile boolean closed;
     private volatile Throwable executorFailure;
 
@@ -76,6 +92,7 @@ public final class RtGpuExecutor {
         this.buildTimeline = createTimeline("RT terrain build timeline");
         this.graphicsTimeline = createTimeline("RT graphics-use timeline");
         createCommandPool();
+        createTimerPool();
         RtAccelRegistry.trackGraphics(this::completedGraphicsValue, latestGraphicsUseValue::get);
         this.thread = new Thread(this::run, "Caustica GPU executor");
         this.thread.setDaemon(true);
@@ -86,16 +103,16 @@ public final class RtGpuExecutor {
      * Enqueue GPU recording. On success, {@code afterSuccess} runs after timeline completion; then
      * {@code finished} receives exactly one terminal success/failure notification on this thread.
      */
-    public Build submit(Consumer<VkCommandBuffer> record, Runnable afterSuccess,
+    public Build submit(Work work, Consumer<VkCommandBuffer> record, Runnable afterSuccess,
                         BiConsumer<Build, Throwable> finished) {
-        return submit(() -> false, record, afterSuccess, finished);
+        return submit(work, () -> false, record, afterSuccess, finished);
     }
 
     /**
      * Enqueue cancellable GPU recording. Cancellation is sampled immediately before a queued job enters
      * a command-buffer batch; already-recording or submitted work still completes normally.
      */
-    public synchronized Build submit(BooleanSupplier cancelled, Consumer<VkCommandBuffer> record,
+    public synchronized Build submit(Work work, BooleanSupplier cancelled, Consumer<VkCommandBuffer> record,
                                      Runnable afterSuccess, BiConsumer<Build, Throwable> finished) {
         checkExecutorFailure();
         if (closed) {
@@ -103,7 +120,7 @@ public final class RtGpuExecutor {
         }
         long value = nextBuildValue.incrementAndGet();
         Build build = new Build(value);
-        jobs.add(new Job(cancelled, record, afterSuccess, finished, build));
+        jobs.add(new Job(work, cancelled, record, afterSuccess, finished, build));
         return build;
     }
 
@@ -258,6 +275,8 @@ public final class RtGpuExecutor {
         }
         VK10.vkDestroyCommandPool(ctx.vk(), commandPool, null);
         commandPool = 0L;
+        VK10.vkDestroyQueryPool(ctx.vk(), timerPool, null);
+        timerPool = 0L;
         synchronized (timelineLock) {
             timelinesDestroyed = true;
             VK10.vkDestroySemaphore(ctx.vk(), graphicsTimeline, null);
@@ -440,8 +459,16 @@ public final class RtGpuExecutor {
             VkCommandBufferBeginInfo bi = VkCommandBufferBeginInfo.calloc(stack).sType$Default()
                     .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
             RtContext.check(VK10.vkBeginCommandBuffer(cmd, bi), "vkBeginCommandBuffer(RT GPU executor)");
-            for (Job job : batch) {
-                job.record.accept(cmd);
+            if (timerPool != 0L) {
+                VK10.vkCmdResetQueryPool(cmd, timerPool, 0, MAX_BUILD_BATCH + 1);
+                VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timerPool, 0);
+            }
+            int stretches = 0;
+            for (int i = 0; i < batch.size(); i++) {
+                batch.get(i).record.accept(cmd);
+                if (timerPool != 0L && lastOfItsKind(batch, i)) {
+                    VK10.vkCmdWriteTimestamp(cmd, VK10.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timerPool, ++stretches);
+                }
             }
             RtContext.check(VK10.vkEndCommandBuffer(cmd), "vkEndCommandBuffer(RT GPU executor)");
             VkCommandBufferSubmitInfo.Buffer command = VkCommandBufferSubmitInfo.calloc(1, stack)
@@ -468,6 +495,13 @@ public final class RtGpuExecutor {
                     "submitted builds=" + firstValue + ".." + signalValue + " batch=" + batch.size());
             waitTimeline(buildTimeline, signalValue);
             completed = true;
+            if (timerPool != 0L) {
+                LongBuffer times = stack.mallocLong(stretches + 1);
+                if (VK10.vkGetQueryPoolResults(ctx.vk(), timerPool, 0, stretches + 1, times, 8L,
+                        VK10.VK_QUERY_RESULT_64_BIT) == VK10.VK_SUCCESS) {
+                    reportTimes(batch, times, ctx.timestampPeriodNanos());
+                }
+            }
             VulkanDiagnostics.breadcrumb("async-compute completed buildTimeline=" + signalValue);
         } finally {
             // Never retry a failed host wait while unwinding: propagate its original error. A command
@@ -484,6 +518,25 @@ public final class RtGpuExecutor {
         }
     }
 
+    /** Whether the batch goes on with other work, or ends, after its job {@code i}. */
+    private static boolean lastOfItsKind(List<Job> batch, int i) {
+        return i + 1 == batch.size() || batch.get(i + 1).work != batch.get(i).work;
+    }
+
+    private static void reportTimes(List<Job> batch, LongBuffer times, double periodNanos) {
+        int stretch = 0;
+        int jobs = 0;
+        for (int i = 0; i < batch.size(); i++) {
+            jobs++;
+            if (lastOfItsKind(batch, i)) {
+                long ticks = Math.max(0L, times.get(stretch + 1) - times.get(stretch));
+                RtSlowFrames.prepared(batch.get(i).work, jobs, (long) (ticks * periodNanos));
+                stretch++;
+                jobs = 0;
+            }
+        }
+    }
+
     private long createTimeline(String label) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSemaphoreTypeCreateInfo type = VkSemaphoreTypeCreateInfo.calloc(stack).sType$Default()
@@ -494,6 +547,20 @@ public final class RtGpuExecutor {
             long semaphore = out.get(0);
             RtDebugLabels.name(this.ctx, VK10.VK_OBJECT_TYPE_SEMAPHORE, semaphore, label);
             return semaphore;
+        }
+    }
+
+    private void createTimerPool() {
+        if (ctx.timestampPeriodNanos() <= 0.0f) {
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkQueryPoolCreateInfo info = VkQueryPoolCreateInfo.calloc(stack).sType$Default()
+                    .queryType(VK10.VK_QUERY_TYPE_TIMESTAMP).queryCount(MAX_BUILD_BATCH + 1);
+            LongBuffer out = stack.mallocLong(1);
+            RtContext.check(VK10.vkCreateQueryPool(ctx.vk(), info, null, out), "vkCreateQueryPool(RT GPU executor)");
+            timerPool = out.get(0);
+            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_QUERY_POOL, timerPool, "RT GPU executor timer");
         }
     }
 
@@ -613,7 +680,7 @@ public final class RtGpuExecutor {
         }
     }
 
-    private record Job(BooleanSupplier cancelled, Consumer<VkCommandBuffer> record, Runnable afterSuccess,
+    private record Job(Work work, BooleanSupplier cancelled, Consumer<VkCommandBuffer> record, Runnable afterSuccess,
                        BiConsumer<Build, Throwable> finished, Build build) {
     }
 

@@ -67,9 +67,11 @@ public final class RtContext {
     private final VulkanQueue computeQueue;
     /** Serializes device-wide host waits against submissions from the Caustica compute thread. */
     private final Object deviceQueueHostLock = new Object();
+    /** What this thread is making, for the block of memory it may take. */
+    private static final ThreadLocal<String> MEMORY_WANTED_FOR = new ThreadLocal<>();
     /** Taking a block of memory from the driver can take many times as long as finding room in one; the F8 report counts both. */
     private static final VmaAllocateDeviceMemoryFunction MEMORY_BLOCK_TAKEN = VmaAllocateDeviceMemoryFunction.create(
-            (allocator, memoryType, memory, size, userData) -> RtSlowFrames.memoryAllocated(1, size, 0L));
+            (allocator, memoryType, memory, size, userData) -> RtSlowFrames.memoryTaken(size, MEMORY_WANTED_FOR.get()));
     private static final long SLOW_ALLOCATION_NANOS = 1_000_000L;
     private final RtGpuExecutor gpuExecutor;
     private final RtScratchPool scratchPool;
@@ -329,6 +331,11 @@ public final class RtContext {
                 : tablesInSystemMemory + " of " + tablesCreated + " in system memory";
     }
 
+    /** To be called before this thread makes something in graphics memory: {@code label} names it in the F8 report. */
+    public static void memoryWantedFor(String label) {
+        MEMORY_WANTED_FOR.set(label);
+    }
+
     /** Create a transient, persistently mapped upload buffer optimized for sequential host writes. */
     public RtBuffer createUploadBuffer(long size, String label) {
         return createBuffer(size, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, label, false,
@@ -366,11 +373,12 @@ public final class RtContext {
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             VmaAllocationInfo info = VmaAllocationInfo.calloc(stack);
+            memoryWantedFor(label);
             long started = System.nanoTime();
             check(Vma.vmaCreateBuffer(vma, bci, aci, pBuf, pAlloc, info), "vmaCreateBuffer");
             long took = System.nanoTime() - started;
             if (took > SLOW_ALLOCATION_NANOS) {
-                RtSlowFrames.memoryAllocated(0, 0L, took);
+                RtSlowFrames.memoryTook(took);
             }
             handle = pBuf.get(0);
             allocation = pAlloc.get(0);
@@ -435,6 +443,7 @@ public final class RtContext {
             VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_AUTO);
             LongBuffer pImage = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
+            memoryWantedFor(label);
             check(Vma.vmaCreateImage(vma, ici, iaci, pImage, pAlloc, null), "vmaCreateImage");
             image = pImage.get(0);
             allocation = pAlloc.get(0);
@@ -523,6 +532,7 @@ public final class RtContext {
             VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_AUTO);
             LongBuffer pImage = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
+            memoryWantedFor(label);
             check(Vma.vmaCreateImage(vma, ici, iaci, pImage, pAlloc, null), "vmaCreateImage");
             image = pImage.get(0);
             allocation = pAlloc.get(0);
@@ -571,6 +581,7 @@ public final class RtContext {
             VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_AUTO);
             LongBuffer pImage = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
+            memoryWantedFor(label);
             check(Vma.vmaCreateImage(vma, ici, iaci, pImage, pAlloc, null), "vmaCreateImage");
             image = pImage.get(0);
             allocation = pAlloc.get(0);

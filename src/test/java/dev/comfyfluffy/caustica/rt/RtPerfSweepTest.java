@@ -48,6 +48,13 @@ class RtPerfSweepTest {
         assertEquals(null, RtPerfSweep.stageMeans(Map.of(), 0), "no frame measured");
     }
 
+    @Test
+    void whatTheGraphicsCardDidBesideARowIsNoted() {
+        String report = RtPerfSweep.report(List.of(new RtPerfSweep.Result("your settings (baseline)", true, 24.0, 4.0, 33.0,
+                35.0, 120, 0, "terrain 96 jobs in 310 ms")), false);
+        assertTrue(lineOf(report, "baseline").endsWith("(meanwhile: terrain 96 jobs in 310 ms)"), report);
+    }
+
     private static RtPerfSweep.Result result(String name, boolean baseline, double indirectMs) {
         return new RtPerfSweep.Result(name, baseline, indirectMs, 1.0, indirectMs + 5.0, 50.0, 120);
     }

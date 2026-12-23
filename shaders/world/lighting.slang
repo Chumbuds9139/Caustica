@@ -793,7 +793,7 @@ public float3 traceLamp(LampShot shot, float3 hitPos, float3 n) {
     float3 toL = shot.target - origin;
     float dist = length(toL);
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
-    float3 shaded = shot.light * lampVisibility(origin, toL / dist, dist * 0.999).transmittance;
+    float3 shaded = shot.light * frequentVisibility(origin, toL / dist, dist * 0.999).transmittance;
     if ((shot.info & LAMP_SHOT_REUSED) != 0u) {
         // Last-line firefly suppression after visibility and target re-evaluation. This catches the case
         // where a capped p-hat was selected but the full RGB contribution at the final receiver is much

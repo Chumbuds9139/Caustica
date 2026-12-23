@@ -675,6 +675,18 @@ public final class RtEntities {
         }
     }
 
+    /** Triangles of this frame's mobs, block entities, items and particles, and those of them with an alpha test. */
+    private int triangles;
+    private int testedTriangles;
+
+    public int triangles() {
+        return triangles;
+    }
+
+    public int testedTriangles() {
+        return testedTriangles;
+    }
+
     /** Mutable per-frame build state shared by the entity + block-entity capture passes. */
     private final class FrameBuild {
         final List<RtAccel.Instance> base;
@@ -743,6 +755,7 @@ public final class RtEntities {
         setCamera(camX, camY, camZ, projection, viewRotation);
 
         FrameBuild build = new FrameBuild(base, ctx.gpuExecutor());
+        triangles = testedTriangles = 0;
         try {
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.capture")) {
                 captureEntities(ctx, build, mc, level, partial, rbx, rby, rbz);
@@ -2475,6 +2488,8 @@ public final class RtEntities {
             throw new IllegalArgumentException("Missing entity BLAS bucket counts");
         }
         build.entryRejected = auditTableAddresses(path, primAddr, idxAddr, uvAddr, dispAddr);
+        triangles += bucketTris[RtAccel.ENTITY_BUCKET_OPAQUE] + bucketTris[RtAccel.ENTITY_BUCKET_ANY_HIT];
+        testedTriangles += bucketTris[RtAccel.ENTITY_BUCKET_ANY_HIT];
         long entry = build.tableBase + (long) build.count * TABLE_ENTRY_BYTES;
         MemoryUtil.memPutLong(entry, primAddr);
         MemoryUtil.memPutLong(entry + 8, idxAddr);

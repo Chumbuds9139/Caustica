@@ -406,18 +406,13 @@ public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
 // light does; a video option, off by default.
 public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 
-// F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting).
-// This one does a piece of work the way it was done before a speed-up, so the test shows what that is worth. Same
-// picture:
-//   BOUNCE_SUN_RAYS:      surfaces that only bounced light shows fire a shadow ray toward the sun instead of
-//                         asking the sun map.
-public static const uint FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864u;
-// These leave the work out, so the test shows what a cheaper scheme for it could save at most. The image is
-// wrong while one is set.
-//   BOUNCE_WITHOUT_MAPS:  surfaces that only bounced light shows are not looked up in the pack's PBR maps.
-//   NO_SURFACE_LAMP_RAY:  no shadow ray of a lit surface toward the lamp RIS chose, at every bounce.
-public static const uint FEATURE_PROBE_BOUNCE_WITHOUT_MAPS = 536870912u;
-public static const uint FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824u;
+// F8 performance-test probes (RtPerfSweep sets each for one row, they are never settings).
+//   KEEP_SKY_MAPS: the sky cache and the sun map stay as the last frame left them, so the test shows what filling
+//                  them costs.
+//   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
+//                  each of them costs.
+public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
+public static const uint FEATURE_PROBE_SOLID_SHADOWS = 2147483648u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered

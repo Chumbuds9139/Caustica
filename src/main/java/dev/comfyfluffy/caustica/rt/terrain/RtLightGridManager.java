@@ -209,7 +209,7 @@ final class RtLightGridManager {
             beginTask();
             boolean accepted = false;
             try {
-                ctx.gpuExecutor().submit(
+                ctx.gpuExecutor().submit(RtGpuExecutor.Work.LAMPS,
                         () -> !isLatest(requestId),
                         cmd -> recordUpload(cmd, submittedUpload, submittedArena,
                                 submittedLayout.totalBytes),

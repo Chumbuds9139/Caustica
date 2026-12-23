@@ -1066,18 +1066,32 @@ public final class RtAccel {
                 "frame TLAS " + count + " instances");
     }
 
+    /** What an instance is, from {@link #kind}: RtEntities.PARTICLE_BIT and ENTITY_BIT; distant terrain has both. */
+    public static final int KIND_TERRAIN = 0;
+    public static final int KIND_PARTICLES = 1;
+    public static final int KIND_ENTITY = 2;
+    public static final int KIND_DISTANT = 3;
+
+    /** F8 performance-test rows, never a setting: a bit for every kind of instance the traced scene goes without. */
+    public static volatile int probeLeftOut;
+
+    public static int kind(int customIndex) {
+        return customIndex >>> 22 & 3;
+    }
+
     // Wrap the mapped Vulkan array in LWJGL structs so its generated accessors own the native ABI/bitfields.
     private static void writeTlasInstances(List<Instance> instances, long mapped, int firstInstance,
                                            TlasAudit audit) {
         VkAccelerationStructureInstanceKHR.Buffer records = VkAccelerationStructureInstanceKHR.create(
                 mapped + (long) firstInstance * VkAccelerationStructureInstanceKHR.SIZEOF, instances.size());
+        int leftOut = probeLeftOut;
         for (int i = 0, count = instances.size(); i < count; i++) {
             Instance instance = instances.get(i);
             VkAccelerationStructureInstanceKHR record = records.get(i);
             float[] transform = instance.transform3x4();
             long reference = instance.blasDeviceAddress();
             int mask = instance.mask();
-            if (audit != null && !audit.accept(instance)) {
+            if (audit != null && !audit.accept(instance) || (leftOut >>> kind(instance.customIndex()) & 1) != 0) {
                 // An inactive instance (reference 0) is legal Vulkan and simply never hit; that is the
                 // safe stand-in for one the GPU must not traverse.
                 transform = TlasAudit.IDENTITY;

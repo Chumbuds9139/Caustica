@@ -349,10 +349,10 @@ public final class RtPipeline {
                 VkDescriptorSetLayoutBinding.Buffer bl = VkDescriptorSetLayoutBinding.calloc(nb, stack);
                 java.nio.IntBuffer bindFlags = stack.mallocInt(nb);
                 for (int b = 0; b < nb; b++) {
-                    // Raygen for the rays it follows and shades itself.
-                    int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+                    int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
                     if (b == ENTITY_ALBEDO_BINDING && hasAhit) {
-                        stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
+                        // Raygen for the shadow rays it follows itself.
+                        stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_RAYGEN_BIT_KHR;
                     }
                     bl.get(b).binding(b).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                             .descriptorCount(bindlessTextures).stageFlags(stages);
