@@ -9,6 +9,7 @@ import dev.comfyfluffy.caustica.rt.RtInsideOutBoxes;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
+import dev.comfyfluffy.caustica.rt.RtTint;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialAbi;
@@ -689,7 +690,9 @@ final class RtTerrainMesher {
                     tb *= (rgb & 0xFF) * (1f / 255f);
                 }
             }
-            q.tr = tr; q.tg = tg; q.tb = tb;
+            q.tr = RtTint.linear(tr);
+            q.tg = RtTint.linear(tg);
+            q.tb = RtTint.linear(tb);
 
             TextureAtlasSprite sprite = spriteFinder.find(quad);
             q.sprite = sprite;

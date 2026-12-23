@@ -41,6 +41,52 @@ final class RtEntityCaptureTest {
         assertArrayEquals(new int[] {0, 0}, capture.packGeometry().bucketTris());
     }
 
+    /** A red dye on white wool is as red as red wool, not pink. */
+    @Test
+    void dyesAreConvertedToLinearLight() {
+        RtEntityCapture capture = new RtEntityCapture();
+        capture.addDirectQuad(X, Y, Z, U, V, 0f, 0f, 1f, 0xFFB02E26);
+        assertTint(capture, 0, 0.434f, 0.027f, 0.019f);
+    }
+
+    /** The grey a charged creeper's glow is multiplied with says how strongly it glows. */
+    @Test
+    void whatGlowsKeepsItsStrength() {
+        RtEntityCapture capture = new RtEntityCapture();
+        capture.addDirectQuad(X, Y, Z, U, V, 0f, 0f, 1f, 0xFF808080, 0.5f);
+        assertTint(capture, 0, 0.502f, 0.502f, 0.502f);
+    }
+
+    /** The grey of block crumbs and smoke stays, and a hue is right without them getting darker. */
+    @Test
+    void particlesKeepTheirBrightness() {
+        RtEntityCapture capture = new RtEntityCapture();
+        RtParticleCapture particles = new RtParticleCapture(capture);
+        addParticle(particles, 0xFF999999);
+        addParticle(particles, 0xFF009900);
+        addParticle(particles, 0xFF4D9900);
+        assertTint(capture, 0, 0.6f, 0.6f, 0.6f);
+        assertTint(capture, 2, 0.0f, 0.6f, 0.0f);
+        assertTint(capture, 4, 0.6f * 0.216f, 0.6f, 0.0f);
+        capture.addDirectQuad(X, Y, Z, U, V, 0f, 0f, 1f, 0xFF999999);
+        assertTint(capture, 6, 0.319f, 0.319f, 0.319f);
+    }
+
+    private static void addParticle(RtParticleCapture particles, int color) {
+        for (int i = 0; i < 4; i++) {
+            particles.addVertex(X[i], Y[i], Z[i]).setUv(U[i], V[i]).setColor(color).setLight(0);
+        }
+        particles.flush();
+    }
+
+    private static void assertTint(RtEntityCapture capture, int triangle, float r, float g, float b) {
+        for (int t = triangle; t < triangle + 2; t++) {
+            assertEquals(r, capture.prim.getFloat(t * 12 + 4), 2.0e-3f, "red");
+            assertEquals(g, capture.prim.getFloat(t * 12 + 5), 2.0e-3f, "green");
+            assertEquals(b, capture.prim.getFloat(t * 12 + 6), 2.0e-3f, "blue");
+        }
+    }
+
     private static void addQuad(RtEntityCapture capture, int bucket, int materialId) {
         capture.currentAlphaBucket = bucket;
         capture.currentMaterialId = materialId;

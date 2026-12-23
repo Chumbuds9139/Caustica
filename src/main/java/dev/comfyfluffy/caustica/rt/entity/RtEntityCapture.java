@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.rt.entity;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
 import dev.comfyfluffy.caustica.rt.RtInsideOutBoxes;
+import dev.comfyfluffy.caustica.rt.RtTint;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -66,6 +67,8 @@ public final class RtEntityCapture implements VertexConsumer {
     // Per-primitive self-emission for quads arriving through addVertex (0 = lit normally). Set around a
     // single submission by the collector, e.g. the full-bright beacon beam, and cleared right after it.
     float currentEmission;
+    // The vertex colours say how bright the quads are, besides their hue ({@link RtTint}). Particles do.
+    boolean tintIsBrightness;
     // Portal classification for the current submission (world_common.slang TERRAIN_PRIM_PORTAL_*
     // values, 0 = none). Stamped into the prim's flags lane so world.rchit can shade held or
     // block-entity portal geometry (EndPortalRenderer's quad, endermen holding portal blocks) with
@@ -530,6 +533,10 @@ public final class RtEntityCapture implements VertexConsumer {
         float tg = ((c >> 8) & 0xFF) * (1f / 255f);
         float tb = (c & 0xFF) * (1f / 255f);
         float ta = ((c >>> 24) & 0xFF) * (1f / 255f);
+        float strength = tintIsBrightness || emission > 0.0f ? Math.max(tr, Math.max(tg, tb)) : 1.0f;
+        tr = RtTint.linear(tr, strength);
+        tg = RtTint.linear(tg, strength);
+        tb = RtTint.linear(tb, strength);
         float opacity = Math.max(0.0f, Math.min(1.0f, ta * currentOpacity));
         for (int t = 0; t < 2; t++) { // one {normal+emission, tint, mat} record per triangle
             prim.add(nx);

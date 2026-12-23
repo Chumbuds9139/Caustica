@@ -12,6 +12,9 @@
 
 ### Changes
 
+- **Grass, leaves, redstone and dyed things have their real colours.** Everything that Minecraft colours itself was pale and
+  too bright: meadows and forests were greyish, dyed leather, sheep and banners looked washed out, powered redstone was orange.
+  They now match vanilla, and the Distant Horizons and Voxy LODs behind them.
 - **Light sources in Distant Horizons LODs are brighter.** Distant lava, glowstone and other emitters now
   take their brightness from DH's block light, like Voxy's LODs do. Before, Caustica read the wrong
   bytes for it.
