@@ -209,8 +209,10 @@ public struct PathFlags {
     bool has(uint bit) { return (bits & bit) != 0u; }
     [mutating] void put(uint bit, bool on) { bits = on ? (bits | bit) : (bits & ~bit); }
 
-    // The next ray may see the sun and moon discs (see tracePath).
+    // The next ray is one the eye looks along: a camera ray, or one off a specular surface (see tracePath).
     public property bool showCelestial { get { return has(1u); } set { put(1u, newValue); } }
+    // A shadow ray has brought an earlier vertex its sunlight, so nothing further on may show it the sun's disc.
+    public property bool sunSampled { get { return has(64u); } set { put(64u, newValue); } }
     // Lamp sampling at the previous vertex already covered the listed emitters this ray can hit.
     public property bool emittersSampled { get { return has(2u); } set { put(2u, newValue); } }
     // A diffuse or rough lobe has blurred what the path sees from here on.

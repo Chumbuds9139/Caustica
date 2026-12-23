@@ -30,6 +30,8 @@ public static uint gv_secondaryCull = CULL_SECONDARY;
 // Raygen sets this on a show-celestial ray that should still take the cheap sky/cloud tier
 // (FEATURE_SIMPLE_ROUGH_REFLECTION_SKY); it travels to world.rmiss as PAYLOAD_CHEAP_MEDIA.
 public static bool gv_cheapMedia = false;
+// The next radiance ray sees the sky without the sun's and the moon's disc (PAYLOAD_HIDE_DISCS).
+public static bool gv_hideDiscs = false;
 // Raygen sets this for pass B's trace of a camera ray; it travels to world.rmiss as PAYLOAD_CAMERA_RAY.
 public static bool gv_cameraRay = false;
 // Raygen sets this around a camera ray's trace while the camera is inside a solid block
@@ -157,6 +159,7 @@ public uint radianceFlags(bool showCelestial, bool rayInWater, bool cheapMedia) 
     return (showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u)
             | (rayInWater && worldPush.underwaterEffects.w > 0.0 ? PAYLOAD_RAY_IN_WATER : 0u)
             | (cheapMedia ? PAYLOAD_CHEAP_MEDIA : 0u)
+            | (gv_hideDiscs ? PAYLOAD_HIDE_DISCS : 0u)
             | (gv_cameraRay ? PAYLOAD_CAMERA_RAY : 0u);
 }
 

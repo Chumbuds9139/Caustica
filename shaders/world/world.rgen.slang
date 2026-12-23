@@ -120,15 +120,19 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     path.firstBounce = seg.bounce;
     path.lobe = seg.bounce > 0 ? LOBE_SPECULAR : LOBE_OPEN;
     path.awaitsHitDistance = seg.bounce > 0;
-    // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
-    // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
-    // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
-    // would be a double-counted firefly. Reset true on every specular/water bounce, false on a diffuse one.
+    // Rays the eye looks along see the sky, clouds and fog in full quality. True after every specular bounce,
+    // false after a diffuse one.
     path.showCelestial = seg.showCelestial;
+    // Whether an earlier vertex got its sunlight by a shadow ray. The disc in the sky (see world.rmiss) is that
+    // light once more, and so small that a scattered ray finds it once in a hundred times: a white speck instead of
+    // a reflection. So only a path that has met nothing but mirrors, water and glass (or lobes so tight that
+    // the disc can be made out in them) gets to see it.
+    path.sunSampled = !seg.showCelestial;
     // Whether the previous vertex's RIS already sampled the block emitters this ray can hit, so a listed
     // emitter it lands on must not add its emission again. True after a diffuse bounce and after a specular
-    // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA); false for camera rays, water and
-    // glass, tighter lobes and entities, whose emitter reflections come from the traced ray alone.
+    // one off a lobe wide enough for RIS to carry (EMITTER_NEE_MIN_ALPHA), and still true once such a ray has gone
+    // through water or glass, as the lamp's shadow ray did; false for camera rays, reflections off water and glass,
+    // tighter lobes and entities, whose emitter reflections come from the traced ray alone.
     path.emittersSampled = !seg.showCelestial;
     path.scatteredRough = !seg.showCelestial;
     float3 ro = seg.ro;
@@ -231,6 +235,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     proposalSeed = pcg(proposalSeed);
     for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++) {
         gv_cheapMedia = path.showCelestial && !fullMedia(path);
+        gv_hideDiscs = path.sunSampled;
         gv_cameraRay = bounce == 0; // a path that starts beyond an interface begins at a later bounce
         // Same back-face skip as pass A's trace of this ray (camera inside a solid block). It runs
         // through the ordinary trace below: the re-traces need the payload straight after each hit.
@@ -332,11 +337,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             light.add(throughput * sky, path.lobe);
             // SHaRC: the sky is a real light source for every earlier path vertex. Propagating it
             // back teaches their voxels the sky ambient their continuation rays would find — this is
-            // NVIDIA's SharcUpdateMiss. Only diffuse continuations propagate: a showCelestial
-            // segment's sky contains the sun/moon disc (it is rendered into specular reflections),
-            // and diffuse receivers already get that light from NEE — feeding the disc into the
-            // cache would inject exactly the fireflies the disc-gating exists to prevent.
-            if (path.updatesSharc && !path.showCelestial) {
+            // NVIDIA's SharcUpdateMiss. Not a sky with the sun's or moon's disc in it, though: the entries
+            // have that light from NEE already, and the disc would fill them with fireflies.
+            if (path.updatesSharc && path.sunSampled) {
                 sharcPropagateToPath(worldPush, sharcState, ro, sky, throughput);
             }
             break;
@@ -492,8 +495,15 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 path.lobe = LOBE_SPECULAR;
                 path.awaitsHitDistance = true;
             }
-            path.showCelestial = true; // specular interface: the continuation ray may see the sun/moon disc
-            path.emittersSampled = false;
+            // Scattered light stays scattered light on its way through a window or into a pool.
+            if (!path.scatteredRough) {
+                path.showCelestial = true;
+            }
+            // Shadow rays go straight through water and glass, so what the ray meets beyond them has been sampled by
+            // the vertex before. What it meets by way of a reflection has not.
+            if (chooseReflection) {
+                path.emittersSampled = false;
+            }
             rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
             if (bounce >= rouletteStart()) {
                 float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
@@ -664,7 +674,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             ro = hitPos + n * SURF_BIAS;
             rd = cosineDir(n, seed);
             rayCone = packHalf2(float2(rayConeWidth, max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD)));
-            path.showCelestial = false; // diffuse receiver: direct sun/moon was handled by NEE above
+            path.showCelestial = false;
+            path.sunSampled = true;
             path.emittersSampled = true;
             path.scatteredRough = true;
             continue;
@@ -990,10 +1001,15 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             }
             ro = p;
             rd = l;
-            path.showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
-            // Whether RIS above carried this lobe's emitters. Never on entities: their two-sided estimate is
-            // diffuse only (see evalSampleContribSplit).
-            path.emittersSampled = rough >= EMITTER_NEE_MIN_ALPHA && !twoSidedEmitter;
+            path.showCelestial = true;
+            // Whether the shadow rays above carried this lobe's lights: a tighter lobe leaves its lamps to the ray, and
+            // shows the disc of the sun. RIS never does on entities: their two-sided estimate is diffuse only
+            // (see evalSampleContribSplit).
+            bool lightsSampled = rough >= EMITTER_NEE_MIN_ALPHA;
+            path.emittersSampled = lightsSampled && !twoSidedEmitter;
+            if (lightsSampled) {
+                path.sunSampled = true;
+            }
             if (rough > MIRROR_MEDIA_MAX_ALPHA) {
                 path.scatteredRough = true; // a lobe this wide blurs the sky's detail away (see fullMedia)
             }
@@ -1010,7 +1026,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             rd = blueNoiseOn ? cosineDir(n, blueNoise.x, blueNoise.y)
                              : cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            path.showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
+            path.showCelestial = false;
+            path.sunSampled = true;
             path.emittersSampled = true;
             path.scatteredRough = true;
             if (path.lobe == LOBE_OPEN) {

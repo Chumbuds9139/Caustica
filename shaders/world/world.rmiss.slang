@@ -334,22 +334,23 @@ void main(inout Payload payload) {
     float sunUp = clamp((SdotU + 0.0625) / 0.125, 0.0, 1.0);
     float starBrightness = worldPush.lightRadiance.w;
     bool showCelestial = (payload.flags & PAYLOAD_SHOW_CELESTIAL) != 0u;
+    bool showDiscs = showCelestial && (payload.flags & PAYLOAD_HIDE_DISCS) == 0u;
     bool rayInWater = (payload.flags & PAYLOAD_RAY_IN_WATER) != 0u;
     // Full-quality atmosphere and clouds: what showCelestial chose, unless raygen marked this ray for the
-    // cheap tier (FEATURE_SIMPLE_ROUGH_REFLECTION_SKY). The sun/moon disc below keeps showCelestial.
+    // cheap tier (FEATURE_SIMPLE_ROUGH_REFLECTION_SKY). The discs do not depend on the tier.
     bool mediaFull = showCelestial && (payload.flags & PAYLOAD_CHEAP_MEDIA) == 0u;
     bool skyCacheBuild = (payload.flags & PAYLOAD_SKY_CACHE_BUILD) != 0u;
     bool cloudBufferBuild = (payload.flags & PAYLOAD_CLOUD_BUFFER_BUILD) != 0u;
     bool cameraRay = (payload.flags & PAYLOAD_CAMERA_RAY) != 0u;
     // Cheap-tier misses out of the water (bounced light, and rough reflections) read the sky pass A
     // cached this frame from the camera with this same code. What pass A leaves out is added live: the
-    // lightning, and for a rough reflection the sun/moon disc, behind the cached cloud transmittance.
+    // lightning, and where the ray may see them the discs, behind the cached cloud transmittance.
     if (!mediaFull && !rayInWater && !skyCacheBuild && skyCacheActive(worldPush)) {
         float4 cached = skyCacheSample(worldPush.skyCacheAddr, dir);
         float3 sky = cached.rgb;
         float rain = worldFeature(worldPush, FEATURE_WEATHER_LIGHTING)
                 ? clamp(worldPush.weather.x, 0.0, 1.0) : 0.0;
-        if (showCelestial && rain < 1.0) {
+        if (showDiscs && rain < 1.0) {
             sky += celestialDiscs(worldPush, dir, sunUp, day, 1.0 - rain) * cached.a;
         }
         writeSkyMiss(payload, addLightning(worldPush, sky, dir, rayInWater));
@@ -424,7 +425,7 @@ void main(inout Payload payload) {
     // a STATE, not an occlusion lottery. Cloud gaps in lesser weather still hide/show the discs
     // geometrically via the cloudLayer composite below, as before.
     float discVisible = 1.0 - rainStrength;
-    if (showCelestial && discVisible > 0.0 && !cloudBufferBuild) {
+    if (showDiscs && discVisible > 0.0 && !cloudBufferBuild) {
         col += celestialDiscs(worldPush, dir, sunUp, day, discVisible);
     }
 
