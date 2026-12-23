@@ -67,6 +67,15 @@
 
 ### Fixes
 
+- **No more stutter at every chunk border.** Whoever walked from one chunk into the next made the game work out how far each
+  of several hundred new 16x16x16 sections is from the rain, sections of nothing but air too, and the picture waited for it.
+  Other threads do that now, and air is skipped.
+- **No white dots beside torches while you walk.** The spot of wall right behind a torch is so bright that the few rays which
+  found it on their way through the room showed as white dots. Its light now reaches the room evenly, and dark corners of
+  rooms lit by lamps are less grainy too.
+- **Wet gold and other metals are no longer black.** In the rain, blocks of gold, copper and iron lost their colour and nearly
+  all of their reflection at night.
+- **Mobs with something in their hands take less work.** The model of every held item was searched anew in each frame.
 - **NVIDIA Reflex knows which work belongs to which frame.** The driver was never told, so it had little to go by when it
   holds frames back to shorten the input delay. Switching Reflex off now takes effect at once, not only in the next window.
 - **Frame generation at 3x and 4x with Caustica's own engine draws every picture.** All but the last generated picture of a
