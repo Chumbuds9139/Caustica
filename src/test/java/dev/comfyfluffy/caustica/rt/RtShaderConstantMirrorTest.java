@@ -84,16 +84,39 @@ final class RtShaderConstantMirrorTest {
         }
     }
 
+    /** Flags of an entity's triangles. They share their lane with the portal tags of terrain and the creeper's flash. */
+    @Test
+    void entityPrimBitsMatchBetweenJavaAndSlang() throws IOException {
+        Map<String, Long> slang = slangConstants("PRIM_");
+        String capture = Files.readString(REPO_ROOT.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntityCapture.java"));
+        Map<String, Long> java = scan(capture,
+                Pattern.compile("static\\s+final\\s+int\\s+PRIM_FLAG_(\\w+)\\s*=\\s*(\\d+)\\s*;"));
+
+        assertEquals(slang.get("PRIM_OVERLAY_WHITE_SHIFT"), scan(capture,
+                Pattern.compile("static\\s+final\\s+int\\s+(PRIM_OVERLAY_WHITE_SHIFT)\\s*=\\s*(\\d+)\\s*;"))
+                .get("PRIM_OVERLAY_WHITE_SHIFT"));
+        Map<String, Long> terrain = slangConstants("TERRAIN_PRIM_PORTAL_");
+        long seen = 15L << slang.remove("PRIM_OVERLAY_WHITE_SHIFT")
+                | terrain.get("TERRAIN_PRIM_PORTAL_NETHER") | terrain.get("TERRAIN_PRIM_PORTAL_END");
+        for (Map.Entry<String, Long> entry : slang.entrySet()) {
+            long bit = entry.getValue();
+            assertEquals(1, Long.bitCount(bit), entry.getKey() + " must be a single bit");
+            assertEquals(0L, seen & bit, entry.getKey() + " reuses a bit already taken");
+            seen |= bit;
+            assertEquals(bit, java.remove(entry.getKey().substring("PRIM_".length())),
+                    entry.getKey() + " differs from RtEntityCapture");
+        }
+        assertTrue(java.isEmpty(), "no shader knows " + java.keySet());
+    }
+
     /** Which size an enchantment glint has travels in the bits above its texture's slot. */
     @Test
     void glintBitsMatchBetweenJavaAndSlang() throws IOException {
-        Map<String, Long> slang = slangConstants("PRIM_");
-        slang.putAll(slangConstants("GLINT_"));
+        Map<String, Long> slang = slangConstants("GLINT_");
         String capture = Files.readString(REPO_ROOT.resolve(
                 "src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntityCapture.java"));
-        Map<String, Long> java = scan(capture, Pattern.compile("static\\s+final\\s+int\\s+PRIM_FLAG_(GLINT)\\s*=\\s*(\\d+)\\s*;"));
 
-        assertEquals(java.get("GLINT"), slang.get("PRIM_GLINT"));
         assertTrue(capture.contains("GLINT_ENTITY = " + slang.get("GLINT_ENTITY") + " << 16;"));
         assertTrue(capture.contains("GLINT_ARMOUR = " + slang.get("GLINT_ARMOUR") + " << 16;"));
     }

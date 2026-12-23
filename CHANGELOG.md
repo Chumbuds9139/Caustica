@@ -36,6 +36,8 @@
 - **Rays do less work per pixel.** The camera's ray is traced once instead of twice, fog and bounced sunlight ask a map of
   sunrays instead of firing shadow rays of their own, and what every ray reads is kept in video memory. Shafts of sunlight
   in fog are less grainy.
+- **Shadow rays are much cheaper.** They are followed where the light is worked out instead of in shaders of their own. On a
+  laptop RTX 4050 at 1080p that takes 4.5 ms off a frame of 25 ms.
 - **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
@@ -85,6 +87,12 @@
 - **Enchanted things shimmer as in vanilla.** Items in frames, on the ground and in the hands of others showed no enchantment at
   all, an enchanted shield was purple all over, and the shimmer on armour was small and grainy. All of it now has vanilla's
   pattern, colour and speed, and follows Glint Speed and Glint Strength in the accessibility options.
+- **Hurt mobs flash red in the shade and at night too**, and creepers flash white. The flash only tinted the light a mob got, so
+  there was next to nothing of it in the dark.
+- **Glowing signs can be read.** Indoors and at night, text with glow ink was a white blur. It has the colour of its dye now, as in
+  vanilla.
+- **Flames on burning mobs and beacon beams cast no shadows**, and the flames are as big as vanilla's.
+- **Switching ray tracing off no longer freezes the game.**
 - **Iron looks like metal**, and so do copper grates and bulbs. Rails, bells, turtle and sniffer eggs and end portal frames are
   no longer polished like metal or glass.
 - **Quick edits show at once.** Fast digging or a running redstone clock could freeze a section, and blocks at section borders

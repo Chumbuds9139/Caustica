@@ -34,9 +34,6 @@ public static bool gv_cheapMedia = false;
 public static bool gv_hideDiscs = false;
 // Raygen sets this for pass B's trace of a camera ray; it travels to world.rmiss as PAYLOAD_CAMERA_RAY.
 public static bool gv_cameraRay = false;
-// Raygen sets this around a camera ray's trace while the camera is inside a solid block
-// (cameraInSolidBlock): the trace then skips terrain back faces, as vanilla's culling does.
-public static bool gv_skipTerrainBackFaces = false;
 // How many back faces one camera ray may step through before it takes whatever it hits. A ray out of
 // stone usually passes one (the near wall of the first cave, or the underside of the ground); a few more
 // cover grass overlays and stacked caves.
@@ -112,22 +109,32 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
     return p;
 }
 
-// Ordinary radiance trace for latency-sensitive, coherent work such as Pass A. It invokes hit/miss
+// Pass B's trace of a bounced ray, or of a camera ray that pass A saw reach the sky. It invokes the hit and miss
 // shaders directly and therefore requires no invocation-reorder capability.
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
-    traceRadianceMiss(MISS_RADIANCE, cullMask, ro, tmin, rd, tmax, showCelestial, rayInWater,
-                      rayConeWidth, rayConeSpread);
+    payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia),
+            packHalf2(float2(rayConeWidth, rayConeSpread)));
+    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
+            makeRay(ro, tmin, rd, tmax), payload);
 }
 
 // Pass A's trace: the hit shaders run exactly as in traceRadiance, but a miss takes the guide miss
 // record. Pass A reads only hit-vs-miss from a miss and hands the segment to Pass B, which shades the sky
 // there; the radiance miss's atmosphere and cloud march was paid for every sky pixel a second time and
-// thrown away.
+// thrown away. `skipTerrainBackFaces` is for a camera ray while the camera is inside a solid block
+// (cameraInSolidBlock): it passes through the back faces of terrain, as vanilla's culling does.
 public void tracePrimarySurface(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
-                    bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
-    traceRadianceMiss(MISS_GUIDE, cullMask, ro, tmin, rd, tmax, showCelestial, rayInWater,
-                      rayConeWidth, rayConeSpread);
+                    bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread,
+                    bool skipTerrainBackFaces) {
+    payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia)
+            | (skipTerrainBackFaces ? PAYLOAD_SKIP_TERRAIN_BACK_FACES : 0u),
+            packHalf2(float2(rayConeWidth, rayConeSpread)));
+    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE,
+            makeRay(ro, tmin, rd, tmax), payload);
+    traceBeyondTerrainBackFaces(ro, rd, tmax, rayInWater);
 }
 
 // One sky-cache texel (world_primary.rgen): a ray nothing can stop (cull mask 0) through the radiance
@@ -163,17 +170,6 @@ public uint radianceFlags(bool showCelestial, bool rayInWater, bool cheapMedia) 
             | (gv_cameraRay ? PAYLOAD_CAMERA_RAY : 0u);
 }
 
-void traceRadianceMiss(uint missIndex, uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
-                    bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
-    payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia)
-            | (gv_skipTerrainBackFaces ? PAYLOAD_SKIP_TERRAIN_BACK_FACES : 0u),
-            packHalf2(float2(rayConeWidth, rayConeSpread)));
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
-            SBT_RADIANCE, SBT_STRIDE_BUCKET, missIndex,
-            makeRay(ro, tmin, rd, tmax), payload);
-    traceBeyondTerrainBackFaces(missIndex, ro, rd, tmax, rayInWater);
-}
-
 // The camera-in-solid back-face skip (PAYLOAD_SKIP_TERRAIN_BACK_FACES): while the last trace stopped on the back
 // of a terrain face, trace again from just beyond it, along the same ray from the same origin, so hitT keeps
 // measuring from the eye and the guides, motion and shading all see the surface vanilla would draw. The step
@@ -183,7 +179,7 @@ void traceRadianceMiss(uint missIndex, uint cullMask, float3 ro, float tmin, flo
 //
 // Closest-hit reports a back face only when asked, and only camera rays ask, so the payload alone says whether
 // there is anything to do and the camera ray's own mask and flags are rebuilt here rather than kept.
-void traceBeyondTerrainBackFaces(uint missIndex, float3 ro, float3 rd, float tmax, bool rayInWater) {
+void traceBeyondTerrainBackFaces(float3 ro, float3 rd, float tmax, bool rayInWater) {
     for (int i = 0; i < TERRAIN_BACK_FACE_MAX_SKIPS && payload.hitT >= 0.0
             && (payload.flags & PAYLOAD_TERRAIN_BACK_FACE) != 0u; i++) {
         // tmin may equal tmax (an empty interval just misses), never exceed it.
@@ -192,7 +188,7 @@ void traceBeyondTerrainBackFaces(uint missIndex, float3 ro, float3 rd, float tma
         payload = makeRadiancePayload(radianceFlags(true, rayInWater, false)
                 | (last ? 0u : PAYLOAD_SKIP_TERRAIN_BACK_FACES), payload.rayCone);
         TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_PRIMARY,
-                SBT_RADIANCE, SBT_STRIDE_BUCKET, missIndex,
+                SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE,
                 makeRay(ro, next, rd, tmax), payload);
     }
 }
@@ -313,16 +309,22 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
     return visibilityCulled(origin, dir, tmax, shadowCullMask());
 }
 
-// visibility() for the rays nearly every pixel fires, a surface's and the fog's. One build of the indirect raygen
-// follows these in the shader itself, which costs a copy of the code at every place that calls this.
+// visibility() for the rays nearly every pixel fires: a surface's, the fog's, and those of a light in the hand. The
+// indirect raygen normally run (world_inline.rgen) follows these in the shader itself, which costs a copy of the code
+// at every place that calls this and is far quicker: 4.5 ms of a 25 ms frame on an RTX 4050 (F8, 2026-12-23).
 public VisibilityResult frequentVisibility(float3 origin, float3 dir, float tmax) {
+    return frequentVisibilityCulled(origin, dir, tmax, shadowCullMask());
+}
+
+// The same with the instances given that can stop the ray, as visibilityCulled().
+public VisibilityResult frequentVisibilityCulled(float3 origin, float3 dir, float tmax, uint cullMask) {
 #if defined(CAUSTICA_INLINE_SHADOWS)
     if (shadowRayTraceable(origin, dir, tmax)) {
-        return visibilityInline(makeRay(origin, RAY_TMIN, dir, tmax), shadowCullMask());
+        return visibilityInline(makeRay(origin, RAY_TMIN, dir, tmax), cullMask);
     }
     return untracedVisibility(origin, dir, tmax);
 #else
-    return visibility(origin, dir, tmax);
+    return visibilityCulled(origin, dir, tmax, cullMask);
 #endif
 }
 

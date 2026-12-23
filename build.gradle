@@ -190,8 +190,8 @@ abstract class CompileShaders extends DefaultTask {
 					// Keep a capability-free TraceRay fallback for devices without EXT SER, and
 					// publish the reordered variant separately when the extension is available.
 					compileOneSlang(src, spv, [])
-					// The shadow rays nearly every pixel fires, followed in the raygen itself. The F8
-					// performance test compares it with the one above.
+					// The one normally run: the shadow rays nearly every pixel fires are followed in the
+					// raygen itself. The F8 performance test compares it with the one above.
 					compileOneSlang(src, new File(scratchDir, "world_inline.rgen.spv"),
 							["-DCAUSTICA_INLINE_SHADOWS"])
 					compileOneSlang(src, new File(scratchDir, "world_ser.rgen.spv"),

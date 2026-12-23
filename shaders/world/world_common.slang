@@ -274,9 +274,10 @@ public struct WorldPush {
     // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). It has a buffer of
     // its own because this record is in video memory, which the CPU is slow to read and loses with the device.
     public uint64_t hitFaultAddr;
-    // Vanilla's enchantment glint this frame (RtComposite.glintPush): xy = how far the pattern has moved, in
-    // texture widths, z = the strength from the accessibility options, w = the light that shows as full brightness
-    // on the display, so the glint is as bright as vanilla's in a cave and at noon.
+    // Light that is meant for the display and not for the scene (RtComposite.glintPush). w = the light that shows as
+    // full brightness on the display, so that an enchantment glint, the red flash of a hurt mob and glow ink are as
+    // bright as vanilla's in a cave and at noon. The rest is about the glint: xy = how far its pattern has moved, in
+    // texture widths, z = its strength from the accessibility options.
     public float4   glint;
 };
 
@@ -369,13 +370,11 @@ public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
 public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 
 // F8 performance-test probes (RtPerfSweep sets them for one row each, never a setting).
-// These do a piece of work the way it was done before a speed-up, so the test shows what that is worth. Same
+// This one does a piece of work the way it was done before a speed-up, so the test shows what that is worth. Same
 // picture:
 //   BOUNCE_SUN_RAYS:      surfaces that only bounced light shows fire a shadow ray toward the sun instead of
 //                         asking the sun map.
-//   RETRACE_CAMERA_RAY:   pass B traces the camera ray again instead of taking the surface pass A found.
 public static const uint FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864u;
-public static const uint FEATURE_PROBE_RETRACE_CAMERA_RAY = 0x80000000u;
 // These leave the work out, so the test shows what a cheaper scheme for it could save at most. The image is
 // wrong while one is set. The shadow rays of lit surfaces, at every bounce:
 //   NO_SURFACE_SUN_RAY:   toward the sun or moon.
@@ -672,6 +671,11 @@ public static const uint PRIM_WEATHER_SNOW = 32u;
 public static const uint PRIM_GLINT = 8u;
 public static const uint GLINT_ENTITY = 1u;
 public static const uint GLINT_ARMOUR = 2u;
+// Prim.flags (entity prims): glow rather than matter, like terrain's TERRAIN_PRIM_LIGHT_PASSES: the flames of a
+// burning mob, the beams of beacons, end gateways and guardians, lightning. Only for triangles that rays ask about.
+public static const uint PRIM_LIGHT_PASSES = 64u;
+// Prim.flags (entity prims): drawn in its own colour whatever the light there, as vanilla draws glow ink.
+public static const uint PRIM_FULL_BRIGHT = 4096u;
 // Prim.flags (entity prims): vanilla's overlay texture (OverlayTexture), which its entity shader mixes
 // into the surface colour before lighting. PRIM_OVERLAY_RED is the hurt/death flash (rows 0-7 of the
 // texture: red at alpha 178/255, so the surface keeps 70% of its colour); bits 8-11 hold the white-flash
@@ -720,10 +724,10 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray, bit 23 sky without discs, bit 24 enchantment glint.
+    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray, bit 23 sky without discs, bit 24 light with a colour of its own.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
-    public uint   iorTransmission; // packHalf2x16(IOR, transmission factor), or a glint's light (PAYLOAD_GLINT)
+    public uint   iorTransmission; // packHalf2x16(IOR, transmission factor), or light (PAYLOAD_ADDED_LIGHT)
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
@@ -773,15 +777,15 @@ public static const uint PAYLOAD_CLOUD_BUFFER_BUILD = 524288u;
 // faces of terrain, which is what lets a camera inside stone see into the caves around it; ray tracing
 // treats every face as two-sided, so the camera saw the back of each cave's near wall instead. Set by
 // raygen on the trace; world.rchit answers a back-facing terrain hit with only its distance and
-// PAYLOAD_TERRAIN_BACK_FACE, and trace.slang re-traces from just beyond it. See traceRadianceMiss.
+// PAYLOAD_TERRAIN_BACK_FACE, and trace.slang traces on from there. See traceBeyondTerrainBackFaces.
 public static const uint PAYLOAD_SKIP_TERRAIN_BACK_FACES = 1048576u;
 public static const uint PAYLOAD_TERRAIN_BACK_FACE = 2097152u;
 // A ray of the sun map (sunmap.slang), which wants to know where the light stops and nothing about the surface:
 // world.rchit answers a terrain hit with its distance and, as its material, whether light passes through.
 public static const uint PAYLOAD_SUN_MAP_RAY = 4194304u;
-// Set by world.rchit on an opaque surface with an enchantment glint: iorTransmission, which only transparent
-// surfaces need, holds the light the glint adds there (packRgb9e5).
-public static const uint PAYLOAD_GLINT = 16777216u;
+// Set by world.rchit on an opaque surface with light that has a colour of its own, an enchantment glint for one:
+// iorTransmission, which only transparent surfaces need, holds that light (packRgb9e5).
+public static const uint PAYLOAD_ADDED_LIGHT = 16777216u;
 // WorldPush.hitFault.w: bits 0-23 instance custom index, bits 24-25 geometry index, bit 31 reordered trace.
 public static const uint HIT_FAULT_REORDERED = 0x80000000u;
 // Bits 26-27: where the index was refused. 0 = inside a hit shader; the other two are the indirect
@@ -794,8 +798,8 @@ public uint hitFaultTag(uint instanceId, uint geometryIndex, uint payloadFlags) 
     return (instanceId & 0xFFFFFFu) | ((geometryIndex & 3u) << 24u)
             | ((payloadFlags & PAYLOAD_REORDERED) != 0u ? HIT_FAULT_REORDERED : 0u);
 }
-// Set by world.rchit on what is light and no surface: the End portal's night sky (terrain and block entity) and
-// the glow around a redstone torch's head (TERRAIN_PRIM_ONE_SIDED). Raygen adds only its own emission, then the
+// Set by world.rchit on what is light and no surface: the End portal's night sky (terrain and block entity), glow ink
+// and the glow around a redstone torch's head (TERRAIN_PRIM_ONE_SIDED). Raygen adds only its own emission, then the
 // path ends: no NEE, no hand light, no RIS, no SHaRC and no bounce, so nothing lights it or is mirrored in it.
 public static const uint PAYLOAD_UNLIT = 1024u;
 // Set by world.rchit on a terrain hit whose prim carries TERRAIN_PRIM_IN_LIGHT_BUFFER: this emitter is

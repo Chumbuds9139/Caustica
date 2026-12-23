@@ -55,6 +55,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.phys.Vec3;
@@ -88,11 +89,21 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float LEASH_WIDTH = 0.05f;
     // Shared all-zero UV quad for untextured geometry (leash/line ribbons on the white slot).
     private static final float[] ZERO_UV = new float[4];
-    // Full-sprite UVs for the flame cube faces (remapped into the fire sprite's atlas region by the
-    // capture's uvRemap, which submitFlame sets). v=0 is the top of the texture (flame tips), so the
-    // quad's top samples v=0 and its bottom samples v=1 — the flames point up in world space.
-    private static final float[] FLAME_UV_U = {0f, 1f, 1f, 0f};
-    private static final float[] FLAME_UV_V = {1f, 1f, 0f, 0f};
+    // A burning entity's flames, as vanilla's FlameFeatureRenderer measures them: how much wider than the entity, and
+    // in terms of that width their height, how far above and behind the last one each layer stands, and how far
+    // from the entity's middle they start.
+    private static final float FLAME_WIDTH = 1.4f;
+    private static final float FLAME_HEIGHT = 1.4f;
+    private static final float FLAME_STEP = 0.45f;
+    private static final float FLAME_SETBACK = 0.03f;
+    private static final float FLAME_DISTANCE = 0.3f;
+    private static final float FLAME_TAPER = 0.9f;
+    private static final int FLAME_MAX_LAYERS = 16; // something of nearly no width would never have enough
+    // A quad's corners: across, and up the sprite, whose flames point to v = 0.
+    private static final float[] FLAME_ACROSS = {-1f, 1f, 1f, -1f};
+    private static final float[] FLAME_V = {1f, 1f, 0f, 0f};
+    private static final int[] FLAME_SIDE_X = {0, 1, 0, -1};
+    private static final int[] FLAME_SIDE_Z = {-1, 0, 1, 0};
     // Vanilla renders the entity flame with LightTexture.FULL_BRIGHT; the RT equivalent is a strong
     // per-prim self-emission (radiance = albedo * emission * the dynamic light scale).
     private static final float FLAME_EMISSION = 1.5f;
@@ -102,8 +113,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float UNLIT_LAYER_EMISSION = 1.0f;
     private static final float ENERGY_SWIRL_EMISSION = 0.5f; // covers a whole creeper, blended in vanilla
     private static final float LIGHTNING_EMISSION = 2.0f;
-    // The entity fire overlay uses the block atlas's animated fire_0 sprite.
-    private static final Identifier FIRE_SPRITE = Identifier.withDefaultNamespace("block/fire_0");
+    // The flames of a burning entity are the block atlas's animated fire, its two sprites by turns.
+    private static final Identifier[] FIRE_SPRITES = {
+            Identifier.withDefaultNamespace("block/fire_0"), Identifier.withDefaultNamespace("block/fire_1")};
     // Portal sprites that may reach the entity path (block entities, held/displayed blocks).
     private static final Identifier NETHER_PORTAL_SPRITE =
             Identifier.withDefaultNamespace("block/nether_portal");
@@ -146,8 +158,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private final float[] meshX = new float[4], meshY = new float[4], meshZ = new float[4];
     private final float[] meshU = new float[4], meshV = new float[4];
     private final Vector3f meshPos = new Vector3f();
-    // The fire sprite for burning entities, cached per resource epoch (cleared by clearCaches).
-    private TextureAtlasSprite fireSprite;
+    // The fire sprites for burning entities, cached per resource epoch (cleared by clearCaches).
+    private TextureAtlasSprite[] fireSprites;
     private boolean loggedFlameSpriteFailure;
     // Whether vanilla's dispatcher submitted the flame overlay for the entity currently being
     // captured (set by submitFlame, reset per entity in begin). RtEntities uses this to emit the
@@ -208,31 +220,32 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public void clearCaches() {
         cuboidEmitter.clear();
         blockQuadEmitter = null;
-        fireSprite = null;
+        fireSprites = null;
         loggedFlameSpriteFailure = false;
     }
 
     /**
-     * The block atlas's animated fire sprite (never null once the atlas is loaded; null on failure).
+     * The block atlas's animated fire sprites (null until the atlas is loaded, or on failure).
      * Uses {@link AtlasIds#BLOCKS} — the same key RtTerrain's working sprite-finder uses — because
      * {@code getAtlasOrThrow(TextureAtlas.LOCATION_BLOCKS)} (the legacy identifier) can throw on
      * 26.x, which silently killed the whole flame overlay: submitFlame bailed out with no geometry
      * and the fallback saw the "already submitted" flag.
      */
-    private TextureAtlasSprite fireSprite() {
-        if (fireSprite == null) {
+    private TextureAtlasSprite[] fireSprites() {
+        if (fireSprites == null) {
             try {
-                fireSprite = Minecraft.getInstance().getAtlasManager()
-                        .getAtlasOrThrow(AtlasIds.BLOCKS).getSprite(FIRE_SPRITE);
+                TextureAtlas atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
+                fireSprites = new TextureAtlasSprite[]{
+                        atlas.getSprite(FIRE_SPRITES[0]), atlas.getSprite(FIRE_SPRITES[1])};
             } catch (Throwable t) {
-                fireSprite = null; // atlas not ready yet — retry next submission
+                fireSprites = null; // atlas not ready yet — retry next submission
                 if (!loggedFlameSpriteFailure) {
                     loggedFlameSpriteFailure = true;
                     CausticaMod.LOGGER.warn("RT flame sprite resolution failed (fire overlay disabled)", t);
                 }
             }
         }
-        return fireSprite;
+        return fireSprites;
     }
 
     @Override
@@ -919,16 +932,6 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         Font font = Minecraft.getInstance().font;
         textGlyphVisitor.pose = pose;
         textGlyphVisitor.lightCoords = lightCoords;
-        capture.currentEmission = glow.ofText(lightCoords); // glow ink
-        try {
-            captureText(font, x, y, string, dropShadow, displayMode, color, backgroundColor, outlineColor);
-        } finally {
-            capture.currentEmission = 0.0f;
-        }
-    }
-
-    private void captureText(Font font, float x, float y, FormattedCharSequence string, boolean dropShadow,
-                             Font.DisplayMode displayMode, int color, int backgroundColor, int outlineColor) {
         if (outlineColor == 0) {
             textGlyphVisitor.displayMode = displayMode;
             font.prepareText(string, x, y, color, dropShadow, false, backgroundColor).visit(textGlyphVisitor);
@@ -973,7 +976,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.currentOpacity = 1.0f;
             capture.currentOrder = 0;
             capture.currentPortalFlags = 0;
-            capture.currentPrimFlags = 0;
+            // Glow ink is drawn at full light, plain ink at the light of its place.
+            capture.currentPrimFlags = lightCoords == LightCoordsUtil.FULL_BRIGHT ? RtEntityCapture.PRIM_FLAG_FULL_BRIGHT : 0;
             capture.clearUvRemap(); // glyph U/V are already atlas-space
             renderable.render(pose, textVertexConsumer, lightCoords, false);
         }
@@ -1050,12 +1054,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
     }
 
-    // The classic flame overlay on burning entities. Vanilla's FlameFeatureRenderer renders the
-    // submitted flame nodes with the animated fire sprite and full-bright lighting; the RT path has no
-    // fixed-function flame pass, so capture the same look as real cutout geometry on the entity's BLAS:
-    // a flame cube around the feet textured with the block atlas's fire_0 sprite. The sprite lives in
-    // the live (animated) block atlas, so the flame flickers like vanilla's, and the per-prim emission
-    // makes it self-lit instead of shaded by the scene.
+    /**
+     * The flames of a burning entity, with the size and the layers vanilla gives them. Vanilla turns them to the
+     * camera. Rays come from everywhere, so here they face all four ways, as far from the middle as in vanilla:
+     * what sticks out of the body further than that shows in front of them. There is no lid, which would show the
+     * sprite lying flat. They shine by themselves and let other light through.
+     */
     @Override
     public void submitFlame(PoseStack poseStack, EntityRenderState renderState, Quaternionf rotation) {
         if (capture == null) {
@@ -1063,70 +1067,60 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         flameSubmittedThisEntity = true; // vanilla's dispatcher asked for the flame this entity
         // Never inherit a portal or weather tag from an earlier submission in the same capture
-        // (e.g. an enderman holding a portal block that is also on fire): the flame is plain textured
-        // cutout geometry.
+        // (e.g. an enderman holding a portal block that is also on fire).
         capture.currentPortalFlags = 0;
-        capture.currentPrimFlags = 0;
-        TextureAtlasSprite fire = fireSprite();
-        if (fire == null) {
+        capture.currentPrimFlags = RtEntityCapture.PRIM_FLAG_LIGHT_PASSES;
+        TextureAtlasSprite[] fire = fireSprites();
+        float width = renderState.boundingBoxWidth * FLAME_WIDTH;
+        if (fire == null || !(width > 0.0f)) {
             return;
         }
         // The block atlas is pre-seeded as bindless slot 0 (RtEntityTextures.atlasSlotCache), and the
-        // fire sprite lives in it — no atlas-key lookup needed for the flame's sampler.
+        // fire sprites live in it — no atlas-key lookup needed for the flame's sampler.
         capture.currentTexSlot = 0;
         capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(false);
         // The fire sprite's transparent gaps must not block the ray: alpha-test like any cutout layer.
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
         capture.currentOpacity = 1.0f;
         capture.currentOrder = 0;
-        capture.setUvRemap(fire.getU0(), fire.getV0(), fire.getU1(), fire.getV1());
         // The dispatcher normally passes the entity's pushed pose; some callers pass an empty stack
         // (our own fallback guarantees identity). An empty stack has no "last" pose — fall back to
         // identity so the flame lands in the same entity-local space as the body capture.
         Matrix4f pose = poseStack.isEmpty() ? IDENTITY_POSE : poseStack.last().pose();
-        // Flame cube proportions: the box must be WIDER than the mob's body (a zombie is 0.6 wide,
-        // half 0.3) so its front/side faces sit in front of the body and the fire shows over it —
-        // a flush cube hides entirely inside the body silhouette. The fire texture's transparent
-        // gaps let the body show through, which is exactly the vanilla look.
-        float half = 0.5f;
-        float top = 1.3f;
-        float x0 = -half, x1 = half, z0 = -half, z1 = half, y0 = 0.0f, y1 = top;
-        // Corner table (front face z-: 0..3 CCW from bottom-left; back face z+: 4..7). Face quads are
-        // wound around the perimeter so every face is planar and the fire texture maps straight.
-        float[] cx = {x0, x1, x1, x0, x1, x0, x1, x0};
-        float[] cy = {y0, y0, y1, y1, y0, y0, y1, y1};
-        float[] cz = {z0, z0, z0, z0, z1, z1, z1, z1};
-        // Four open sides only — deliberately NO top cap. A horizontal top quad at head/neck height
-        // samples the whole fire sprite onto a flat plane, reading as a floating cut sheet ("flame
-        // hat"); the vanilla entity fire is an open box, so the flames rise naturally around the
-        // body and looking down shows the mob through the ring.
-        emitFlameFace(pose, cx, cy, cz, new int[]{0, 1, 2, 3}, 0f, 0f, -1f);  // north (z-)
-        emitFlameFace(pose, cx, cy, cz, new int[]{5, 4, 6, 7}, 0f, 0f, 1f);   // south (z+)
-        // Corner order walks the BOTTOM edge first (0 -> 5) so UV index i advances along it: the
-        // texture's v axis stays vertical (flames up). The old {0,3,7,5} climbed the z0 edge first,
-        // mapping the sprite's v axis onto world Z — flames lying on their side on this face
-        // (visible on the player's right when facing south).
-        emitFlameFace(pose, cx, cy, cz, new int[]{0, 5, 7, 3}, -1f, 0f, 0f);  // west (x-)
-        emitFlameFace(pose, cx, cy, cz, new int[]{4, 1, 2, 6}, 1f, 0f, 0f);   // east (x+)
+        float half = 0.5f * width;
+        float distance = (FLAME_DISTANCE - 0.02f * (int) (renderState.boundingBoxHeight / width)) * width;
+        float covered = 0.0f;
+        for (int layer = 0; covered < renderState.boundingBoxHeight && layer < FLAME_MAX_LAYERS; layer++) {
+            TextureAtlasSprite sprite = fire[layer & 1];
+            capture.setUvRemap(sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1());
+            boolean mirrored = (layer & 2) != 0;
+            for (int side = 0; side < 4; side++) {
+                emitFlame(pose, FLAME_SIDE_X[side], FLAME_SIDE_Z[side], distance, half, covered,
+                        covered + FLAME_HEIGHT * width, mirrored);
+            }
+            covered += FLAME_STEP * width;
+            distance -= FLAME_SETBACK * width;
+            half *= FLAME_TAPER;
+        }
         // The flame's sprite-rect remap is only for its own quads; leave the capture clean so a
         // later submission (held item / armour layer) cannot sample through the fire sprite region.
         capture.clearUvRemap();
     }
 
-    /** One flame-cube face, pose-transformed into the capture with the fire sprite's full region. */
-    private void emitFlameFace(Matrix4f pose, float[] cx, float[] cy, float[] cz, int[] corners,
-                               float nx, float ny, float nz) {
+    /** One layer of flames that faces one way ({@code sideX, sideZ}). */
+    private void emitFlame(Matrix4f pose, int sideX, int sideZ, float distance, float half, float bottom, float top,
+                           boolean mirrored) {
         for (int i = 0; i < 4; i++) {
-            int p = corners[i];
-            pose.transformPosition(cx[p], cy[p], cz[p], meshPos);
+            float across = half * FLAME_ACROSS[i];
+            pose.transformPosition(distance * sideX - across * sideZ, FLAME_V[i] > 0.5f ? bottom : top,
+                    distance * sideZ + across * sideX, meshPos);
             meshX[i] = meshPos.x;
             meshY[i] = meshPos.y;
             meshZ[i] = meshPos.z;
-            meshU[i] = FLAME_UV_U[i];
-            meshV[i] = FLAME_UV_V[i];
+            meshU[i] = across > 0.0f == mirrored ? 0f : 1f;
+            meshV[i] = FLAME_V[i];
         }
-        // White tint, full-bright emission (vanilla renders the flame with LightTexture.FULL_BRIGHT).
-        capture.addDirectQuad(meshX, meshY, meshZ, meshU, meshV, nx, ny, nz, -1, FLAME_EMISSION);
+        capture.addDirectQuad(meshX, meshY, meshZ, meshU, meshV, sideX, 0f, sideZ, -1, FLAME_EMISSION);
     }
 
     /** Whether vanilla's dispatcher submitted the flame overlay during this entity's capture (set in
@@ -1545,8 +1539,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         capture.currentMaterialId = lines
                 ? RtMaterialRegistry.INSTANCE.entityFallbackId(false)
                 : RtEntityTextures.INSTANCE.materialIdFor(renderType, stochasticAlpha);
+        // A beam is opaque in vanilla. Here its triangles are asked, because light has to get through.
         capture.currentAlphaBucket = lines ? RtAccel.ENTITY_BUCKET_OPAQUE
-                : alphaBucket(renderType);
+                : beaconBeam ? RtAccel.ENTITY_BUCKET_ANY_HIT : alphaBucket(renderType);
         // End-portal block entities may submit their night-sky quad as custom geometry
         // (EndPortalRenderer renders a single textured quad); tag it for the procedural night-sky
         // branch.
@@ -1635,6 +1630,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                 return;
             }
             capture.currentEmission = Math.max(customGeometryEmission, glow.of(light));
+            // Beams, lightning and fireballs are nothing but light.
+            capture.currentPrimFlags = capture.currentEmission > 0.0f
+                    ? RtEntityCapture.PRIM_FLAG_LIGHT_PASSES : 0;
             capture.addVertex(x, y, z, color, u, v, 0, 0, nx, ny, nz);
             pending = false;
         }

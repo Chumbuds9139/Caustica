@@ -87,6 +87,10 @@ public final class RtEntityCapture implements VertexConsumer {
      * says the sheet is snow, which scatters light diffusely instead of refracting it.
      */
     static final int PRIM_FLAG_WEATHER_SNOW = 32;
+    /** Mirrors world_common.slang's PRIM_LIGHT_PASSES: flames and beams, for the bucket ENTITY_BUCKET_ANY_HIT. */
+    static final int PRIM_FLAG_LIGHT_PASSES = 64;
+    /** Mirrors world_common.slang's PRIM_FULL_BRIGHT: glow ink, which has its own colour whatever the light there. */
+    static final int PRIM_FLAG_FULL_BRIGHT = 4096;
     /** Mirrors world_common.slang's PRIM_GLINT (entity-only bit; terrain never sets it): see currentGlint. */
     static final int PRIM_FLAG_GLINT = 8;
     /**

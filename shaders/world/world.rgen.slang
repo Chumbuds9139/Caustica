@@ -62,10 +62,12 @@ bool fullMedia(PathFlags path) {
 
 // Direct-hit emission of the surface in the payload, free of throughput. It is the material HDR baseline
 // (EMISSIVE_STRENGTH * JSON override, baked in Java) times the runtime scale of its kind, so terrain blocks and
-// dynamic entities can be adjusted independently from the options menu.
+// dynamic entities can be adjusted independently from the options menu. Light with a colour of its own, as of an
+// enchantment glint, comes on top.
 float3 payloadEmittedLight() {
-    return float3(payload.albedo) * payloadEmission()
+    float3 light = float3(payload.albedo) * payloadEmission()
             * max(payloadDynamicEntity() ? worldPush.lightScales.y : worldPush.lightScales.x, 0.0);
+    return (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u ? light + unpackRgb9e5(payload.iorTransmission) : light;
 }
 
 // The share of the sun's or moon's light that arrives from `lightDir` on one side of a surface (`side` is its
@@ -203,7 +205,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     PathSegment start = loadPathSegment(recordIndex);
     // The queue rounds directions, and a surface pass A handed over was measured along the exact one.
     float3 rd = path.firstBounce == 0 ? cameraRay().dir : start.rd;
-    path.cameraHit = worldFeature(worldPush, FEATURE_PROBE_RETRACE_CAMERA_RAY) ? CAMERA_HIT_UNKNOWN : start.cameraHit;
+    path.cameraHit = start.cameraHit;
     uint rayCone = packHalf2(float2(start.rayConeWidth, max(start.rayConeSpread, RAY_CONE_MIN_SPREAD)));
     // The medium the segment starts in. For the camera segment that is water when the eye is submerged
     // (so the first ray already carries the right relative index and absorption); for a segment split off
@@ -237,25 +239,21 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         gv_cheapMedia = path.showCelestial && !fullMedia(path);
         gv_hideDiscs = path.sunSampled;
         gv_cameraRay = bounce == 0; // a path that starts beyond an interface begins at a later bounce
-        // Same back-face skip as pass A's trace of this ray (camera inside a solid block). It runs
-        // through the ordinary trace below: the re-traces need the payload straight after each hit.
-        gv_skipTerrainBackFaces = gv_cameraRay && cameraInSolidBlock();
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
-        // Primary (bounce 0) is the camera ray (CULL_PRIMARY): sees particles but not the first-person
-        // player. Bounce rays are secondary (CULL_SECONDARY): exclude particles, include the player.
+        // Bounce rays are secondary (CULL_SECONDARY): they exclude particles and include the player, whom pass A's
+        // camera rays (CULL_PRIMARY) do not see in first person.
         // Never hand the tracer a ray it is not defined for (see rayTraceable): the path ends here with
         // what it has gathered, which is all an undefined trace could have added at best.
         if (!rayTraceable(ro, rd)) {
             break;
         }
-        // Pass A has traced the camera ray already: the surface it found waits in the queue, and where it found
-        // nothing, a mask that matches nothing takes the ray straight to the sky.
+        // Pass A has traced the camera ray already: the surface it found, with the hand over it, waits in the queue,
+        // and where it found nothing, a mask that matches nothing takes the ray straight to the sky.
         if (bounce == 0 && path.cameraHit == CAMERA_HIT_SURFACE) {
             loadCameraSurface();
         } else {
-            uint cullMask = bounce > 0 ? secondaryCull(path, bounce)
-                    : (path.cameraHit == CAMERA_HIT_SKY ? 0u : CULL_PRIMARY);
+            uint cullMask = bounce > 0 ? secondaryCull(path, bounce) : 0u;
             float2 cone = unpackHalf2(rayCone);
 #ifdef CAUSTICA_ENABLE_EXT_SER
             // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
@@ -263,7 +261,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             uint pathPhaseHint = bounce >= bounceCap() ? 2u : (bounce >= rouletteStart() ? 1u : 0u);
             // Diagnostic split: only the first serBounces bounces take the hit-object path (15 = all of them).
             uint serBounces = (worldPush.featureFlags >> SER_BOUNCES_SHIFT) & SER_BOUNCES_MASK;
-            if (!gv_skipTerrainBackFaces && (serBounces == SER_BOUNCES_MASK || uint(bounce) < serBounces)) {
+            if (serBounces == SER_BOUNCES_MASK || uint(bounce) < serBounces) {
                 traceRadianceReordered(cullMask, ro, 0.0, rd, 10000.0,
                                        path.showCelestial, mediumWords.inWater(), cone.x, cone.y, pathPhaseHint);
             } else {
@@ -274,15 +272,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             traceRadiance(cullMask, ro, 0.0, rd, 10000.0,
                           path.showCelestial, mediumWords.inWater(), cone.x, cone.y);
 #endif
-            if (bounce == 0 && path.cameraHit == CAMERA_HIT_UNKNOWN) {
-                // Camera rays only: the viewmodel is masked out of every other ray type, so only the primary
-                // hit can need re-layering above the blocks it clips into (traceViewmodelOverlay, trace.slang).
-                // What pass A hands over has the hand in it already.
-                traceViewmodelOverlay(ro, rd);
-            }
         }
         gv_cameraRay = false;
-        gv_skipTerrainBackFaces = false;
         // The point this ray reaches is shaded with the same view of the scene it was found with.
         gv_secondaryCull = secondaryCull(path, bounce);
 
@@ -617,7 +608,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             float ndl = particleCelestialLit ? abs(signedNdl) : 0.0;
             if (ndl > 0.0) {
                 float3 shadowOrigin = hitPos + (signedNdl >= 0.0 ? n : -n) * SURF_BIAS;
-                float3 vis = visibility(shadowOrigin, lightDir, 10000.0).transmittance;
+                float3 vis = frequentVisibility(shadowOrigin, lightDir, 10000.0).transmittance;
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     // Particles are lit by the same sun as everything else, so they must dim under the
                     // same cloud. Do this only after scene visibility survives: an opaque house/wall has
@@ -727,7 +718,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         float3 diffAlb = albedo * (1.0 - metal);
         float3 F0 = payload.f0;
 
-        // End portal night sky, glow around a redstone torch: UNLIT. The radiance is purely its own emission
+        // End portal night sky, glow ink, glow around a redstone torch: UNLIT. The radiance is purely its own emission
         // (albedo * emission, same term the emissive block below would add), and the path ends
         // right here — before NEE, hand light, RIS, the SHaRC cache query and the indirect bounce.
         // Without this, a torch placed near the portal showed up as a specular glint (F0) and a
@@ -796,12 +787,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
         bool gateEmitter = lampSamplingOn() && payloadEmitterInList();
-        bool glints = (payload.flags & PAYLOAD_GLINT) != 0u;
-        if ((payloadEmission() > 0.0 || glints) && (!gateEmitter || !path.emittersSampled)) {
+        bool shines = payloadEmission() > 0.0 || (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u;
+        if (shines && (!gateEmitter || !path.emittersSampled)) {
             float3 emissive = payloadEmittedLight();
-            if (glints) {
-                emissive += unpackRgb9e5(payload.iorTransmission);
-            }
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
             light.add(throughput * emissive, path.lobe);
@@ -835,48 +823,42 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                     ? sampleSquare(lightDir, lightHalfAngle, blueNoise.z, blueNoise.w)
                     : sampleSquare(lightDir, lightHalfAngle, seed);
         }
+        float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
         // One-sided for mobs too, unlike their lamp light: the face itself shades a side turned away from the sun, and
         // a ray from there got through only beside an edge, as a line of bright pixels.
-        float ndl = celestialLit ? max(0.0, dot(n, lightDir)) : 0.0;
-        if (ndl > 0.0) {
-            float3 vis = sunOnSurface(hitPos, n, lightDir, path.scatteredRough, medium.current.water, seed);
+        float ndl = celestialLit ? dot(n, lightDir) : 0.0;
+        // Sunlight on the back shows only through a leaf or another thin surface that lets some of it pass. It is
+        // one side or the other, never both, so one ray serves: neighbouring leaves lit from either side then
+        // trace together. The ray starts on the side the light falls on, so that the surface is not in its own way.
+        bool fromBehind = ndl < 0.0;
+        if (ndl > 0.0 || (fromBehind && activeSss > 0.0)) {
+            float3 vis = sunOnSurface(hitPos, fromBehind ? -n : n, lightDir, path.scatteredRough,
+                    medium.current.water, seed);
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
-                // terms: an unclassified primary hit hands each to its own lobe's sum.
-                float3 brdfDiff = diffAlb * INV_PI;
-                float3 h = normalize(lightDir + v);
-                float ndh = max(0.0, dot(n, h));
-                float ndv = max(1.0e-4, dot(n, v));
-                float vdh = max(0.0, dot(v, h));
-                float D = ggxD(ndh, rough);
-                float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
-                float3 F = fresnelSchlick(vdh, F0);
-                float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
-                float3 arriving = worldPush.lightRadiance.xyz * ndl * vis;
-                light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
-                ownLight += (brdfDiff + brdfSpec) * arriving;
-            }
-        }
-
-        float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
-
-        // Thin-surface SSS transmission. Light entering from the back face scatters through toward the
-        // viewer via a forward-biased HG phase (leaves/grass backlit by the sun glow when you look
-        // through them toward the light source). Shadow ray fires from the back face to avoid
-        // self-occlusion. cosT = dot(lightDir, rd): rd tracks the ray toward the sun when the sun is
-        // behind the slab, giving cosT ≈ 1 → forward-scatter peak. It follows the front-face NEE directly so
-        // that the sampled sun direction they share does not have to outlive the lamp rays.
-        if (activeSss > 0.0 && celestialLit) {
-            float backNdl = max(0.0, dot(-n, lightDir));
-            if (backNdl > 0.0) {
-                float3 visB = sunOnSurface(hitPos, -n, lightDir, path.scatteredRough, medium.current.water, seed);
-                if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                    float cosT = dot(lightDir, rd);
+                float3 arriving = worldPush.lightRadiance.xyz * abs(ndl) * vis;
+                if (fromBehind) {
+                    // Thin-surface SSS transmission. Light entering from the back face scatters through toward the
+                    // viewer via a forward-biased HG phase (leaves/grass backlit by the sun glow when you look
+                    // through them toward the light source). cosT = dot(lightDir, rd): rd tracks the ray toward
+                    // the sun when the sun is behind the slab, giving cosT ≈ 1 → forward-scatter peak.
                     // Back-face transmission is a diffuse-scattering event.
-                    float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(cosT, SSS_G) * backNdl
-                            * worldPush.lightRadiance.xyz * visB;
+                    float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(dot(lightDir, rd), SSS_G) * arriving;
                     light.add(throughput * sssTerm, path.lobe);
                     ownLight += sssTerm;
+                } else {
+                    // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
+                    // terms: an unclassified primary hit hands each to its own lobe's sum.
+                    float3 brdfDiff = diffAlb * INV_PI;
+                    float3 h = normalize(lightDir + v);
+                    float ndh = max(0.0, dot(n, h));
+                    float ndv = max(1.0e-4, dot(n, v));
+                    float vdh = max(0.0, dot(v, h));
+                    float D = ggxD(ndh, rough);
+                    float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
+                    float3 F = fresnelSchlick(vdh, F0);
+                    float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
+                    light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
+                    ownLight += (brdfDiff + brdfSpec) * arriving;
                 }
             }
         }
