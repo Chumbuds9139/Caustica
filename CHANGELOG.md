@@ -28,8 +28,11 @@
 - **PBR Neutral, ACES, Linear and Psychov tonemapping are brighter.** They were shown without the sRGB
   encoding the screen expects, so they came out far too dark. If you raised Tonemap Gamma to make up for
   it, set it back to 1.00. AgX (the default) and Filmic look the same as before.
-- **Volumetric clouds take less work to draw and look exactly the same.** They read 44% fewer 3D noise
-  values and 17% fewer 2D ones.
+- **Volumetric clouds take less work to draw.** They look their shape up in a table that is computed once while the
+  game starts. They stay where they were, with the same height and cover; only the smallest lobes differ.
+- **Rays do less work per pixel.** The camera's ray is traced once instead of twice, fog and bounced sunlight ask a map of
+  sunrays instead of firing shadow rays of their own, and what every ray reads is kept in video memory. Shafts of sunlight
+  in fog are less grainy.
 - **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
@@ -44,8 +47,8 @@
   redstone torch glows at its own level, and copper torches and lanterns cast green light when held.
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
-- The F8 performance test now also measures what the fog costs, and how much of that is its sun and lamp
-  shadow rays.
+- The F8 performance test now also measures what the fog costs and how much of that is its lamp rays, compares the ways
+  above with the old ones, and lists what the rest of the frame costs.
 - **Smooth gradients no longer show bands.** Sky, fog and dark caves are dithered before they are rounded
   to 8 bits.
 
@@ -56,6 +59,28 @@
   block). Those highlights are now dimmer and less noisy.
 - **SHaRC light no longer depends on whether a lamp is on screen.** With SHaRC on, bounced light got
   brighter while you looked at the lamp that causes it, or while you had night vision.
+- **No more sparks around gold, copper and diamond blocks.** Ground and walls next to polished metal flickered with bright
+  spots in the sun and in lamp light.
+- **Light through glass and water is clean.** Ground under a glass roof, lamps behind a window and places beside a pool showed
+  white specks. With SHaRC on, rooms lit through a window are a little brighter.
+- **Lamps glow where their textures glow.**
+  - A lit redstone torch shows its head with a glow around it instead of a plain red cube, also on repeaters and
+    comparators, and no longer throws red specks on the walls.
+  - The sides of furnaces, the cake under a candle, the logs of campfires and the rind of jack o'lanterns no longer glow.
+    Red and purple glows (redstone ore, magma, respawn anchors) are as bright as they look.
+  - Flames, magma and sculk glow by the frame of their animation. Fires and campfires no longer cast shadows or keep in
+    half of their own light. Lava in a cauldron is as bright as lava.
+- **Plants, leaves and grass blocks look as they are drawn.** Flowers showed their mirror image through their own holes, tree
+  crowns came out a third too dense, and grass blocks in the hand flickered between two pictures.
+- **Iron looks like metal**, and so do copper grates and bulbs. Rails, bells, turtle and sniffer eggs and end portal frames are
+  no longer polished like metal or glass.
+- **Quick edits show at once.** Fast digging or a running redstone clock could freeze a section, and blocks at section borders
+  could stay visible after they were broken. Chunks a server sends again and /fillbiome now update too.
+- **Lamps go out when they are gone.** Lamps of a dug-out section or an unloaded chunk went on lighting the place.
+- **Lamp light stays smooth while you walk.** Every chunk that loaded with a lamp in it, lava included, made it grainy again.
+- **Mirrors, water and glass show rooms as bright as they are.** With SHaRC on, a room seen in a mirror was a fifth too dark.
+- **Fog Height Falloff no longer makes the fog too bright**, and mobs no longer get bright pixels along the edges of their
+  shaded side.
 - **Lamps no longer go dark behind raindrops.**
 - **Fog no longer darkens the shade.** With fog on, places lit only by the sky lost about a fifth of their
   light at the default density, and two thirds at 0.5. They now keep nearly all of it.
