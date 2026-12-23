@@ -589,6 +589,9 @@ float dhMaterialSss(uint material) {
 static const float FULL_BRIGHT_LIGHT = 0.7;
 // How much of its colour the flash of a hurt mob shows with no light on it: full light would outshine the scene.
 static const float FLASH_LIGHT = 0.4;
+// The most a glowing mob shows of its own light, of white, times its glow squared: an allay keeps its face in the dark
+// (it was one white patch), a blaze still dazzles, and eyes shine. What it lights up around it gets all of its light.
+static const float GLOW_SEEN = 17.0;
 
 // ---- Enchantment glint --------------------------------------------------------------------------
 
@@ -939,6 +942,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         Surface surface = evaluateMaterial(header, euvCoord, entityLod, albedo, n,
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2], vdir,
                 header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE, entityRgb);
+        if (seenByEye && (header.features & (MATERIAL_FEATURE_SPEC_EMISSION | MATERIAL_FEATURE_HEURISTIC_EMISSION)) == 0u) {
+            surface.emission = min(surface.emission,
+                    GLOW_SEEN * pr.normal.w * pr.normal.w * ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint.w);
+        }
         // A column side wall is real geometry the normal map knows nothing about: it wins over the
         // mapped normal, which is authored for the face the column stands on.
         n = entityParallax.wall ? entityParallax.normal : surface.normal;

@@ -55,6 +55,8 @@
 - **Lamps and glowing eyes work with every PBR pack.** Torches, lanterns, redstone lamps, spider eyes and more went dark as
   soon as a pack had a specular map for them that said nothing of a glow. They now glow as without the pack, unless the pack
   itself says what of a lamp glows.
+- **Glowing mobs keep their face in the dark.** Allays, vexes and glow squid were white patches at night, and glowing eyes
+  lost their colour. What they light up around them stays the same.
 - **No more black dots in the relief of PBR packs** with the built-in denoiser.
 - **Dark metal is no longer black.** Hoppers, anvils, chains, iron bars and netherite show their texture without a PBR pack.
   Blocks of diamond, emerald and redstone and green copper no longer take the colour of what is around them.
