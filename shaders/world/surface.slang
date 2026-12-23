@@ -930,13 +930,16 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
         float roughnessScale = lerp(0.30, 0.035, gloss);
         float wetRoughness = clamp(surface.roughness * roughnessScale,
                 lerp(0.045, 0.006, gloss), lerp(0.10, 0.012, gloss));
-        surface.roughness = lerp(surface.roughness, wetRoughness, wetness);
+        // What one sees of a wet metal is the metal: it reflects far more than the water on it. With the
+        // film's own few percent instead, and no colour of its own below them, wet gold was black.
+        float film = wetness * (1.0 - surface.metalness);
+        surface.roughness = lerp(surface.roughness, wetRoughness, film);
         surface.normal = normalize(lerp(surface.normal, n, wetness * lerp(0.25, 0.90, gloss))
                 + float3(-groundRippleGrad.x, 0.0, -groundRippleGrad.y) * (wetness * 4.0));
         // The base material still contributes its colour, but a rain-darkened surface makes the gloss
         // easier to read. A slightly stronger dielectric response helps the thin-film sheen remain
         // visible across earthy Minecraft materials.
-        surface.f0 = lerp(surface.f0, float3(0.055, 0.055, 0.055), wetness);
+        surface.f0 = lerp(surface.f0, max(surface.f0, float3(0.055, 0.055, 0.055)), film);
         payload.albedo *= half(lerp(1.0, 0.76, wetness));
     }
     n = surface.normal;
