@@ -78,8 +78,8 @@ public final class RtMaterials {
     }
 
     private static final Set<ResourceKey<BlockSoundSet>> METAL_SOUNDS = Set.of(
-            BlockSoundSets.METAL, BlockSoundSets.COPPER, BlockSoundSets.NETHERITE_BLOCK,
-            BlockSoundSets.ANVIL, BlockSoundSets.CHAIN);
+            BlockSoundSets.METAL, BlockSoundSets.IRON, BlockSoundSets.COPPER, BlockSoundSets.COPPER_GRATE,
+            BlockSoundSets.COPPER_BULB, BlockSoundSets.NETHERITE_BLOCK, BlockSoundSets.ANVIL, BlockSoundSets.CHAIN);
 
     /**
      * Glass, plus the ice family. Up to 26.3 every ice block used the glass sound and so got this profile;
@@ -91,6 +91,16 @@ public final class RtMaterials {
             BlockSoundSets.FROSTED_ICE, BlockSoundSets.BRITTLE_ICE, BlockSoundSets.ICE_CRYSTAL,
             BlockSoundSets.ICICLE);
 
+    /**
+     * Blocks that sound like metal or glass but do not look it. One profile covers a whole block, and of these the
+     * greater part is something else: wooden sleepers under the rails, the posts of a bell, eggs, end stone.
+     */
+    private static final class Matt {
+        static final Set<Block> BLOCKS = Set.of(
+                Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL,
+                Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME);
+    }
+
     /** Linear roughness (GGX alpha) for this block's surface. */
     public static float roughness(BlockState state) {
         return profile(state).roughness();
@@ -98,7 +108,7 @@ public final class RtMaterials {
 
     /** Stable, finite heuristic profile used as part of a compiled material key. */
     public static Profile profile(BlockState state) {
-        if (state == null) return Profile.DEFAULT;
+        if (state == null || Matt.BLOCKS.contains(state.getBlock())) return Profile.DEFAULT;
         // 26.4 made block sounds data-driven: a state names its sound set by key, which is enough here.
         Profile bySound = profileForSound(state.getSounds().orElse(null));
         if (bySound != Profile.DEFAULT) return bySound;

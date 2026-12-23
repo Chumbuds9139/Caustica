@@ -1,6 +1,10 @@
 package dev.comfyfluffy.caustica.rt.material;
 
+import net.minecraft.SharedConstants;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import org.junit.jupiter.api.Test;
@@ -21,8 +25,24 @@ final class RtMaterialsTest {
 
     @Test
     void metalSoundsResolveToMetal() {
-        assertProfile(RtMaterials.Profile.METAL, List.of(BlockSoundSets.METAL, BlockSoundSets.COPPER,
+        assertProfile(RtMaterials.Profile.METAL, List.of(BlockSoundSets.METAL, BlockSoundSets.IRON,
+                BlockSoundSets.COPPER, BlockSoundSets.COPPER_GRATE, BlockSoundSets.COPPER_BULB,
                 BlockSoundSets.NETHERITE_BLOCK, BlockSoundSets.ANVIL, BlockSoundSets.CHAIN));
+    }
+
+    @Test
+    void blocksThatOnlySoundLikeMetalDoNotLookIt() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        for (Block block : List.of(Blocks.IRON_BLOCK, Blocks.IRON_DOOR, Blocks.IRON_BARS, Blocks.GOLD_BLOCK)) {
+            assertEquals(RtMaterials.Profile.METAL, RtMaterials.profile(block.defaultBlockState()),
+                    block.getDescriptionId());
+        }
+        for (Block block : List.of(Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL,
+                Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME)) {
+            assertEquals(RtMaterials.Profile.DEFAULT, RtMaterials.profile(block.defaultBlockState()),
+                    block.getDescriptionId());
+        }
     }
 
     @Test
