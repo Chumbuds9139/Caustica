@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "Como a imagem é ampliada. DLSS também remove ruído (NVIDIA RTX). FSR 3 e XeSS são experimentais. Desligado: resolução total.",
 	"caustica.options.rt.upscaler.none": "Desligado",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica: o DLSS não funciona aqui",
+	"caustica.options.rt.dlssCannotRun.message": "O redutor de ruído integrado assume. Veja “Reconstrução de Resolução” em Configurações de vídeo.",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3 (Experimental)",
 	"caustica.options.rt.fsrQuality": "Qualidade FSR 3",
 	"caustica.options.rt.fsrQuality.tooltip": "Os modos de desempenho são mais rápidos; os de qualidade, mais nítidos.",

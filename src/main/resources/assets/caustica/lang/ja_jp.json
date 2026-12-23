@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "画像のアップスケール方法。DLSS はノイズ除去も行います（NVIDIA RTX）。FSR 3 と XeSS は実験的です。オフはネイティブ解像度で描きます。",
 	"caustica.options.rt.upscaler.none": "オフ",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica：DLSS を使用できません",
+	"caustica.options.rt.dlssCannotRun.message": "内蔵のデノイザーを使います。ビデオ設定の「アップスケーラー」で変更できます。",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3（実験的）",
 	"caustica.options.rt.fsrQuality": "FSR 3 品質",
 	"caustica.options.rt.fsrQuality.tooltip": "パフォーマンス系は速く、クオリティ系はより鮮明です。",

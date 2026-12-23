@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- **Ray tracing works without DLSS.** On AMD and Intel GPUs, and wherever DLSS could not start, a new install silently showed
+  vanilla's graphics. The built-in denoiser now takes over, and a notice says so.
 - **Lamps and glowing eyes work with every PBR pack.** Torches, lanterns, redstone lamps, spider eyes and more went dark as
   soon as a pack had a specular map for them that said nothing of a glow. They now glow as without the pack, unless the pack
   itself says what of a lamp glows.
@@ -60,8 +62,8 @@
 - **No more black dots in the relief of PBR packs** with the built-in denoiser.
 - **Dark metal is no longer black.** Hoppers, anvils, chains, iron bars and netherite show their texture without a PBR pack.
   Blocks of diamond, emerald and redstone and green copper no longer take the colour of what is around them.
-- **Metal keeps its texture with the built-in denoiser.** Armor and blocks of gold, iron and copper were blurred into one
-  colour when DLSS was off.
+- **Metal and dark blocks keep their texture with the built-in denoiser.** When DLSS was off, armor and blocks of gold, iron and
+  copper were blurred into one colour, and black blocks and window frames were a flat grey.
 - **Lamps no longer light glossy surfaces twice.** The reflection of a lamp, torch or lava on metal was
   twice as bright as it should be, and on other blocks it was too strong as well (more so the smoother the
   block). Those highlights are now dimmer and less noisy.

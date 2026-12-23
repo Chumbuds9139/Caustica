@@ -32,7 +32,7 @@ layout(binding = 1, set = 0, rgba16f) uniform writeonly image2D colorOut; // rgb
 layout(binding = 2, set = 0, r32f)    uniform readonly  image2D viewZ;    // linear view depth
 layout(binding = 3, set = 0, rgba16f) uniform readonly  image2D normal;   // world normal (xyz) + roughness (w)
 layout(binding = 4, set = 0, rgba16f) uniform readonly  image2D moments;  // z = accumulated frame count
-layout(binding = 5, set = 0, rgba16f) uniform readonly  image2D albedo;   // diffuse albedo guide (re-modulation)
+layout(binding = 5, set = 0, rgba16f) uniform readonly  image2D albedo;   // reflectance guide (weights, re-modulation)
 
 layout(push_constant) uniform Push {
     int width;
@@ -61,24 +61,24 @@ const float KERNEL[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
 // the bilateral weight mode-seeking, which darkens shadows; this keeps it honest.
 const float SIGMA_LUMINANCE_MIN_RELATIVE = 0.5;
 const float SIGMA_LUMINANCE_FLOOR = 0.02;
-// Must match svgf_reproject.comp's constants exactly: the same factor divided out there is
-// multiplied back here, so any mismatch tints the image. See that file for why the factor is total
-// reflectance rather than raw albedo.
-const float ALBEDO_FLOOR = 0.10;
-const float SPECULAR_SHARE = 0.04;
+// As in svgf_reproject.comp, which also says why neighbours count by the smaller reflectance of the two.
+const float REFLECTANCE_FLOOR = 0.01;
 // A pixel whose neighbours of the same normal weigh less than this together (of 0.86) also takes in the others.
 // The side of a groove in a relief map can be one pixel wide. The jitter hits it only now and then, so it has no
 // history either, and what it showed was its single sample of this frame: a black or a bright dot.
 const float ALONE_BELOW = 0.2;
 
-/** Mirror of svgf_reproject.comp's demodFactor. */
-vec3 modFactor(ivec2 p) {
+/** The share of the light the surface of a pixel sends back: what the first stage divided out. */
+vec3 reflectance(ivec2 p) {
     vec3 a = imageLoad(albedo, p).rgb;
     if (any(isnan(a)) || any(isinf(a))) {
         return vec3(1.0);
     }
-    a = clamp(a, vec3(0.0), vec3(1.0));
-    return max(a * (1.0 - SPECULAR_SHARE) + SPECULAR_SHARE, vec3(ALBEDO_FLOOR));
+    return clamp(a, vec3(REFLECTANCE_FLOOR), vec3(1.0));
+}
+
+float pow2(float v) {
+    return v * v;
 }
 
 bool isSky(float z) {
@@ -137,7 +137,7 @@ void main() {
     if (centerSky) {
         vec3 skyOut = cc;
         if (pc.modulate != 0) {
-            skyOut *= modFactor(pix);
+            skyOut *= reflectance(pix);
         }
         imageStore(colorOut, pix, vec4(max(skyOut, vec3(0.0)), cv));
         return;
@@ -186,12 +186,17 @@ void main() {
     }
     float gradZ = max(max(dzdx, dzdy), 1.0e-3);
 
-    float weightSum = KERNEL[2] * KERNEL[2]; // the centre tap always participates, at full weight
+    // The centre tap always participates, at full weight. `alike` is what the neighbours of its kind weigh,
+    // `weightSum` the same times the reflectance they count by, a channel at a time.
+    vec3 centerShare = reflectance(pix);
+    float alike = 0.0;
+    vec3 weightSum = KERNEL[2] * KERNEL[2] * centerShare;
     vec3 colorSum = cc * weightSum;
     // Variance combines through the SQUARE of the weights: filtering is a weighted mean of random
     // variables, and Var(sum w_i x_i) = sum w_i^2 Var(x_i). Getting this right is what lets the next
     // pass widen its kernel by exactly the amount the remaining noise justifies.
-    float varianceSum = weightSum * weightSum * cv;
+    float centerWeight = dot(weightSum, LUMA);
+    float varianceSum = centerWeight * centerWeight * cv;
 
     // Reach vs. history, with a FLOOR.
     //
@@ -221,7 +226,7 @@ void main() {
     int step = pc.step;
 
     // The same sums over the neighbours that face another way (see ALONE_BELOW).
-    float otherWeight = 0.0;
+    vec3 otherWeight = vec3(0.0);
     vec3 otherColor = vec3(0.0);
     float otherVariance = 0.0;
 
@@ -265,38 +270,30 @@ void main() {
             if (w <= 0.0) {
                 continue;
             }
-            float other = w * (1.0 - wn);
+            alike += w * wn;
+            vec3 counted = w * min(reflectance(q), centerShare);
+            vec3 other = counted * (1.0 - wn);
             otherWeight += other;
             otherColor += other * ct;
-            otherVariance += other * other * vt;
-            w *= wn;
-            colorSum += w * ct;
-            weightSum += w;
-            varianceSum += w * w * vt;
+            otherVariance += pow2(dot(other, LUMA)) * vt;
+            counted *= wn;
+            weightSum += counted;
+            colorSum += counted * ct;
+            varianceSum += pow2(dot(counted, LUMA)) * vt;
         }
     }
-    float alone = 1.0 - smoothstep(0.0, ALONE_BELOW, weightSum - KERNEL[2] * KERNEL[2]);
+    float alone = 1.0 - smoothstep(0.0, ALONE_BELOW, alike);
     colorSum += alone * otherColor;
     weightSum += alone * otherWeight;
     varianceSum += alone * alone * otherVariance;
 
-    if (weightSum <= 1.0e-6) {
-        // Degenerate: pass the pixel through untouched, but still leave lighting space on the
-        // final pass or this pixel would come out unlit against its re-modulated neighbours.
-        vec3 passthrough = cc;
-        if (pc.modulate != 0) {
-            passthrough *= modFactor(pix);
-        }
-        imageStore(colorOut, pix, vec4(passthrough, cv));
-        return;
-    }
     vec3 filtered = colorSum / weightSum;
-    float outVar = varianceSum / (weightSum * weightSum);
+    float outVar = varianceSum / pow2(dot(weightSum, LUMA));
     if (pc.modulate != 0) {
         // Final iteration: leave lighting space. Everything above filtered demodulated radiance so
         // the kernels never averaged across texture detail; putting the albedo back now restores it
         // at full contrast, undimmed by the filter's reach.
-        filtered *= modFactor(pix);
+        filtered *= centerShare;
     }
     // ---- Diagnostic overlay. Final pass only, so nothing above is perturbed.
     if (pc.modulate != 0 && pc.debugMode != 0) {

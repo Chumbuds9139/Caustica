@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "畫面的升頻方式。DLSS 同時降噪（NVIDIA RTX）。FSR 3 和 XeSS 為實驗性。關閉則以原生解析度繪製。",
 	"caustica.options.rt.upscaler.none": "關閉",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica：這裡無法使用 DLSS",
+	"caustica.options.rt.dlssCannotRun.message": "改用內建降噪器。可在視訊設定的「超解析度」中調整。",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3（實驗性）",
 	"caustica.options.rt.fsrQuality": "FSR 3 品質",
 	"caustica.options.rt.fsrQuality.tooltip": "效能模式較快；品質模式較清晰。",

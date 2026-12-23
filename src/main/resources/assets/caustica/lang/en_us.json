@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "How the image is upscaled. DLSS also denoises (NVIDIA RTX). FSR 3 and XeSS are experimental. Off renders at full resolution.",
 	"caustica.options.rt.upscaler.none": "Off",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica: DLSS does not run here",
+	"caustica.options.rt.dlssCannotRun.message": "The built-in denoiser takes over. See Upscaler in Video Settings.",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3 (Experimental)",
 	"caustica.options.rt.fsrQuality": "FSR 3 Quality",
 	"caustica.options.rt.fsrQuality.tooltip": "Performance modes are faster; Quality modes are sharper.",
