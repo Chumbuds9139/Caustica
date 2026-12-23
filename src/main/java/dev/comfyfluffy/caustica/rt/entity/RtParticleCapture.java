@@ -62,7 +62,9 @@ public final class RtParticleCapture implements VertexConsumer {
         }
         out.currentEmission = ambientBlockLight < 0 ? 0.0f
                 : glowScale * RtParticleGlow.glow(light, ambientBlockLight, glowsInFullLight);
+        out.tintIsBrightness = true;
         out.addVertex(x, y, z, color, u, v, 0, 0, 0f, 0f, 0f);
+        out.tintIsBrightness = false;
         out.currentEmission = 0.0f;
         pending = false;
     }
