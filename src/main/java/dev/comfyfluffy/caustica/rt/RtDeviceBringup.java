@@ -7,6 +7,7 @@ import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.xess.XessRuntime;
+import org.lwjgl.sdl.SDLVulkan;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.EXTMutableDescriptorType;
 import org.lwjgl.vulkan.NVShaderSmBuiltins;
@@ -137,6 +138,8 @@ public final class RtDeviceBringup {
     private static volatile int maxOpacity4StateSubdivisionLevel;
     private static volatile int computeQueueFamilyIndex = -1;
     private static volatile int computeQueueIndex = -1;
+    private static volatile int presentQueueFamilyIndex = -1;
+    private static volatile int presentQueueIndex = -1;
     private static boolean loggedUnavailable;
 
     private static final VulkanPNextStruct AS_FEATURES_STRUCT =
@@ -361,6 +364,19 @@ public final class RtDeviceBringup {
         return computeQueueIndex;
     }
 
+    /** Whether device creation reserved a queue that does nothing but put pictures on the screen (see {@link RtPresentThread}). */
+    public static boolean presentQueueReserved() {
+        return presentQueueFamilyIndex >= 0 && presentQueueIndex >= 0;
+    }
+
+    public static int presentQueueFamilyIndex() {
+        return presentQueueFamilyIndex;
+    }
+
+    public static int presentQueueIndex() {
+        return presentQueueIndex;
+    }
+
     /**
      * Reserve one additional physical queue at device-creation time. Minecraft's queue-family map only
      * requests handles for its graphics/compute/transfer queues; fetching a higher queue index without first
@@ -376,26 +392,13 @@ public final class RtDeviceBringup {
             return;
         }
 
-        VkDeviceQueueCreateInfo.Buffer requestedQueues = deviceCreateInfo.pQueueCreateInfos();
-        if (requestedQueues == null) {
+        if (deviceCreateInfo.pQueueCreateInfos() == null) {
             CausticaMod.LOGGER.warn("Caustica RT disabled: Vulkan device creation has no queue requests");
             return;
         }
 
-        var count = stack.callocInt(1);
-        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
-        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
-        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
-
-        int[] requestedCounts = new int[families.capacity()];
-        for (int i = 0; i < requestedQueues.capacity(); i++) {
-            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
-            int family = request.queueFamilyIndex();
-            if (family >= 0 && family < requestedCounts.length) {
-                requestedCounts[family] = request.queueCount();
-            }
-        }
-
+        VkQueueFamilyProperties.Buffer families = queueFamilies(physicalDevice, stack);
+        int[] requestedCounts = requestedQueueCounts(deviceCreateInfo, families.capacity());
         int selectedFamily = -1;
         int selectedScore = Integer.MAX_VALUE;
         for (int family = 0; family < families.capacity(); family++) {
@@ -421,48 +424,114 @@ public final class RtDeviceBringup {
         }
 
         int queueIndex = requestedCounts[selectedFamily];
-        VkDeviceQueueCreateInfo matchingRequest = null;
-        for (int i = 0; i < requestedQueues.capacity(); i++) {
-            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
-            if (request.queueFamilyIndex() == selectedFamily) {
-                matchingRequest = request;
-                break;
-            }
-        }
-
-        if (matchingRequest != null) {
-            var oldPriorities = matchingRequest.pQueuePriorities();
-            var priorities = stack.callocFloat(queueIndex + 1);
-            if (oldPriorities != null) {
-                for (int i = 0; i < queueIndex; i++) {
-                    priorities.put(i, oldPriorities.get(i));
-                }
-            }
-            matchingRequest.pQueuePriorities(priorities);
-        } else {
-            VkDeviceQueueCreateInfo.Buffer expanded = VkDeviceQueueCreateInfo.calloc(requestedQueues.capacity() + 1, stack);
-            for (int i = 0; i < requestedQueues.capacity(); i++) {
-                VkDeviceQueueCreateInfo source = requestedQueues.get(i);
-                expanded.get(i)
-                        .sType(source.sType())
-                        .pNext(source.pNext())
-                        .flags(source.flags())
-                        .queueFamilyIndex(source.queueFamilyIndex())
-                        .pQueuePriorities(source.pQueuePriorities());
-            }
-            expanded.get(requestedQueues.capacity())
-                    .sType$Default()
-                    .queueFamilyIndex(selectedFamily)
-                    .pQueuePriorities(stack.callocFloat(1));
-            deviceCreateInfo.pQueueCreateInfos(expanded);
-        }
-
+        requestOneMoreQueue(deviceCreateInfo, selectedFamily, queueIndex, 0.0f, stack);
         computeQueueFamilyIndex = selectedFamily;
         computeQueueIndex = queueIndex;
         VkQueueFamilyProperties selected = families.get(selectedFamily);
         CausticaMod.LOGGER.info(
                 "Reserved Caustica compute queue family={} index={} (family queues={}, flags=0x{})",
                 selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
+    }
+
+    /**
+     * Reserve a queue of its own for putting pictures on the screen while the graphics queue is busy: presents wait
+     * for the work submitted to their queue before them, so on the graphics queue the rendered picture could not follow
+     * its generated one half a frame later (see {@link RtPresentThread}). A compute family comes first because it runs beside
+     * the graphics work instead of taking turns with it; NVIDIA's own renderers present from there. Optional:
+     * without a spare queue that can present, generated and rendered picture are shown back to back as before.
+     */
+    public static void reservePresentQueue(VkDeviceCreateInfo deviceCreateInfo,
+                                           VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        presentQueueFamilyIndex = -1;
+        presentQueueIndex = -1;
+        if (!rtRequested || !computeQueueReserved()) {
+            return;
+        }
+        VkQueueFamilyProperties.Buffer families = queueFamilies(physicalDevice, stack);
+        int[] requestedCounts = requestedQueueCounts(deviceCreateInfo, families.capacity());
+        int selectedFamily = -1;
+        for (int family = 0; family < families.capacity(); family++) {
+            int flags = families.get(family).queueFlags();
+            boolean graphics = (flags & VK10.VK_QUEUE_GRAPHICS_BIT) != 0;
+            if ((flags & VK10.VK_QUEUE_COMPUTE_BIT) == 0
+                    || requestedCounts[family] >= families.get(family).queueCount()
+                    || graphics && selectedFamily >= 0
+                    || !SDLVulkan.SDL_Vulkan_GetPresentationSupport(physicalDevice.vkPhysicalDevice().getInstance(),
+                            physicalDevice.vkPhysicalDevice(), family)) {
+                continue;
+            }
+            selectedFamily = family;
+            if (!graphics) {
+                break;
+            }
+        }
+        if (selectedFamily < 0) {
+            CausticaMod.LOGGER.info("No spare Vulkan queue can present: generated and rendered pictures are shown back to back");
+            return;
+        }
+        int queueIndex = requestedCounts[selectedFamily];
+        requestOneMoreQueue(deviceCreateInfo, selectedFamily, queueIndex, 1.0f, stack);
+        presentQueueFamilyIndex = selectedFamily;
+        presentQueueIndex = queueIndex;
+        CausticaMod.LOGGER.info("Reserved Caustica present queue family={} index={} (flags=0x{})",
+                selectedFamily, queueIndex, Integer.toHexString(families.get(selectedFamily).queueFlags()));
+    }
+
+    private static VkQueueFamilyProperties.Buffer queueFamilies(VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        var count = stack.callocInt(1);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
+        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
+        return families;
+    }
+
+    /** How many queues of each family the device creation already asks for. */
+    private static int[] requestedQueueCounts(VkDeviceCreateInfo deviceCreateInfo, int families) {
+        int[] counts = new int[families];
+        VkDeviceQueueCreateInfo.Buffer requests = deviceCreateInfo.pQueueCreateInfos();
+        for (int i = 0; requests != null && i < requests.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requests.get(i);
+            int family = request.queueFamilyIndex();
+            if (family >= 0 && family < families) {
+                counts[family] = request.queueCount();
+            }
+        }
+        return counts;
+    }
+
+    /** Ask for queue {@code index} of {@code family}, the next one after those already asked for. */
+    private static void requestOneMoreQueue(VkDeviceCreateInfo deviceCreateInfo, int family, int index, float priority,
+                                            MemoryStack stack) {
+        VkDeviceQueueCreateInfo.Buffer requests = deviceCreateInfo.pQueueCreateInfos();
+        for (int i = 0; i < requests.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requests.get(i);
+            if (request.queueFamilyIndex() != family) {
+                continue;
+            }
+            var oldPriorities = request.pQueuePriorities();
+            var priorities = stack.callocFloat(index + 1);
+            for (int queue = 0; oldPriorities != null && queue < index; queue++) {
+                priorities.put(queue, oldPriorities.get(queue));
+            }
+            priorities.put(index, priority);
+            request.pQueuePriorities(priorities);
+            return;
+        }
+        VkDeviceQueueCreateInfo.Buffer expanded = VkDeviceQueueCreateInfo.calloc(requests.capacity() + 1, stack);
+        for (int i = 0; i < requests.capacity(); i++) {
+            VkDeviceQueueCreateInfo source = requests.get(i);
+            expanded.get(i)
+                    .sType(source.sType())
+                    .pNext(source.pNext())
+                    .flags(source.flags())
+                    .queueFamilyIndex(source.queueFamilyIndex())
+                    .pQueuePriorities(source.pQueuePriorities());
+        }
+        expanded.get(requests.capacity())
+                .sType$Default()
+                .queueFamilyIndex(family)
+                .pQueuePriorities(stack.floats(priority));
+        deviceCreateInfo.pQueueCreateInfos(expanded);
     }
 
     /** Optional extensions whose extension and feature requirements are both supported. */

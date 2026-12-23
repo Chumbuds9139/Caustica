@@ -876,19 +876,16 @@ public final class RtComposite {
     // raw-copied (misdisplayed). Lazily created; the image is sized to the swapchain.
     private RtSdrPresentPipeline sdrPresentPipeline;
     private RtImage sdrPresentImage;
-    // DLSS Frame Generation: per-generated-frame interpolated output images (backbuffer size/format), and
-    // the jitter-free reprojection matrices derived from the MV view-projections each frame. In HDR mode
+    // DLSS Frame Generation: per-generated-frame interpolated output images (backbuffer size/format). In HDR mode
     // these hold DLSSG's raw PQ-encoded output, which is blitted straight to the (PQ) swapchain — no decode
     // needed since the swapchain itself is PQ-native.
     private RtImage[] fgInterp = new RtImage[0];
     private int fgInterpW = -1;
     private int fgInterpH = -1;
     private int fgInterpFormat = Integer.MIN_VALUE;
-    // SDR FG backbuffer copy: Minecraft's main target arrives in TRANSFER_SRC layout (MC's own
-    // blit barrier ran first in the encoder) with no contractually known format, but the FFX FG
-    // GENERATE reads its presentColor as GENERAL with the declared format taken literally — a
-    // mismatch on either axis is undefined reads (the flickering generated frames). Blitting into
-    // an image we own makes both the layout (GENERAL) and the format (RGBA8) certain.
+    // SDR FG backbuffer copy: Minecraft's main target has no contractually known format, but the FFX FG
+    // GENERATE takes the format its presentColor is declared with literally — a mismatch is undefined
+    // reads (the flickering generated frames). Blitting into an image we own makes it certain (RGBA8).
     private RtImage fgBackbufferCopy;
     private int fgBackbufferCopyW = -1;
     private int fgBackbufferCopyH = -1;
@@ -3742,8 +3739,8 @@ public final class RtComposite {
                     pre.get(0).srcStageMask(65536L).srcAccessMask(65536L).dstStageMask(2048L).dstAccessMask(98304L);
                     VkDependencyInfo preDep = VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(pre);
                     KHRSynchronization2.vkCmdPipelineBarrier2KHR(cmd, preDep);
-                    hdrCompositePipeline.setImages(hdrDisplayImage.view, overlayView, hdrUiSampler);
-                    hdrCompositePipeline.dispatch(cmd, src.width, src.height, CausticaConfig.Rt.Hdr.paperWhiteNits());
+                    hdrCompositePipeline.dispatch(cmd, hdrDisplayImage.view, overlayView, hdrUiSampler,
+                            src.width, src.height, CausticaConfig.Rt.Hdr.paperWhiteNits());
                 }
                 RtUiOverlay.markConsumed();
             }
@@ -3851,9 +3848,7 @@ public final class RtComposite {
             sdrPresentPipeline = RtSdrPresentPipeline.create(ctx);
         }
         if (sdrPresentImage == null || sdrPresentImage.width != swapW || sdrPresentImage.height != swapH) {
-            if (sdrPresentImage != null) {
-                sdrPresentImage.destroy();
-            }
+            destroyIdle(ctx, sdrPresentImage);
             sdrPresentImage = ctx.createStorageImage(swapW, swapH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                     "RT SDR->PQ present image " + swapW + "x" + swapH);
         }
@@ -3971,9 +3966,7 @@ public final class RtComposite {
             return; // not a Vulkan-backed texture (shouldn't happen on this backend)
         }
         if (fgHudlessImage == null || fgHudlessImage.width != main.width || fgHudlessImage.height != main.height) {
-            if (fgHudlessImage != null) {
-                fgHudlessImage.destroy();
-            }
+            destroyIdle(ctx, fgHudlessImage);
             fgHudlessImage = ctx.createStorageImage(main.width, main.height, VK10.VK_FORMAT_R8G8B8A8_UNORM,
                     "FG hudless capture " + main.width + "x" + main.height);
         }
@@ -4010,9 +4003,7 @@ public final class RtComposite {
             return;
         }
         if (fgHdrHudlessImage == null || fgHdrHudlessImage.width != src.width || fgHdrHudlessImage.height != src.height) {
-            if (fgHdrHudlessImage != null) {
-                fgHdrHudlessImage.destroy();
-            }
+            destroyIdle(ctx, fgHdrHudlessImage);
             fgHdrHudlessImage = ctx.createStorageImage(src.width, src.height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                     "FG HDR hudless capture (PQ) " + src.width + "x" + src.height);
         }
@@ -4023,6 +4014,24 @@ public final class RtComposite {
         VK10.vkCmdCopyImage(cmd, src.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                 fgHdrHudlessImage.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, src.width, src.height));
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
+    }
+
+    /**
+     * Generated-frame count the active FG backend will actually produce this frame: the native
+     * engine clamps to its cap (up to 3 generated = 4x); FSR 3.1 is hard-capped at 1 generated
+     * frame (= 2x) because that is all the FFX runtime writes (see RtFsrFrameGen.MAX_GENERATED_FRAMES)
+     * — presenting more would show never-written images; DLSS clamps to the driver-reported MFG
+     * maximum. Called by the present hooks ({@code VulkanGpuSurfaceMixin}) instead of the
+     * DLSS-only getter.
+     */
+    public static int fgGeneratedCount() {
+        if (RtNativeFrameGen.enabled()) {
+            return RtNativeFrameGen.INSTANCE.effectiveGeneratedCount();
+        }
+        if (RtFsrFrameGen.enabled()) {
+            return RtFsrFrameGen.INSTANCE.effectiveGeneratedCount();
+        }
+        return RtDlssFg.INSTANCE.effectiveMultiFrameCount();
     }
 
     /**
@@ -4054,28 +4063,13 @@ public final class RtComposite {
      * same combined {@link RtUiOverlay} texture used by both present paths (only the *compositing* math that
      * consumes it differs, done separately by {@code presentHdr}/{@code RtUiOverlay}, not here).
      */
-    /**
-     * Generated-frame count the active FG backend will actually produce this frame: the native
-     * engine clamps to its cap (up to 3 generated = 4x); FSR 3.1 is hard-capped at 1 generated
-     * frame (= 2x) because that is all the FFX runtime writes (see RtFsrFrameGen.MAX_GENERATED_FRAMES)
-     * — presenting more would show never-written images; DLSS clamps to the driver-reported MFG
-     * maximum. Called by the present hooks ({@code VulkanGpuSurfaceMixin}) instead of the
-     * DLSS-only getter.
-     */
-    public static int fgGeneratedCount() {
-        if (RtNativeFrameGen.enabled()) {
-            return RtNativeFrameGen.INSTANCE.effectiveGeneratedCount();
-        }
-        if (RtFsrFrameGen.enabled()) {
-            return RtFsrFrameGen.INSTANCE.effectiveGeneratedCount();
-        }
-        return RtDlssFg.INSTANCE.effectiveMultiFrameCount();
-    }
-
     public RtImage fgInterpolate(VulkanCommandEncoder enc, long backbufferView, long backbufferImage,
             int backbufferW, int backbufferH, int swapW, int swapH, int index, int count, boolean hdrBackbuffer) {
         if (failed || gDepth == null || gMotion == null || !frameCaptured) {
             return null;
+        }
+        if (backbufferW != swapW || backbufferH != swapH) {
+            return null; // the window is being resized: the frame does not fill the screen's images yet
         }
         RtContext ctx = RtContext.currentOrNull();
         if (ctx == null) {
@@ -4216,12 +4210,11 @@ public final class RtComposite {
             setVec3(camRightF, frameViewRotation.m00(), frameViewRotation.m01(), frameViewRotation.m02());
             setVec3(camUpF, frameViewRotation.m10(), frameViewRotation.m11(), frameViewRotation.m12());
             setVec3(camForwardF, frameViewRotation.m20(), frameViewRotation.m21(), frameViewRotation.m22());
-            // FFX FG's GENERATE reads presentColor as GENERAL with the declared format taken
-            // literally. The HDR backbuffer is already our own rgba16f GENERAL image, but the SDR
-            // path feeds Minecraft's main target — TRANSFER_SRC layout (MC's own blit barrier ran
-            // first in this encoder) and no contractually known format — so it gets blitted into
-            // an owned RGBA8 GENERAL copy first. Feeding the target directly was undefined reads
-            // (the flickering generated frames).
+            // FFX FG's GENERATE reads presentColor with the declared format taken literally. The HDR
+            // backbuffer is already our own rgba16f image, but the SDR path feeds Minecraft's main
+            // target, which has no contractually known format, so it gets blitted into an owned RGBA8
+            // copy first. Feeding the target directly was undefined reads (the flickering generated
+            // frames).
             long presentImage = backbufferImage;
             int presentFmt = fmt;
             if (!hdrBackbuffer) {
@@ -4308,7 +4301,7 @@ public final class RtComposite {
                 curView = hudless.view;
                 curImage = hudless.image;
             } else if (!hdrBackbuffer) {
-                // SDR fallback: main target (TRANSFER_SRC, no contractual format) into the owned copy.
+                // SDR fallback: main target (no contractual format) into the owned copy.
                 recordFgBackbufferCopy(ctx, enc, backbufferImage, swapW, swapH);
                 curView = fgBackbufferCopy.view;
                 curImage = fgBackbufferCopy.image;
@@ -4381,9 +4374,8 @@ public final class RtComposite {
                             ensureHdrUiResources();
                             if (hdrCompositePipeline != null) {
                                 for (int k = 0; k < count; k++) {
-                                    hdrCompositePipeline.setImages(fgInterp[k].view, overlayView, hdrUiSampler);
-                                    hdrCompositePipeline.dispatch(cmd, swapW, swapH,
-                                            CausticaConfig.Rt.Hdr.paperWhiteNits());
+                                    hdrCompositePipeline.dispatch(cmd, fgInterp[k].view, overlayView, hdrUiSampler,
+                                            swapW, swapH, CausticaConfig.Rt.Hdr.paperWhiteNits());
                                 }
                             }
                         } else {
@@ -4640,13 +4632,8 @@ public final class RtComposite {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // DLSS-G's write of `out` (and the real frame's last write) visible to the blits.
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
-            blitFgProbe(cmd, stack, out.image, VK10.VK_IMAGE_LAYOUT_GENERAL, out.width, out.height, fgProbeGen.image);
-            // The SDR real frame is Minecraft's main target, still in the TRANSFER_SRC layout its own
-            // present blit left it in (the same assumption the FSR backbuffer copy makes); the HDR one is
-            // our own GENERAL image.
-            blitFgProbe(cmd, stack, backbufferImage,
-                    hdrBackbuffer ? VK10.VK_IMAGE_LAYOUT_GENERAL : VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    backbufferW, backbufferH, fgProbeReal.image);
+            blitFgProbe(cmd, stack, out.image, out.width, out.height, fgProbeGen.image);
+            blitFgProbe(cmd, stack, backbufferImage, backbufferW, backbufferH, fgProbeReal.image);
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
             long base = (long) slot * FG_PROBE_SLOT_BYTES;
             copyFgProbe(cmd, stack, fgProbeGen.image, base);
@@ -4663,14 +4650,15 @@ public final class RtComposite {
         fgProbeSlotValid[slot] = true;
     }
 
-    private static void blitFgProbe(VkCommandBuffer cmd, MemoryStack stack, long src, int srcLayout,
-            int srcW, int srcH, long dst) {
+    /** Minecraft keeps its render targets in GENERAL layout, like all of ours. */
+    private static void blitFgProbe(VkCommandBuffer cmd, MemoryStack stack, long src, int srcW, int srcH, long dst) {
         VkImageBlit.Buffer region = VkImageBlit.calloc(1, stack);
         region.get(0).srcSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
         region.get(0).dstSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
         region.get(0).srcOffsets(1).set(srcW, srcH, 1); // srcOffsets[0] zeroed by calloc
         region.get(0).dstOffsets(1).set(FG_PROBE_W, FG_PROBE_H, 1);
-        VK10.vkCmdBlitImage(cmd, src, srcLayout, dst, VK10.VK_IMAGE_LAYOUT_GENERAL, region, VK10.VK_FILTER_LINEAR);
+        VK10.vkCmdBlitImage(cmd, src, VK10.VK_IMAGE_LAYOUT_GENERAL, dst, VK10.VK_IMAGE_LAYOUT_GENERAL, region,
+                VK10.VK_FILTER_LINEAR);
     }
 
     private void copyFgProbe(VkCommandBuffer cmd, MemoryStack stack, long image, long offset) {
@@ -4729,16 +4717,30 @@ public final class RtComposite {
         return RtDlssFg.INSTANCE.featureReadyFor(w, h, rw, rh, fmt);
     }
 
+    /**
+     * Free images that are about to be made anew in another size or number. The frame before this one may still be
+     * working on them, so that is waited for first; it happens only when a size or the multiplier changes.
+     */
+    private static void destroyIdle(RtContext ctx, RtImage... images) {
+        boolean idle = false;
+        for (RtImage image : images) {
+            if (image == null) {
+                continue;
+            }
+            if (!idle) {
+                ctx.waitIdle();
+                idle = true;
+            }
+            image.destroy();
+        }
+    }
+
     private void ensureFgInterp(RtContext ctx, int count, int w, int h, int fmt) {
         if (fgInterp.length == count && fgInterpW == w && fgInterpH == h && fgInterpFormat == fmt
                 && (count == 0 || fgInterp[0] != null)) {
             return;
         }
-        for (RtImage img : fgInterp) {
-            if (img != null) {
-                img.destroy();
-            }
-        }
+        destroyIdle(ctx, fgInterp);
         fgInterp = new RtImage[count];
         for (int i = 0; i < count; i++) {
             fgInterp[i] = ctx.createStorageImage(w, h, fmt, "FG interp " + i + " " + w + "x" + h);
@@ -4753,9 +4755,7 @@ public final class RtComposite {
         if (fgBackbufferCopy != null && fgBackbufferCopyW == w && fgBackbufferCopyH == h) {
             return;
         }
-        if (fgBackbufferCopy != null) {
-            fgBackbufferCopy.destroy();
-        }
+        destroyIdle(ctx, fgBackbufferCopy);
         fgBackbufferCopy = ctx.createStorageImage(w, h, VK10.VK_FORMAT_R8G8B8A8_UNORM,
                 "FG backbuffer copy " + w + "x" + h);
         fgBackbufferCopyW = w;
@@ -4764,9 +4764,8 @@ public final class RtComposite {
 
     /**
      * Record the SDR main-target -&gt; {@link #fgBackbufferCopy} blit into the encoder (own command
-     * buffer, executed immediately). Minecraft's main target arrives in TRANSFER_SRC layout with no
-     * contractually known format; the FG consumers read GENERAL with the format taken literally, so
-     * this copy makes both certain (see fgBackbufferCopy's docs). Shared by the FSR and native FG
+     * buffer, executed immediately), which makes the format the FG consumers read certain (see
+     * fgBackbufferCopy's docs). Both images are in GENERAL layout. Shared by the FSR and native FG
      * branches.
      */
     private void recordFgBackbufferCopy(RtContext ctx, VulkanCommandEncoder enc, long backbufferImage,
@@ -4774,20 +4773,8 @@ public final class RtComposite {
         ensureFgBackbufferCopy(ctx, swapW, swapH);
         VkCommandBuffer copyCmd = enc.allocateAndBeginTransientCommandBuffer();
         try (MemoryStack copyStack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier2.Buffer toDst = VkImageMemoryBarrier2.calloc(1, copyStack).sType$Default();
-            toDst.get(0).srcStageMask(0L).srcAccessMask(0L).dstStageMask(4096L).dstAccessMask(4096L)
-                    .oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-                    .srcQueueFamilyIndex(-1).dstQueueFamilyIndex(-1).image(fgBackbufferCopy.image);
-            toDst.get(0).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            // The main target's TRANSFER_SRC state + contents were made available by MC's
-            // barrier earlier in this encoder; a global memory dependency chains this blit
-            // after it (same pattern the FG present blits use).
-            VkMemoryBarrier2.Buffer srcVis = VkMemoryBarrier2.calloc(1, copyStack).sType$Default();
-            srcVis.get(0).srcStageMask(1024L | 4096L).srcAccessMask(256L | 8L)
-                    .dstStageMask(4096L).dstAccessMask(8L);
-            VkDependencyInfo dep1 = VkDependencyInfo.calloc(copyStack).sType$Default()
-                    .pImageMemoryBarriers(toDst).pMemoryBarriers(srcVis);
-            KHRSynchronization2.vkCmdPipelineBarrier2KHR(copyCmd, dep1);
+            // The frame's last writes to the main target, and the last frame's reads of the copy.
+            VulkanCommandEncoder.memoryBarrier(copyCmd, copyStack);
             // Straight (non-flipped) full-rect blit: orientation stays as-is here; the
             // Y-flip for the display happens when the generated frames hit the swapchain.
             VkImageBlit.Buffer region = VkImageBlit.calloc(1, copyStack);
@@ -4795,16 +4782,9 @@ public final class RtComposite {
             region.get(0).dstSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0).layerCount(1);
             region.get(0).srcOffsets(1).set(swapW, swapH, 1);
             region.get(0).dstOffsets(1).set(swapW, swapH, 1);
-            VK10.vkCmdBlitImage(copyCmd, backbufferImage, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    fgBackbufferCopy.image, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region,
-                    VK10.VK_FILTER_NEAREST);
-            VkImageMemoryBarrier2.Buffer toGeneral = VkImageMemoryBarrier2.calloc(1, copyStack).sType$Default();
-            toGeneral.get(0).srcStageMask(4096L).srcAccessMask(4096L).dstStageMask(65536L).dstAccessMask(98304L)
-                    .oldLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL).newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-                    .srcQueueFamilyIndex(-1).dstQueueFamilyIndex(-1).image(fgBackbufferCopy.image);
-            toGeneral.get(0).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            VkDependencyInfo dep2 = VkDependencyInfo.calloc(copyStack).sType$Default().pImageMemoryBarriers(toGeneral);
-            KHRSynchronization2.vkCmdPipelineBarrier2KHR(copyCmd, dep2);
+            VK10.vkCmdBlitImage(copyCmd, backbufferImage, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    fgBackbufferCopy.image, VK10.VK_IMAGE_LAYOUT_GENERAL, region, VK10.VK_FILTER_NEAREST);
+            VulkanCommandEncoder.memoryBarrier(copyCmd, copyStack);
         }
         if (VK10.vkEndCommandBuffer(copyCmd) != VK10.VK_SUCCESS) {
             throw new IllegalStateException("vkEndCommandBuffer(fg backbuffer copy) failed");
@@ -4853,9 +4833,7 @@ public final class RtComposite {
         if (fgPrevFrame != null && fgPrevFrameW == w && fgPrevFrameH == h && fgPrevFrameFormat == fmt) {
             return;
         }
-        if (fgPrevFrame != null) {
-            fgPrevFrame.destroy();
-        }
+        destroyIdle(ctx, fgPrevFrame);
         fgPrevFrame = ctx.createStorageImage(w, h, fmt, "native FG prev frame " + w + "x" + h);
         fgPrevFrameW = w;
         fgPrevFrameH = h;

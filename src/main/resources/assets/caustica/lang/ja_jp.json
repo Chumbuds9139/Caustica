@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica 独自方式はどの GPU でも使え、最大4倍です。AMD FSR 3.1 は2倍固定です。",
 	"caustica.options.rt.fgEngine.native": "Caustica 独自方式",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "フレーム間隔を均等にする",
+	"caustica.options.rt.fgEvenPacing.tooltip": "生成フレームと描画フレームを等間隔で表示します。高リフレッシュレートの画面でより滑らかです。オフでは続けて表示し、描画フレームが最大で半フレーム早く出ます。",
 	"caustica.options.rt.fogHeader": "ボリューメトリックフォグ",
 	"caustica.options.rt.fog": "ボリューメトリックフォグ",
 	"caustica.options.rt.fog.tooltip": "本物の光で照らされる霧。日差しの筋、月明かり、松明の光が見え、壁で遮られます。",

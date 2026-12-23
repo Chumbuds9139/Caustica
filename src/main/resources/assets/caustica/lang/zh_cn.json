@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica 原生任何显卡都可用，最高 4x。AMD FSR 3.1 固定 2x。",
 	"caustica.options.rt.fgEngine.native": "Caustica 原生",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "平均帧间隔",
+	"caustica.options.rt.fgEvenPacing.tooltip": "让生成的帧和真实的帧以相同间隔显示，在高刷新率屏幕上更流畅。关闭时两者紧接着显示，真实的帧最多早半帧出现。",
 	"caustica.options.rt.fogHeader": "体积雾",
 	"caustica.options.rt.fog": "体积雾",
 	"caustica.options.rt.fog.tooltip": "被真实光线照亮的雾：阳光光束、月光和火把光，也会被墙挡住。",

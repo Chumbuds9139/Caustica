@@ -9,6 +9,10 @@
   - The nearest LOD ring keeps the shapes of slabs, stairs, fences and other blocks.
   - If a later DH release changes how it hands over its LODs, Caustica logs a warning and keeps running
     without them instead of crashing.
+- **Frame generation shows its pictures at an even pace.** The generated picture went to the screen right before the rendered
+  one, so any screen faster than the output showed it for a moment and the rendered one for the rest of the frame: twice the
+  pictures, but hardly smoother motion. Now each stays for the same time. On a screen that can show every picture, motion
+  should look clearly smoother. New option: Even Frame Pacing (on by default), under Frame Generation.
 
 ### Changes
 
@@ -53,6 +57,10 @@
 
 ### Fixes
 
+- **NVIDIA Reflex knows which work belongs to which frame.** The driver was never told, so it had little to go by when it
+  holds frames back to shorten the input delay. Switching Reflex off now takes effect at once, not only in the next window.
+- **Frame generation at 3x and 4x with Caustica's own engine draws every picture.** All but the last generated picture of a
+  frame kept an old image. Changing the multiplier no longer risks a crash, and the screen gets as many images as it needs.
 - **Ray tracing works without DLSS.** On AMD and Intel GPUs, and wherever DLSS could not start, a new install silently showed
   vanilla's graphics. The built-in denoiser now takes over, and a notice says so.
 - **Lamps and glowing eyes work with every PBR pack.** Torches, lanterns, redstone lamps, spider eyes and more went dark as

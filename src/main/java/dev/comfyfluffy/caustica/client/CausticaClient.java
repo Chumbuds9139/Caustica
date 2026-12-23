@@ -126,7 +126,7 @@ public final class CausticaClient implements ClientModInitializer {
 		RtBlockMaterials.INSTANCE.destroy();
 		dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg.INSTANCE.destroy();
 		if (ctx != null) {
-			dev.comfyfluffy.caustica.rt.RtFramePresenter.INSTANCE.destroy(ctx.device());
+			dev.comfyfluffy.caustica.rt.RtFramePresenter.INSTANCE.shutdown(ctx.device());
 			dev.comfyfluffy.caustica.rt.RtReflex.INSTANCE.destroy(ctx.device().vkDevice());
 		}
 		// Shut NGX down once, after every feature (RR + FG) has been released above.

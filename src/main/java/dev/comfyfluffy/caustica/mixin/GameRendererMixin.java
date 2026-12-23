@@ -69,15 +69,11 @@ public abstract class GameRendererMixin {
 		// Clear the stale HDR-present flag every frame: composite() only runs while a level renders, so on
 		// menu frames it would otherwise stay true from the last world frame and present a black HDR image.
 		RtComposite.INSTANCE.beginFrame();
-		// Reflex RENDERSUBMIT_START: render-graph recording begins here; RENDERSUBMIT_END is set at
-		// VulkanGpuSurface.present() HEAD (VulkanGpuSurfaceMixin), just before the real present.
-		if (RtReflex.enabled()) {
-			long swapchain = RtReflex.INSTANCE.appliedSwapchain();
-			if (swapchain != 0L
-					&& ((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
-				RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_RENDERSUBMIT_START,
-						RtReflex.INSTANCE.currentSimFrameId());
-			}
+		// Reflex RENDERSUBMIT_START: render-graph recording begins here; RENDERSUBMIT_END follows the frame's submission
+		// (VulkanCommandEncoderMixin).
+		if (RtReflex.enabled()
+				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
+			RtReflex.INSTANCE.marker(device.vkDevice(), RtReflex.MARKER_RENDERSUBMIT_START);
 		}
 	}
 

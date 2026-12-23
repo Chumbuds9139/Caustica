@@ -350,6 +350,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Caustica Nativo funciona em qualquer GPU e vai até 4x. AMD FSR 3.1 é fixo em 2x.",
 	"caustica.options.rt.fgEngine.native": "Caustica Nativo",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "Intervalo Uniforme de Quadros",
+	"caustica.options.rt.fgEvenPacing.tooltip": "Mostra quadros gerados e renderizados em intervalos iguais: mais fluido em telas rápidas. Desligado, aparecem um logo após o outro e os renderizados saem até meio quadro antes.",
 	"caustica.options.rt.bloomHeader": "Bloom",
 	"caustica.options.rt.bloom": "Ativar Bloom",
 	"caustica.options.rt.bloom.tooltip": "Adiciona um brilho em volta de luzes e reflexos intensos.",

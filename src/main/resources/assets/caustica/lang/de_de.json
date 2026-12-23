@@ -337,6 +337,8 @@
 	"caustica.options.rt.fgEngine.tooltip": "Die Caustica-eigene Engine läuft auf jeder GPU und schafft bis 4x. AMD FSR 3.1 ist fest auf 2x.",
 	"caustica.options.rt.fgEngine.native": "Caustica-eigene Engine",
 	"caustica.options.rt.fgEngine.fsr31": "AMD FSR 3.1 (2x)",
+	"caustica.options.rt.fgEvenPacing": "Gleichmäßige Bildabstände",
+	"caustica.options.rt.fgEvenPacing.tooltip": "Zeigt erzeugte und gerenderte Bilder in gleichen Abständen: flüssiger auf schnellen Bildschirmen. Aus zeigt sie direkt nacheinander, gerenderte Bilder bis zu ein halbes Bild früher.",
 	"caustica.options.rt.fogHeader": "Volumetrischer Nebel",
 	"caustica.options.rt.fog": "Volumetrischer Nebel",
 	"caustica.options.rt.fog.tooltip": "Nebel, den echtes Licht erhellt: Sonnenstrahlen, Mondlicht und Fackelschein, von Wänden blockiert.",

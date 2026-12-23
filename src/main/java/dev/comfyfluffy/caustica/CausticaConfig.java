@@ -1587,6 +1587,12 @@ public final class CausticaConfig {
              */
             public static final BooleanSetting NATIVE_ENGINE =
                     bool("caustica.rt.fg.nativeEngine", "frame-generation.native-engine", true);
+            /**
+             * Show the rendered picture half a frame after its generated one instead of right behind it
+             * ({@code RtPresentThread}). Needs a spare Vulkan queue that can present; without one nothing changes.
+             */
+            public static final BooleanSetting EVEN_PACING =
+                    bool("caustica.rt.fg.evenPacing", "frame-generation.even-pacing", true);
 
             private Fg() {
             }

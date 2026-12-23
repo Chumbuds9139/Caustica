@@ -33,9 +33,11 @@
 		"VoxyClientMixin",
 		"VoxyConfigMixin",
 		"VulkanBackendMixin",
+		"VulkanCommandEncoderAccessor",
 		"VulkanCommandEncoderMixin",
 		"VulkanGpuSurfaceMixin",
 		"VulkanInstanceMixin",
+		"VulkanQueueSubmissionMixin",
 		"VulkanUtilsMixin"
 	],
 	"injectors": {
