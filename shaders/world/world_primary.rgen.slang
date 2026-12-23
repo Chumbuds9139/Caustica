@@ -134,9 +134,35 @@ public PathSegment tracePrimary(PathSegment seg,
                                               payload.albedo, transmission);
         float etaI = medium.current.ior;
         float etaT = entering ? entered.ior : medium.outer.ior;
-        float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
-        float3 transmittedDir = refract(rd, n, etaI / etaT);
-        float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
+        float F = dielectricReflectance(isWater, entering, clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
+        float3 throughDir = refract(rd, n, etaI / etaT);
+        bool goesThrough = F < 1.0 && dot(throughDir, throughDir) > 0.0;
+        F = goesThrough ? F : 1.0;
+        throughDir = goesThrough ? normalize(throughDir) : rd;
+        float3 throughStart = waterWaveContinueOrigin(waterSurf, throughDir,
+                isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
+        MediumStack throughMedium = medium;
+        if (entering) {
+            mediumPush(throughMedium, entered);
+        } else {
+            mediumPop(throughMedium);
+        }
+        float3 mirrorDir = reflect(rd, n);
+        float3 mirrorStart = waterWaveContinueOrigin(waterSurf, mirrorDir, SURF_BIAS);
+
+        // Split once, write both post-interface continuations, and stop Pass A radiance traversal.
+        // Pass B owns every radiance trace after this point.
+        bool split = goesThrough && F > 0.0;
+        PathSegment through = makePathSegment(throughStart, throughDir, throughput * (1.0 - F), throughMedium,
+                rayConeWidth, rayConeSpread, seed, bounce + 1, true);
+        through.prefixScatterWeight = 1.0 - F;
+        PathSegment mirrored = makePathSegment(mirrorStart, mirrorDir, throughput * F, medium,
+                rayConeWidth, rayConeSpread, split ? seed ^ 0xa511e9b3u : seed, bounce + 1, true);
+        mirrored.prefixScatterWeight = F;
+        if (split) {
+            queue[splitRecord] = packPathSegment(through, PATH_NO_NEXT);
+            nextRecord = splitRecord;
+        }
 
         if (bounce == 0) {
             gv_normal = n;
@@ -145,16 +171,9 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_hitCamRel = hitPos - worldPush.camOffset;
             gv_motionUseRefracted = false;
             gv_motionObjDisp = isWater ? waterSurf.motionPrev : payload.motionPrev;
-            gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, geometricNormal,
-                                      isWater ? waterSurf.motionPrev : float3(payload.motionPrev),
-                                      gv_rough, float3(F, F, F));
-            if (dot(transmittedDir, transmittedDir) > 0.0) {
-                MediumStack guideMedium = medium;
-                if (entering) {
-                    mediumPush(guideMedium, entered);
-                } else {
-                    mediumPop(guideMedium);
-                }
+            gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, mirrorStart - worldPush.camOffset,
+                                      gv_motionObjDisp, gv_rough, float3(F, F, F));
+            if (goesThrough) {
                 // Seed the guide filter with the transmittance of the camera prefix: the same
                 // exp(-sigma*t) this function applied to the split throughputs above for the
                 // camera->interface hop (non-zero when the eye is submerged). The walk then
@@ -164,74 +183,15 @@ public PathSegment tracePrimary(PathSegment seg,
                 // the medium stack carries it as extinction and the walk applies it physically.
                 float3 guideFilter = max(exp(-min(medium.current.extinction * payload.hitT,
                         float3(32.0, 32.0, 32.0))), float3(GUIDE_TRANSMITTANCE_MIN));
-                float3 guideDir = normalize(transmittedDir);
-                float3 guideOrigin = isWater && waterWaves
-                        ? waterWaveContinueOrigin(waterSurf, guideDir, transmitBias)
-                        : offsetSurfaceOrigin(hitPos, geometricNormal, guideDir, transmitBias);
-                resolveTransmissionGuide(guideOrigin, transmittedDir,
-                        guideMedium, rayConeWidth, rayConeSpread, guideFilter);
+                resolveTransmissionGuide(throughStart, throughDir, throughMedium,
+                        rayConeWidth, rayConeSpread, guideFilter);
             }
         }
 
-        // Split once, write both post-interface continuations, and stop Pass A radiance traversal.
-        // Pass B owns every radiance trace after this point.
-        bool splitEligible = dot(transmittedDir, transmittedDir) > 0.0
-                && F > 0.0 && F < 1.0;
-        if (splitEligible) {
-            MediumStack transmittedMedium = medium;
-            if (entering) {
-                mediumPush(transmittedMedium, entered);
-            } else {
-                mediumPop(transmittedMedium);
-            }
-            float3 deferredDir = normalize(transmittedDir);
-            PathSegment deferred = makePathSegment(
-                    isWater && waterWaves
-                            ? waterWaveContinueOrigin(waterSurf, deferredDir, transmitBias)
-                            : offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
-                    deferredDir, throughput * (1.0 - F), transmittedMedium,
-                    rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
-            deferred.prefixScatterWeight = 1.0 - F;
-            queue[splitRecord] = packPathSegment(deferred, PATH_NO_NEXT);
-            nextRecord = splitRecord;
-            float3 reflectedDir = reflect(rd, n);
-            PathSegment reflected = makePathSegment(
-                    isWater && waterWaves
-                            ? waterWaveContinueOrigin(waterSurf, reflectedDir, SURF_BIAS)
-                            : offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
-                    reflectedDir, throughput * F, medium,
-                    rayConeWidth, rayConeSpread, seed ^ 0xa511e9b3u, bounce + 1,
-                    true);
-            reflected.prefixScatterWeight = F;
-            return reflected;
+        if (F > 0.0) {
+            return mirrored;
         }
-
-        bool hasTransmission = dot(transmittedDir, transmittedDir) > 0.0;
-        PathSegment continuation;
-        if (!hasTransmission || F >= 1.0) {
-            float3 reflectedDir = reflect(rd, n);
-            continuation = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
-                    reflectedDir, throughput * F, medium,
-                    rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
-            continuation.prefixScatterWeight = F;
-        } else {
-            float3 deferredDir = normalize(transmittedDir);
-            if (entering) {
-                mediumPush(medium, entered);
-            } else {
-                mediumPop(medium);
-            }
-            continuation = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
-                    deferredDir, throughput * (1.0 - F), medium,
-                    rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
-            continuation.prefixScatterWeight = 1.0 - F;
-        }
-        return continuation;
+        return through;
     }
 }
 

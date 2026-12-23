@@ -27,37 +27,51 @@ public struct SpecSurface {
     public float3 camRel;         // interface position relative to the current camera
     public float3 normal;         // FP32: reflection reprojection amplifies normal quantization at distance
     public float3 previousNormal; // the same normal one frame ago; equal to `normal` unless the surface animates
-    public float3 biasNormal;     // geometric normal, used only to offset a ray origin off the surface
+    public float3 mirrorStart;    // where the reflected ray leaves it, relative to the current camera
     public float3 motionPrev;     // current-minus-previous displacement of the reflecting surface
     public float roughness;
     public float3 albedo;         // specular albedo fed to DLSS-RR for demodulation (0 = pure diffuse)
 };
 public static SpecSurface gv_spec = {};
 
-// Static surfaces reuse one normal for all three roles. Water overrides them (height-field shading
-// point, waved normal now and last frame, flat geometric normal for the bias) via the six-argument form.
+// Water gives everything itself: the height-field shading point, the waved normal now and last frame, and a start
+// for the reflected ray beyond its mesh, which the waves lift it off.
 public SpecSurface makeSpecSurface(float3 camRel, float3 normal, float3 previousNormal,
-                            float3 biasNormal, float3 motionPrev, float roughness, float3 albedo) {
+                            float3 mirrorStart, float3 motionPrev, float roughness, float3 albedo) {
     SpecSurface s;
     s.camRel = camRel;
     s.normal = normal;
     s.previousNormal = previousNormal;
-    s.biasNormal = biasNormal;
+    s.mirrorStart = mirrorStart;
     s.motionPrev = motionPrev;
     s.roughness = roughness;
     s.albedo = albedo;
     return s;
 }
 
-public SpecSurface makeSpecSurface(float3 camRel, float3 normal, float roughness, float3 albedo) {
-    return makeSpecSurface(camRel, normal, normal, normal,
-            float3(0.0, 0.0, 0.0), roughness, albedo);
-}
-
 public SpecSurface makeSpecSurface(float3 camRel, float3 normal, float3 motionPrev,
                             float roughness, float3 albedo) {
-    return makeSpecSurface(camRel, normal, normal, normal, motionPrev, roughness, albedo);
+    return makeSpecSurface(camRel, normal, normal,
+            offsetSurfaceOrigin(camRel, normal, reflect(camRel, normal), SURF_BIAS),
+            motionPrev, roughness, albedo);
 }
+
+public SpecSurface makeSpecSurface(float3 camRel, float3 normal, float roughness, float3 albedo) {
+    return makeSpecSurface(camRel, normal, float3(0.0, 0.0, 0.0), roughness, albedo);
+}
+
+// The colour the light has from the surface the guide ray in `direction` just met, be it metal or not. A surface seen
+// in or through another has only this one guide: the specular one belongs to that other surface.
+float3 payloadReflectance(float3 direction) {
+    if (payloadMaterial() == MATERIAL_PARTICLE) {
+        return payload.albedo;
+    }
+    float metal = clamp(payloadMetalness(), 0.0, 1.0);
+    float rough = metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), metal);
+    return payload.albedo * (1.0 - metal)
+            + metal * rrSpecularAlbedo(payload.f0, rough, dot(payload.normal, direction));
+}
+
 // angle can land behind the eye even though the reflector itself is comfortably in view.
 public float2 projectPrevNdc(float3 worldPos, out bool valid) {
     float4 clip = mul(worldPush.prevViewProj, float4(worldPos - worldPush.camOffset + worldPush.camDelta, 1.0));
@@ -83,9 +97,9 @@ public float2 previousReflectionNdc(float3 surfacePos, float3 surfaceNormal, flo
 
 // Reflection guides remain owned by the physical foreground interface even when transmission later
 // replaces the ordinary guide tuple. The same non-SER probe resolves both motion and, for exact
-// mirrors, the reflected terminal's diffuse content. Destinations without a stable diffuse albedo keep
-// the foreground material reflectance: sky, emissive surfaces, metals, and another dielectric/mirror
-// would otherwise give RR a zero or recursively defined demodulation signal.
+// mirrors, the colour of what is seen in them. Destinations without a colour of their own keep the
+// foreground material reflectance: sky, emissive surfaces and another dielectric would otherwise give
+// RR a zero or recursively defined demodulation signal.
 public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
                              float2 currentNdc, float2 size, float primaryConeSpread,
                              out float3 specAlbedo) {
@@ -102,9 +116,7 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
 
     // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
     // deterministic guide probe.
-    traceGuide(CULL_SECONDARY,
-            offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS),
-            RAY_TMIN, specDir, 10000.0,
+    traceGuide(CULL_SECONDARY, surface.mirrorStart + worldPush.camOffset, RAY_TMIN, specDir, 10000.0,
             max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
             max(primaryConeSpread, RAY_CONE_MIN_SPREAD));
     float3 reflectedHit;
@@ -119,11 +131,9 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
                 && (reflectedMaterial == MATERIAL_OPAQUE
                     || reflectedMaterial == MATERIAL_PARTICLE)
                 && payloadEmission() <= 0.0) {
-            float3 reflectedDiffuse = reflectedMaterial == MATERIAL_PARTICLE
-                    ? float3(payload.albedo)
-                    : float3(payload.albedo) * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
-            if (max(reflectedDiffuse.r, max(reflectedDiffuse.g, reflectedDiffuse.b)) > 0.001) {
-                specAlbedo = surface.albedo * reflectedDiffuse;
+            float3 reflectance = payloadReflectance(specDir);
+            if (max(reflectance.r, max(reflectance.g, reflectance.b)) > 0.001) {
+                specAlbedo = surface.albedo * reflectance;
             }
         }
     } else {
@@ -184,6 +194,11 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
     // `origin` arrives already offset off the foreground interface (Pass A uses
     // waterWaveContinueOrigin so a crest/trough cannot immediately re-hit the rest-plane mesh).
     float3 ro = origin;
+    // A ray that meets the side of water or glass at too flat an angle cannot leave and is thrown back inside. What it
+    // meets then the eye has in a mirror, straight on behind that side, and there the guides have to put it:
+    // place = unfold * (camera-relative position) + unfoldBy.
+    float3x3 unfold = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    float3 unfoldBy = float3(0.0, 0.0, 0.0);
 
     // As far as a path of pass B can look through glass and water (see MAX_FREE_LAYERS there).
     for (uint crossing = 0u; crossing < (worldPush.maxBounces & 0xFFu) + MAX_FREE_LAYERS; ++crossing) {
@@ -191,7 +206,7 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
         traceGuide(CULL_PRIMARY, ro, 0.0, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         if (payload.hitT <= 0.0) {
-            setTransmissionGuide((ro + direction * 1.0e6) - worldPush.camOffset,
+            setTransmissionGuide(mul(unfold, ro + direction * 1.0e6 - worldPush.camOffset) + unfoldBy,
                     float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), 1.0,
                     guideFilter * SKY_DIFF_ALBEDO);
             return;
@@ -213,11 +228,9 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
                     ? 0.0 : clamp(payloadMetalness(), 0.0, 1.0);
             float endpointRoughness = material == MATERIAL_PARTICLE
                     ? 1.0 : metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), endpointMetalness);
-            float3 endpointAlbedo = material == MATERIAL_PARTICLE
-                    ? payload.albedo
-                    : payload.albedo * (1.0 - endpointMetalness);
-            setTransmissionGuide(interfacePos - worldPush.camOffset, payload.motionPrev,
-                    payload.normal, endpointRoughness, guideFilter * endpointAlbedo);
+            setTransmissionGuide(mul(unfold, interfacePos - worldPush.camOffset) + unfoldBy,
+                    mul(unfold, float3(payload.motionPrev)), mul(unfold, float3(payload.normal)),
+                    endpointRoughness, guideFilter * payloadReflectance(direction));
             return;
         }
         if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) return;
@@ -242,26 +255,26 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
                                               payload.albedo, transmission);
         float etaT = entering ? entered.ior : medium.outer.ior;
         float3 nextDirection = refract(direction, interfaceNormal, medium.current.ior / etaT);
-        if (dot(nextDirection, nextDirection) <= 0.0) {
-            // Never let a TIR reflection become ordinary diffuse/depth.
-            setTransmissionGuide(interfacePos - worldPush.camOffset,
-                    isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
-                    interfaceNormal, 0.0, float3(0.0, 0.0, 0.0));
-            return;
-        }
+        bool thrownBack = dot(nextDirection, nextDirection) <= 0.0;
         // (No per-interface tint multiply for glass here: the medium push/pop below plus the
         // per-segment factor above applies the tint's extinction over the true segment length.)
-        if (entering) {
+        if (thrownBack) {
+            nextDirection = reflect(direction, interfaceNormal);
+            float3 across = mul(unfold, interfaceNormal);
+            unfoldBy += 2.0 * dot(interfacePos - worldPush.camOffset, interfaceNormal) * across;
+            for (int row = 0; row < 3; ++row) {
+                unfold[row] -= 2.0 * across[row] * interfaceNormal;
+            }
+        } else if (entering) {
             mediumPush(medium, entered);
         } else {
             mediumPop(medium);
         }
         direction = normalize(nextDirection);
+        float bias = isWater || thrownBack ? SURF_BIAS : INSET_TRANSMIT_BIAS;
         ro = isWater && waterWavesEnabled()
-                ? waterWaveContinueOrigin(waterSurf, direction,
-                        isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS)
-                : offsetSurfaceOrigin(interfacePos, geometricNormal, direction,
-                        isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
+                ? waterWaveContinueOrigin(waterSurf, direction, bias)
+                : offsetSurfaceOrigin(interfacePos, geometricNormal, direction, bias);
     }
 }
 

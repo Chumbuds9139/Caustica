@@ -205,7 +205,7 @@ public struct PathFlags {
         get { return (bits >> 8u) & 3u; }
         set { bits = (bits & ~(3u << 8u)) | (newValue << 8u); }
     }
-    // Faces of glass and water the eye has looked through that were not counted as bounces.
+    // Faces of glass and water the path has gone through that were not counted as bounces.
     public property uint freeLayers {
         get { return (bits >> 10u) & 15u; }
         set { bits = (bits & ~(15u << 10u)) | (newValue << 10u); }

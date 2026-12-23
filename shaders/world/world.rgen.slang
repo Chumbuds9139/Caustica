@@ -60,6 +60,19 @@ bool fullMedia(PathFlags path) {
             && !(path.scatteredRough && worldFeature(worldPush, FEATURE_SIMPLE_ROUGH_REFLECTION_SKY));
 }
 
+// Russian roulette on deeper bounces: a path goes on by the chance of the light it can still bring, and those that do
+// count for the others. Where the eye sees clearly along it, in a mirror or through a window, it is spared until little
+// is left of that light, because there every path that ends early is a black dot in the picture.
+bool survivesRoulette(bool seenClearly, inout float3 throughput, inout uint seed) {
+    float most = max(throughput.r, max(throughput.g, throughput.b));
+    float chance = clamp(seenClearly ? 4.0 * most : most, 0.02, 1.0);
+    if (rndf(seed) > chance) {
+        return false;
+    }
+    throughput /= chance;
+    return true;
+}
+
 // Direct-hit emission of the surface in the payload, free of throughput. It is the material HDR baseline
 // (EMISSIVE_STRENGTH * JSON override, baked in Java) times the runtime scale of its kind, so terrain blocks and
 // dynamic entities can be adjusted independently from the options menu. Light with a colour of its own, as of an
@@ -419,8 +432,10 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
             // Whatever the eye looks through, it should see something behind it. The first two faces, one pane or
             // the surface of a pool, count as bounces like any other hit; further ones do not, or three windows in
-            // a row and a stack of slime blocks were black.
-            if (bounce >= min(2, bounceCap()) && !path.scatteredRough && path.freeLayers < MAX_FREE_LAYERS) {
+            // a row and a stack of slime blocks were black. Neither do they for the light that falls on what is behind
+            // them, or the shaded side of everything in a glass house was black.
+            if (bounce >= min(2, bounceCap())
+                    && path.freeLayers < (path.scatteredRough ? MAX_FREE_SCATTERED_LAYERS : MAX_FREE_LAYERS)) {
                 path.freeLayers = path.freeLayers + 1u;
                 bounce--;
             }
@@ -457,7 +472,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             float etaT = entering ? entered.ior : medium.outer.ior;
 
             float cosI = clamp(dot(-rd, n), 0.0, 1.0);
-            float F = fresnelDielectric(cosI, etaI, etaT);
+            float F = dielectricReflectance(isWater, entering, cosI, etaI, etaT);
             float3 transmittedDir = refract(rd, n, etaI / etaT);
             // The translucent terrain layer is recessed by TRANSLUCENT_INSET (RtTerrainMesher), so a
             // glass/ice face touching a slab or stair sits a hair behind that neighbour's surface. A full
@@ -465,14 +480,13 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // comes from the fluid mesher, which applies no inset, so it takes the ordinary bias.
             float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
 
-            bool chooseReflection = rndf(seed) < F;
+            bool chooseReflection = rndf(seed) < F || dot(transmittedDir, transmittedDir) <= 0.0;
             if (chooseReflection) {
                 rd = reflect(rd, n);
                 ro = isWater && waterWaves
                         ? waterWaveContinueOrigin(waterSurf, rd, SURF_BIAS)
                         : offsetSurfaceOrigin(hitPos, geometricNormal, rd, SURF_BIAS);
             } else {
-                if (dot(transmittedDir, transmittedDir) <= 0.0) break; // TIR with F < 1 cannot happen
                 rd = normalize(transmittedDir);
                 ro = isWater && waterWaves
                         ? waterWaveContinueOrigin(waterSurf, rd, transmitBias)
@@ -503,12 +517,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 path.emittersSampled = false;
             }
             rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
-            if (bounce >= rouletteStart()) {
-                float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
-                if (rndf(seed) > q) {
-                    break;
-                }
-                throughput /= q;
+            if (bounce >= rouletteStart() && !survivesRoulette(!path.scatteredRough, throughput, seed)) {
+                break;
             }
             continue;
         }
@@ -1040,14 +1050,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         }
         rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
 
-        // Russian roulette on deeper bounces: survive with prob = max channel, rescale survivors.
-        // Standard path tracing - no forced boost, let natural indirect do the work.
-        if (bounce >= rouletteStart()) {
-            float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
-            if (rndf(seed) > q) {
-                break;
-            }
-            throughput /= q;
+        if (bounce >= rouletteStart()
+                && !survivesRoulette(exactSpecular && !path.scatteredRough, throughput, seed)) {
+            break;
         }
     }
 }
