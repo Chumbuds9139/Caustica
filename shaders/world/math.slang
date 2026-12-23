@@ -10,11 +10,12 @@ public float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722))
 // NOTE: the 1e-7 denominator guard is not merely a divide-by-zero epsilon, and it is load-bearing. At
 // the lobe peak d == a2, so the guard dominates PI*d*d until a2 >> 1.8e-4, i.e. rough >> 0.116; every
 // smoother material has its NEE highlight peak truncated. That truncation is what keeps the sun from
-// being counted twice: a specular continuation sets showCelestial, so the BSDF-sampled ray may hit the
-// sun disc in world.rmiss while NEE is also adding a sun term for the same lobe, with no MIS weighting
-// between them. Removing the guard restores the physical peak AND the double count, and makes the
-// single-sample sun estimator explode wherever the lobe is tighter than the disc (~0.0047 rad). The
-// real fix is MIS (or a disc-aware specular light sample), not an epsilon edit — left as-is.
+// being counted twice in lobes under EMITTER_NEE_MIN_ALPHA: the BSDF-sampled ray may hit the sun disc in
+// world.rmiss while NEE is also adding a sun term for the same lobe, with no MIS weighting between them.
+// (Wider lobes do not see the disc, see PathFlags.sunSampled.) Removing the guard restores the physical
+// peak AND the double count, and makes the single-sample sun estimator explode wherever the lobe is
+// tighter than the disc (~0.0047 rad). The real fix is MIS (or a disc-aware specular light sample), not an
+// epsilon edit — left as-is.
 public float ggxD(float ndh, float alpha) {
     float a2 = alpha * alpha;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;

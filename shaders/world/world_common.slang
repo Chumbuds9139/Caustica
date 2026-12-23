@@ -706,14 +706,17 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray.
+    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray, bit 23 sky without discs.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
     public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
+// The sky in full quality with the sun and moon discs in it: camera rays and rays off specular surfaces.
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
+// ... but without the discs: the sunlight has reached an earlier vertex of the path already.
+public static const uint PAYLOAD_HIDE_DISCS = 8388608u;
 // Set by raygen on every trace taken while the current medium stack is still water. world.rmiss uses
 // it to skip the above-water cloud deck and the lightning bolt, so a horizon miss cannot leak a hard
 // cloud/bolt tile through the water column; raygen clears it once refraction has left the medium.
