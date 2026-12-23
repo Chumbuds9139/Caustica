@@ -56,14 +56,10 @@ public final class RtEntityCapture implements VertexConsumer {
     int currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
     // Extra coverage multiplier for alpha-blended submissions. Vertex/tint alpha is multiplied by this
     // and stored per primitive in aux0 (float bits); world.rahit then folds it into stochastic coverage.
-    // This is especially important for enchantment-glint render types: vanilla blends their opaque purple
-    // texture additively, so texture alpha alone would make the ray-traced layer fully opaque.
     float currentOpacity = 1.0f;
     // Decal-stacking rank for the current submission (0 = no offset). Set by the collector from
-    // SubmitNodeCollector#order(int) — see emitQuad's coincident-layer push. A float so an overlay can sit
-    // half a rank above its base: the glint split out of a combined armour+glint render type must stay
-    // below the next armour layer vanilla stacks one whole rank up (leather's undyed overlay).
-    float currentOrder;
+    // SubmitNodeCollector#order(int) — see emitQuad's coincident-layer push.
+    int currentOrder;
     // Per-primitive self-emission for quads arriving through addVertex (0 = lit normally). Set around a
     // single submission by the collector, e.g. the full-bright beacon beam, and cleared right after it.
     float currentEmission;
@@ -74,11 +70,9 @@ public final class RtEntityCapture implements VertexConsumer {
     // block-entity portal geometry (EndPortalRenderer's quad, endermen holding portal blocks) with
     // the procedural portal surfaces instead of the flat atlas texture.
     int currentPortalFlags;
-    // Extra per-prim flags for the current submission, OR-ed into the same flags lane. Three consumers
-    // today: the weather capture (PRIM_FLAG_WEATHER for rain/snow coverage, plus PRIM_FLAG_WEATHER_SNOW
-    // on snow so raygen never refracts through a flake), and the glint
-    // paths (PRIM_FLAG_GLINT: enchantment/foil overlays are special-captured like the portal surfaces,
-    // so world.rchit shades them with an animated self-lit branch). Particles share the flags lane but
+    // Extra per-prim flags for the current submission, OR-ed into the same flags lane: the overlay of a hurt mob or
+    // a swelling creeper, and the weather capture (PRIM_FLAG_WEATHER for rain/snow coverage, plus
+    // PRIM_FLAG_WEATHER_SNOW on snow so raygen never refracts through a flake). Particles share the flags lane but
     // never carry portal tags, so these bits are unambiguous there.
     int currentPrimFlags;
     /** Mirrors world_common.slang's PRIM_OVERLAY_RED: vanilla's hurt/death red flash. */
@@ -93,16 +87,16 @@ public final class RtEntityCapture implements VertexConsumer {
      * says the sheet is snow, which scatters light diffusely instead of refracting it.
      */
     static final int PRIM_FLAG_WEATHER_SNOW = 32;
-    /** Mirrors world_common.slang's PRIM_GLINT (entity-only bit; terrain never sets it). */
+    /** Mirrors world_common.slang's PRIM_GLINT (entity-only bit; terrain never sets it): see currentGlint. */
     static final int PRIM_FLAG_GLINT = 8;
-    // Bindless texture slot of the armour layer this glint submission sits on (0 = none/unknown).
-    // Vanilla gates the glint to the armour surface with an EQUAL depth test: the armour pass wrote
-    // depth only where the armour texture is opaque, so the glint never draws over the bare body.
-    // The RT equivalent needs the armour's own texture to reproduce that gate, and since the armour
-    // submission immediately precedes the glint submission (EquipmentLayerRenderer), the collector
-    // passes the armour's slot through this field. Stored per-prim in aux1 (int bits); world.rahit
-    // reads it and discards the glint wherever the armour texture is transparent.
-    int currentGlintArmorSlot;
+    /**
+     * Vanilla's enchantment glint on the quads that follow, 0 for none: the bindless slot of its texture, with the
+     * size of the pattern (GLINT_*) in the bits above. world.rchit adds it to the finished surface.
+     */
+    int currentGlint;
+    /** Mirror world_common.slang's GLINT_*; an item's pattern has no bits set. */
+    static final int GLINT_ENTITY = 1 << 16;
+    static final int GLINT_ARMOUR = 2 << 16;
     // When a model textures from an atlas sprite (block entities: chests/signs/beds via a Material),
     // its ModelPart UVs are 0..1 in a virtual texture and must be remapped into the sprite's atlas
     // region — the work vanilla's sprite-coordinate-expander VertexConsumer does, which we bypass.
@@ -142,7 +136,7 @@ public final class RtEntityCapture implements VertexConsumer {
         currentOrder = 0;
         currentPortalFlags = 0;
         currentPrimFlags = 0;
-        currentGlintArmorSlot = 0;
+        currentGlint = 0;
         uvRemap = false;
     }
 
@@ -199,7 +193,7 @@ public final class RtEntityCapture implements VertexConsumer {
         target.currentOrder = currentOrder;
         target.currentPortalFlags = currentPortalFlags;
         target.currentPrimFlags = currentPrimFlags;
-        target.currentGlintArmorSlot = currentGlintArmorSlot;
+        target.currentGlint = currentGlint;
         target.currentEmission = currentEmission;
         target.uvRemap = uvRemap;
         target.uvU0 = uvU0;
@@ -549,12 +543,20 @@ public final class RtEntityCapture implements VertexConsumer {
             prim.add((float) currentTexSlot); // tint.w = bindless texture slot
             prim.add(Float.intBitsToFloat(currentMaterialId));
             // flags lane: portal tags (terrain shading) OR the weather bit (unlit rain/snow in raygen).
-            prim.add(Float.intBitsToFloat(currentPortalFlags | currentPrimFlags));
+            prim.add(Float.intBitsToFloat(currentPortalFlags | currentPrimFlags
+                    | (currentGlint != 0 ? PRIM_FLAG_GLINT : 0)));
             prim.add(opacity); // aux0 = primitive coverage multiplier (read asfloat(aux0) in shaders)
-            // aux1 = armour texture slot for the glint gate (int bits; 0 = none/unknown). Only glint
-            // submissions carry a non-zero value; every other path leaves it 0 and shaders ignore it.
-            prim.add(Float.intBitsToFloat(currentGlintArmorSlot));
+            prim.add(Float.intBitsToFloat(currentGlint)); // aux1
             alphaBuckets.add(currentAlphaBucket);
+        }
+    }
+
+    /** Put a glint (see {@link #currentGlint}) on triangles that are already captured. */
+    void addGlint(int fromTriangle, int toTriangle, int glint) {
+        for (int record = 12 * fromTriangle; record < 12 * toTriangle; record += 12) {
+            int flags = Float.floatToRawIntBits(prim.getFloat(record + 9));
+            prim.set(record + 9, Float.intBitsToFloat(flags | PRIM_FLAG_GLINT));
+            prim.set(record + 11, Float.intBitsToFloat(glint));
         }
     }
 

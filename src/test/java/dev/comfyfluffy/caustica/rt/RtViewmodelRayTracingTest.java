@@ -127,8 +127,8 @@ final class RtViewmodelRayTracingTest {
         String rchit = Files.readString(WORLD_RCHIT);
         String entity = slice(rchit, "if ((InstanceID() & ENTITY_BIT) != 0u) {",
                 "\n    }\n    // Unreachable: only entity, particle and viewmodel instances carry SBT_ENTITY_OFFSET.");
-        assertEquals(3, count(entity, "payload.flags |= PAYLOAD_VIEWMODEL;"),
-                "portal, glint and ordinary entity hits all need the tag: each one returns early");
+        assertEquals(2, count(entity, "payload.flags |= PAYLOAD_VIEWMODEL;"),
+                "portal and ordinary entity hits both need the tag: each one returns early");
         assertTrue(entity.contains("bool viewmodelGeom = (g.flags & ENTITY_GEOM_VIEWMODEL) != 0u;"),
                 "the kind flag is read once from the geometry table entry");
         assertTrue(entity.contains("material == MATERIAL_DIELECTRIC || material == MATERIAL_WATER"),

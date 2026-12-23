@@ -57,6 +57,34 @@ final class RtEntityCaptureTest {
         assertTint(capture, 0, 0.502f, 0.502f, 0.502f);
     }
 
+    /** A glint is a property of the surface it runs over: the prim carries its flag, its texture and its size. */
+    @Test
+    void glintGoesOnTheSurfaceItself() {
+        RtEntityCapture capture = new RtEntityCapture();
+        capture.currentPrimFlags = RtEntityCapture.PRIM_FLAG_OVERLAY_RED;
+        addQuad(capture, RtAccel.ENTITY_BUCKET_ANY_HIT, 1);
+        capture.currentGlint = 7 | RtEntityCapture.GLINT_ENTITY;
+        addQuad(capture, RtAccel.ENTITY_BUCKET_ANY_HIT, 2);
+        capture.currentGlint = 0;
+        addQuad(capture, RtAccel.ENTITY_BUCKET_ANY_HIT, 3);
+        int red = RtEntityCapture.PRIM_FLAG_OVERLAY_RED, both = red | RtEntityCapture.PRIM_FLAG_GLINT;
+        assertLane(capture, 9, red, red, both, both, red, red);
+        assertLane(capture, 11, 0, 0, 0x10007, 0x10007, 0, 0);
+
+        // The glint of trimmed armour is submitted after the armour it is meant for.
+        capture.addGlint(4, 6, 9 | RtEntityCapture.GLINT_ARMOUR);
+        assertLane(capture, 9, red, red, both, both, both, both);
+        assertLane(capture, 11, 0, 0, 0x10007, 0x10007, 0x20009, 0x20009);
+    }
+
+    private static void assertLane(RtEntityCapture capture, int lane, int... expected) {
+        int[] actual = new int[capture.prim.size() / 12];
+        for (int i = 0; i < actual.length; i++) {
+            actual[i] = Float.floatToRawIntBits(capture.prim.getFloat(12 * i + lane));
+        }
+        assertArrayEquals(expected, actual);
+    }
+
     /** The grey of block crumbs and smoke stays, and a hue is right without them getting darker. */
     @Test
     void particlesKeepTheirBrightness() {

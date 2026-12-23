@@ -11,6 +11,7 @@ import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.MeshView;
@@ -116,32 +117,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     // Identity pose fallback for submitFlame when the caller hands over an empty PoseStack
     // (read-only; transformPosition never mutates it).
     private static final Matrix4f IDENTITY_POSE = new Matrix4f();
-    // Enchantment/foil glint overlays are special-captured exactly like the portal surfaces: the
-    // collector tags the submission (PRIM_FLAG_GLINT) and world.rchit shades it with a dedicated
-    // branch — an animated, self-lit shimmer — instead of a scene-lit texture. Coverage is the glint
-    // texture's own alpha (vanilla's glint shader discards texels below 0.1), so the armour/body shows
-    // through where there is no streak and the shimmer is solid where there is one. The old
-    // uniform-0.28-opacity stochastic shell is gone.
-    // Push glint decals just above the armour surface so the any-hit shader sees the overlay first; when
-    // its texture alpha passes the ray through, traversal continues to the base geometry behind it.
-    private static final int ENCHANTMENT_GLINT_ORDER = 1;
-    // The glint split out of a combined base+glint render type (see submitModel) rides half a rank above
-    // its base: vanilla stacks the next armour layer (leather's undyed overlay) one whole rank up, over
-    // the glinting base, and a whole-rank glint would tie with it in the BVH.
-    private static final float COMBINED_GLINT_ORDER = 0.5f;
-    // What one captureModel pass draws: the submission's own texture, a standalone glint overlay
-    // (Sampler0 IS the glint texture), or the glint of a combined render type (GlintSampler).
-    private static final int PASS_BASE = 0;
-    private static final int PASS_GLINT_OVERLAY = 1;
-    private static final int PASS_COMBINED_GLINT = 2;
 
-    // Bindless texture slot of the most recent non-glint model submission: the armour (or trident/shield)
-    // texture the next glint pass is drawn over. Foil armour without a trim arrives as ONE combined
-    // armorCutoutNoCullGlint submission, which submitModel captures as the armour followed by its glint;
-    // trimmed armour still submits armour, trim and a separate glint overlay. Either way the glint pass
-    // copies this into capture.currentGlintArmorSlot so world.rahit can gate the shimmer to the armour
-    // surface (vanilla's EQUAL-depth semantics) instead of painting the bare body.
-    private int lastArmorTexSlot;
+    // The triangles of the model submitted last, layer by layer (from, to): what a glint that vanilla draws as a
+    // pass of its own shines on. A new piece of armour starts at a lower order again, even on the same model.
+    private final IntArrayList layerTriangles = new IntArrayList();
+    private Model<?> layeredModel;
+    private int layeredOrder;
 
     private RtEntityCapture capture;
     private boolean profileDynamicEntity;
@@ -193,7 +174,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             this.outlineColor = 0;
             this.pendingOrder = 0;
             this.flameSubmittedThisEntity = false;
-            this.lastArmorTexSlot = 0;
+            this.layeredModel = null;
+            capture.currentGlint = 0;
             this.discardedSubmissions = 0;
             capture.currentEmission = 0.0f;
         }
@@ -272,69 +254,45 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             // Captured, it became a solid body. The glow colour recorded above still reaches the glow mask.
             return;
         }
+        if (isSeparateGlint(renderType)) {
+            if (model == layeredModel) {
+                int glint = RtEntityTextures.INSTANCE.separateGlintOf(renderType);
+                for (int i = 0; glint != 0 && i < layerTriangles.size(); i += 2) {
+                    capture.addGlint(layerTriangles.getInt(i), layerTriangles.getInt(i + 1), glint);
+                }
+            }
+            return;
+        }
         // A layer drawn unlit (glowing eyes) or a body brighter than its surroundings (a blaze) shines.
-        // Set for the textured passes only: a glint shimmer has its own emission in world.rchit.
-        capture.currentEmission = isGlint(renderType) && !RtEntityTextures.INSTANCE.hasGlintSampler(renderType)
-                ? 0.0f : Math.max(unlitLayerGlow(renderType), glow.of(lightCoords));
+        capture.currentEmission = Math.max(unlitLayerGlow(renderType), glow.of(lightCoords));
+        capture.currentGlint = RtEntityTextures.INSTANCE.glintOf(renderType);
         try {
-            submitModelPasses(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor,
-                    uvMapping, order);
+            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
+                    order);
         } finally {
             capture.currentEmission = 0.0f;
+            capture.currentGlint = 0;
         }
     }
 
-    private <S> void submitModelPasses(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
-                                       int lightCoords, int overlayCoords, int tintedColor, UvMapping uvMapping,
-                                       int order) {
-        if (!isGlint(renderType)) {
-            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
-                    order, PASS_BASE);
-        } else if (!RtEntityTextures.INSTANCE.hasGlintSampler(renderType)) {
-            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
-                    order, PASS_GLINT_OVERLAY);
-        } else {
-            // 26.x draws foil armour (no trim), enchanted tridents and plain enchanted shields with ONE
-            // render type that samples the item's texture AND the glint (armorCutoutNoCullGlint,
-            // entitySolidGlint). Treated as a glint overlay, the whole piece was shaded as a faint,
-            // scrolling shimmer of its own texture and the armour itself all but vanished. Capture it as
-            // what it draws: the textured surface, then the glint over it.
-            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
-                    order, PASS_BASE);
-            capture.currentEmission = 0.0f;
-            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
-                    order, PASS_COMBINED_GLINT);
-        }
-    }
-
-    /** Capture one pass of a model submission; {@code pass} says which texture it draws (PASS_*). */
     private <S> void captureModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
                                   int lightCoords, int overlayCoords, int tintedColor, UvMapping uvMapping,
-                                  int order, int pass) {
-        boolean glint = pass != PASS_BASE;
+                                  int order) {
         // Vanilla gives the base-colour banner pass order 0 even though it is drawn after an uncoloured,
         // exactly coplanar cloth pass. Move every banner-pattern pass out one rank: base colour becomes 1,
         // and the explicitly ordered emblem layers become 2+. Otherwise the BVH can select white cloth.
-        // Glint is another coplanar overlay; offset it so alpha pass-through reaches the base armour.
-        capture.currentOrder = order + (isBannerPattern(renderType) ? 1 : 0)
-                + (pass == PASS_GLINT_OVERLAY ? ENCHANTMENT_GLINT_ORDER
-                : pass == PASS_COMBINED_GLINT ? COMBINED_GLINT_ORDER : 0f);
-        // Glint is never faked translucent: its texture alpha gates coverage (vanilla's own discard), so
-        // the prim keeps full opacity and the ray either shades the shimmer or passes to the armour.
+        capture.currentOrder = order + (isBannerPattern(renderType) ? 1 : 0);
         capture.currentOpacity = 1.0f;
-        // Reset the per-submission tags (portal + weather/glint): they are set only by the paths that own
-        // them, so an ordinary model after a tagged layer in the same capture cannot inherit them.
+        // Reset the per-submission tags (portal + weather): they are set only by the paths that own them, so an
+        // ordinary model after a tagged layer in the same capture cannot inherit them.
         capture.currentPortalFlags = 0;
-        capture.currentPrimFlags = glint ? RtEntityCapture.PRIM_FLAG_GLINT : overlayFlags(renderType, overlayCoords);
-        // The armour layer's texture (submitted immediately before this) gates the glint to the armour
-        // surface — see lastArmorTexSlot. Non-glint submissions carry no armour context.
-        capture.currentGlintArmorSlot = glint ? lastArmorTexSlot : 0;
+        capture.currentPrimFlags = overlayFlags(renderType, overlayCoords);
         if (profileDynamicEntity) {
             RtFrameStats.FRAME.count("entityModelSubmissions", 1);
         }
         long materialStart = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
-        boolean stochasticAlpha = !glint && isTranslucent(renderType);
-        capture.currentAlphaBucket = glint ? RtAccel.ENTITY_BUCKET_ANY_HIT : alphaBucket(renderType);
+        boolean stochasticAlpha = isTranslucent(renderType);
+        capture.currentAlphaBucket = alphaBucket(renderType);
         // End-portal block entities draw their night-sky quad through this path; tag it so
         // world.rchit shades it procedurally instead of sampling the flat end_portal texture.
         if (isEndPortal(renderType)) {
@@ -389,24 +347,6 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         } finally {
             RtFrameStats.FRAME.endStage("entity.capture.submit.material", materialStart);
         }
-        if (pass == PASS_COMBINED_GLINT) {
-            // Same geometry and UVs as the base pass just captured (a shield's sprite remap included, so
-            // the armour gate in world.rahit still addresses the base texture), but shaded from the glint
-            // texture. If it cannot be resolved, the base pass already drew the surface; skip the shimmer.
-            int glintSlot = RtEntityTextures.INSTANCE.glintSlotFor(renderType);
-            if (glintSlot == 0) {
-                return;
-            }
-            capture.currentTexSlot = glintSlot;
-            capture.currentMaterialId = RtEntityTextures.INSTANCE.glintMaterialIdFor(renderType);
-        }
-        // Remember this submission's texture for the next glint pass (see lastArmorTexSlot). Glint passes
-        // themselves are skipped so lastArmorTexSlot keeps pointing at the armour texture beneath them.
-        // A trim layer sits between the armour and its glint, in a packed texture the glint's own UVs do
-        // not address, so it must not replace the armour texture as the gate.
-        if (!glint && !packedLayer) {
-            lastArmorTexSlot = capture.currentTexSlot;
-        }
         // Pose the model from its render state (idempotent re-pose; mirrors what the renderer does for
         // its feature layers), then render the posed parts into the capture. renderToBuffer applies the
         // PoseStack to every vertex/normal, so the capture receives world-/camera-relative geometry.
@@ -425,11 +365,6 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             }
         }
         int color = tintedColor == 0 ? -1 : tintedColor; // vanilla uses 0 as the no-tint sentinel in some submit paths
-        if (pass == PASS_COMBINED_GLINT) {
-            // The tint belongs to the base texture (a leather dye); world.rchit multiplies the shimmer by
-            // the prim tint, so a dark dye would put the glint out. Vanilla's own glint passes are untinted.
-            color = -1;
-        }
         int vertStart = capture.verts.size();
         int idxStart = capture.idx.size();
         int uvStart = capture.uvList.size();
@@ -485,6 +420,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                     hiddenWaterParts.get(i).skipDraw = hiddenWaterPrevSkip.get(i);
                 }
             }
+        }
+        if (model != layeredModel || order < layeredOrder) {
+            layeredModel = model;
+            layerTriangles.clear();
+        }
+        layeredOrder = order;
+        // A trim's texture coordinates are those of a shared page, not the armour's that the glint follows.
+        if (!packedLayer) {
+            layerTriangles.add(idxStart / 3);
+            layerTriangles.add(capture.idx.size() / 3);
         }
         int addedVertices = (capture.verts.size() - vertStart) / 3;
         int addedQuads = (capture.idx.size() - idxStart) / 6;
@@ -589,8 +534,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         capture.currentOpacity = 1.0f;
         capture.currentOrder = 0; // baked models: resolveCoplanar sorts their layers out
         capture.currentPortalFlags = 0; // per-submission; the tag below applies only to this quad
-        capture.currentPrimFlags = 0; // glint never arrives through baked quads — drop any stale tag
-        capture.currentGlintArmorSlot = 0; // no armour context on baked-quad paths
+        capture.currentPrimFlags = 0;
         // Held/displayed portal blocks (endermen, block displays in 26.1+) render as baked quads with
         // the portal sprite; tag them for the procedural portal branches.
         tagPortalSubmission(capture, portalFlagsForSprite(sprite));
@@ -698,24 +642,25 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         return "minecraft:pipeline/banner_pattern".equals(pipeline.getLocation().toString());
     }
 
-    /** Vanilla enchantment/foil glint pipelines include "glint" in their resource path: the standalone
-     *  overlay (pipeline/glint) and 26.x's combined base+glint pipelines (armor_cutout_no_cull_glint,
-     *  entity_solid_glint, item_*_glint), which {@link RtEntityTextures#hasGlintSampler} tells apart. */
-    private static boolean isGlint(RenderType renderType) {
+    /**
+     * A pass that draws the enchantment glint and nothing else, over what is there already (pipeline/glint). The
+     * other pipelines with a glint draw it together with the surface itself.
+     */
+    private static boolean isSeparateGlint(RenderType renderType) {
         if (renderType == null) {
             return false;
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
         RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        String location = pipeline.getLocation().toString();
-        return location.contains("glint");
+        return pipeline.getLocation().toString().contains("glint")
+                && !RtEntityTextures.INSTANCE.hasGlintSampler(renderType);
     }
 
     /**
      * Vanilla's end-portal render type (EndPortalRenderer, and the portal quad of the end gateway)
      * draws the starfield with a special shader over the flat purple end_portal texture. In the RT
      * path that quad is plain captured geometry, so it must be tagged for world.rchit's procedural
-     * night-sky branch instead. Detected by pipeline location, mirroring {@link #isGlint}.
+     * night-sky branch instead. Detected by pipeline location, mirroring {@link #isBannerPattern}.
      */
     private static boolean isEndPortal(RenderType renderType) {
         if (renderType == null) {
@@ -924,8 +869,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         capture.currentOpacity = 1.0f;
         capture.currentOrder = 0;
         capture.currentPortalFlags = 0;
-        capture.currentPrimFlags = 0; // the proxy box is never glint/weather tagged
-        capture.currentGlintArmorSlot = 0; // no armour context on the fallback box
+        capture.currentPrimFlags = 0;
         capture.clearUvRemap();
         capture.currentTexSlot = RtEntityTextures.INSTANCE.whiteSlot();
         capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(false);
@@ -1037,8 +981,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.currentOpacity = 1.0f;
             capture.currentOrder = 0;
             capture.currentPortalFlags = 0;
-            capture.currentPrimFlags = 0; // text is never glint/weather tagged
-            capture.currentGlintArmorSlot = 0; // no armour context on glyphs
+            capture.currentPrimFlags = 0;
             capture.clearUvRemap(); // glyph U/V are already atlas-space
             renderable.render(pose, textVertexConsumer, lightCoords, false);
         }
@@ -1127,12 +1070,11 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         flameSubmittedThisEntity = true; // vanilla's dispatcher asked for the flame this entity
-        // Never inherit a portal or glint/weather tag from an earlier submission in the same capture
+        // Never inherit a portal or weather tag from an earlier submission in the same capture
         // (e.g. an enderman holding a portal block that is also on fire): the flame is plain textured
         // cutout geometry.
         capture.currentPortalFlags = 0;
         capture.currentPrimFlags = 0;
-        capture.currentGlintArmorSlot = 0; // no armour context on the flame
         TextureAtlasSprite fire = fireSprite();
         if (fire == null) {
             return;
@@ -1219,8 +1161,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_OPAQUE;
         capture.currentOpacity = 1.0f;
         capture.currentPortalFlags = 0;
-        capture.currentPrimFlags = 0; // a leash ribbon is never glint/weather tagged
-        capture.currentGlintArmorSlot = 0; // no armour context on leashes
+        capture.currentPrimFlags = 0;
         Matrix4f pose = poseStack.last().pose();
         // Same derivation as LeashFeatureRenderer.prepare: the ribbon's horizontal half-extent is the
         // curve's ground-plane perpendicular, and the attachment offset shifts the whole curve in the
@@ -1400,11 +1341,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         capture.currentEmission = glow.of(lightCoords);
+        capture.currentGlint = glintOf(foilType);
         try {
             addQuads(poseStack.last().pose(), quads.all(), tintLayers);
             addMeshQuads(poseStack, mesh, tintLayers, true);
         } finally {
             capture.currentEmission = 0.0f;
+            capture.currentGlint = 0;
         }
     }
 
@@ -1450,8 +1393,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         capture.currentOpacity = 1.0f;
         capture.currentOrder = 0; // baked models: resolveCoplanar sorts their layers out
         capture.currentPortalFlags = 0; // per-submission; the tag below applies only to this quad
-        capture.currentPrimFlags = 0; // glint never arrives through FRAPI meshes — drop any stale tag
-        capture.currentGlintArmorSlot = 0; // no armour context on FRAPI meshes
+        capture.currentPrimFlags = 0;
         // Held/displayed portal blocks through FRAPI meshes (endermen, block displays): tag them for
         // the procedural portal branches, mirroring addQuad.
         tagPortalSubmission(capture, portalFlagsForSprite(sprite));
@@ -1476,7 +1418,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             emission = RtMaterialRegistry.INSTANCE.requireSnapshot()
                     .faceLight(capture.currentMaterialId, state, quad.emissive());
         }
+        int glint = capture.currentGlint;
+        if (itemMesh && quad.foilType() != null) {
+            capture.currentGlint = glintOf(quad.foilType()); // the quad's own choice comes before the item's
+        }
         capture.addDirectQuad(meshX, meshY, meshZ, meshU, meshV, 0f, 0f, 0f, color, emission);
+        capture.currentGlint = glint;
     }
 
 
@@ -1553,11 +1500,19 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         capture.currentEmission = glow.of(lightCoords);
+        capture.currentGlint = glintOf(foilType);
         try {
             addQuads(poseStack.last().pose(), quads.all(), tintLayers);
         } finally {
             capture.currentEmission = 0.0f;
+            capture.currentGlint = 0;
         }
+    }
+
+    /** Compasses and clocks (SPECIAL) only differ in where on them the pattern starts. */
+    private static int glintOf(ItemStackRenderState.FoilType foilType) {
+        return foilType == null || foilType == ItemStackRenderState.FoilType.NONE
+                ? 0 : RtEntityTextures.INSTANCE.itemGlint();
     }
 
     @Override
@@ -1581,19 +1536,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
 
-        // A combined base+glint render type here draws as its base texture (no separate shimmer pass):
-        // tagging it glint would shade the whole surface as a faint shimmer, as submitModel explains.
-        boolean glint = !lines && isGlint(renderType) && !RtEntityTextures.INSTANCE.hasGlintSampler(renderType);
-        capture.currentOrder = pendingOrder + (glint ? ENCHANTMENT_GLINT_ORDER : 0);
+        capture.currentOrder = pendingOrder;
         pendingOrder = 0;
+        if (isSeparateGlint(renderType)) {
+            return; // nothing says what it is meant to shine on
+        }
         capture.clearUvRemap(); // custom callbacks already emit final texture/atlas UV coordinates
         capture.currentPortalFlags = 0; // per-submission; tagPortalSubmission below may set it
-        capture.currentPrimFlags = glint ? RtEntityCapture.PRIM_FLAG_GLINT : 0;
-        // Custom-geometry glint (e.g. a trident's foil) has no preceding armour submission, so no
-        // armour-texture gate applies; coverage falls back to the texel-brightness dither alone.
-        capture.currentGlintArmorSlot = 0;
-        boolean stochasticAlpha = !glint && isTranslucent(renderType);
-        capture.currentOpacity = 1.0f; // glint coverage comes from its texture alpha, not a fake opacity
+        capture.currentPrimFlags = 0;
+        boolean stochasticAlpha = isTranslucent(renderType);
+        capture.currentOpacity = 1.0f;
         // Lines are untextured: bind the white slot so albedo is exactly the vertex colour (slot 0 is
         // the block atlas, whose (0,0) texel would tint the ribbon arbitrarily).
         capture.currentTexSlot = lines ? RtEntityTextures.INSTANCE.whiteSlot()
@@ -1602,7 +1554,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                 ? RtMaterialRegistry.INSTANCE.entityFallbackId(false)
                 : RtEntityTextures.INSTANCE.materialIdFor(renderType, stochasticAlpha);
         capture.currentAlphaBucket = lines ? RtAccel.ENTITY_BUCKET_OPAQUE
-                : (glint ? RtAccel.ENTITY_BUCKET_ANY_HIT : alphaBucket(renderType));
+                : alphaBucket(renderType);
         // End-portal block entities may submit their night-sky quad as custom geometry
         // (EndPortalRenderer renders a single textured quad); tag it for the procedural night-sky
         // branch.
@@ -1620,6 +1572,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         customGeometryEmission = beaconBeam ? BEACON_BEAM_EMISSION
                 : lightning ? LIGHTNING_EMISSION : lines ? 0.0f : unlitLayerGlow(renderType);
         capture.currentEmission = customGeometryEmission;
+        capture.currentGlint = lines ? 0 : RtEntityTextures.INSTANCE.glintOf(renderType);
 
         try {
             if (lines) {
@@ -1634,6 +1587,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             }
         } finally {
             capture.currentEmission = 0.0f;
+            capture.currentGlint = 0;
         }
     }
 

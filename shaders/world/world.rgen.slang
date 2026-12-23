@@ -796,8 +796,12 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
         bool gateEmitter = lampSamplingOn() && payloadEmitterInList();
-        if (payloadEmission() > 0.0 && (!gateEmitter || !path.emittersSampled)) {
+        bool glints = (payload.flags & PAYLOAD_GLINT) != 0u;
+        if ((payloadEmission() > 0.0 || glints) && (!gateEmitter || !path.emittersSampled)) {
             float3 emissive = payloadEmittedLight();
+            if (glints) {
+                emissive += unpackRgb9e5(payload.iorTransmission);
+            }
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
             light.add(throughput * emissive, path.lobe);

@@ -84,6 +84,20 @@ final class RtShaderConstantMirrorTest {
         }
     }
 
+    /** Which size an enchantment glint has travels in the bits above its texture's slot. */
+    @Test
+    void glintBitsMatchBetweenJavaAndSlang() throws IOException {
+        Map<String, Long> slang = slangConstants("PRIM_");
+        slang.putAll(slangConstants("GLINT_"));
+        String capture = Files.readString(REPO_ROOT.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntityCapture.java"));
+        Map<String, Long> java = scan(capture, Pattern.compile("static\\s+final\\s+int\\s+PRIM_FLAG_(GLINT)\\s*=\\s*(\\d+)\\s*;"));
+
+        assertEquals(java.get("GLINT"), slang.get("PRIM_GLINT"));
+        assertTrue(capture.contains("GLINT_ENTITY = " + slang.get("GLINT_ENTITY") + " << 16;"));
+        assertTrue(capture.contains("GLINT_ARMOUR = " + slang.get("GLINT_ARMOUR") + " << 16;"));
+    }
+
     @Test
     void worldFlagBitsDoNotCollideWithEachOther() throws IOException {
         Map<String, Long> flags = slangConstants("WORLD_FLAG_");

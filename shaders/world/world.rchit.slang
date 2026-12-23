@@ -562,22 +562,32 @@ float dhMaterialSss(uint material) {
 }
 
 // ---- Enchantment glint --------------------------------------------------------------------------
-// Vanilla's glint is an animated, unlit shimmer: its fragment shader discards texels below 0.1 alpha
-// and outputs the raw texture colour with no lightmap, while the sample UV scrolls diagonally via a
-// per-frame TextureMat (GLINT_SCROLL_* / glintScrolledUv in world_common, shared with world.rahit so
-// the coverage gate and the shading sample move together). In 26.x the glint textures carry NO alpha
-// (the armour glint is a plain grayscale map), so the shimmer look actually comes from the additive
-// pipeline blend (BlendFunction.GLINT: dst + src^2) and the pattern lives in the texel BRIGHTNESS.
-// world.rahit reproduces that blend as per-brightness stochastic coverage; the rays that reach this
-// branch therefore shade a real, bright streak. The purple comes from the texture being purple by
-// default (a resource pack can override it to any colour); grayscale textures get a vanilla-like
-// purple multiplier so the streak reads as the familiar enchantment colour. Self-lit (emission =
-// luminance * GLINT_EMISSION) keeps the shimmer bright over the armour instead of being darkened by
-// scene light — vanilla's glint ignores lighting entirely.
-static const float GLINT_EMISSION = 3.0;
-// Tint for grayscale glint textures (the vanilla 26.x armour map). The classic enchantment purple in
-// linear space, modulated by the texel value; packs that ship an actual colour are used as-is.
-static const float3 GLINT_GRAYSCALE_TINT = float3(1.30, 0.42, 1.55);
+
+// A smooth read through the sharp, repeating sampler of the entity textures.
+float3 smoothTexel(Sampler2D t, float2 uv) {
+    float2 size = texSizePx(t);
+    float2 at = uv * size - 0.5;
+    float2 blend = frac(at);
+    float2 a = (floor(at) + 0.5) / size;
+    float2 b = a + 1.0 / size;
+    return lerp(lerp(t.SampleLevel(a, 0.0).rgb, t.SampleLevel(float2(b.x, a.y), 0.0).rgb, blend.x),
+            lerp(t.SampleLevel(float2(a.x, b.y), 0.0).rgb, t.SampleLevel(b, 0.0).rgb, blend.x), blend.y);
+}
+
+// What vanilla's glint adds to the picture at one point of a surface, whatever the light there: the square of the
+// texture's colour (BlendFunction.GLINT), in sRGB like the picture it is added to. The texture is scaled, turned by
+// ten degrees and moved over the surface (TextureTransform.setupGlintTexturing). Here it starts at the corner of the
+// surface's own sprite, so that all layers of a patterned shield show the same part of it.
+float3 enchantmentGlint(Prim pr, MaterialHeader header, float2 uv, float4 glint) {
+    uint size = pr.aux1 >> 16u;
+    float2 p = (uv - header.albedoUv.xy) * (size == GLINT_ARMOUR ? 0.16 : size == GLINT_ENTITY ? 0.5 : 8.0);
+    static const float COS_10 = 0.98480775, SIN_10 = 0.17364818;
+    p = float2(COS_10 * p.x - SIN_10 * p.y, SIN_10 * p.x + COS_10 * p.y) + glint.xy;
+    int slot = int(pr.aux1 & 0xffffu);
+    float3 texel = smoothTexel(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(slot, pc.debugViewPacked))], p)
+            * glint.z;
+    return texel * texel;
+}
 
 [shader("closesthit")]
 void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) {
@@ -868,47 +878,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             }
             return;
         }
-        // Enchantment/foil glint overlay (armour, held enchanted items, tridents): special-captured
-        // like the portal surfaces — the collector's PRIM_GLINT tag drives this dedicated branch, so
-        // the glint is an animated, self-lit shimmer rather than a flat texture drawn at reduced
-        // opacity. world.rahit has already gated the ray (texel-brightness dither AND the armour-texture
-        // alpha gate, so the shimmer never paints the bare body), and the rays reaching here shade a
-        // real streak.
-        if ((pr.flags & PRIM_GLINT) != 0u) {
-            WorldPush worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
-            float glintTime = worldPush.waterParams.w; // per-frame animation clock (same as portals)
-            // Same scrolled UV world.rahit used for the coverage gate, so both sample the moving
-            // pattern in lock-step (see glintScrolledUv in world_common).
-            float2 glintUv = glintScrolledUv(header, euvCoord, glintTime);
-            float4 glintTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(glintUv, entityLod);
-            float3 glintRgb = srgbToLinear(glintTexel.rgb);
-            // Grayscale 26.x glint maps (no colour channel) are tinted purple like vanilla's default
-            // texture; actual coloured glint textures are used as-is.
-            float grayscale = (abs(glintRgb.r - glintRgb.g) + abs(glintRgb.g - glintRgb.b)) * 0.5;
-            if (grayscale < 0.02) {
-                glintRgb = glintRgb * GLINT_GRAYSCALE_TINT;
-            }
-            // Unlit like vanilla's glint shader: the streak colour radiates (self-lit) instead of being
-            // darkened by the scene, so the shimmer stays bright over the armour.
-            float3 glintColor = glintRgb * pr.tint.rgb;
-            payload.albedo = half3(glintColor);
-            payload.normal = half3(n);
-            payload.hitT = RayTCurrent();
-            payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
-            payload.f0 = half3(0.04h, 0.04h, 0.04h);
-            payloadSetPacked(payload, MATERIAL_OPAQUE, 0.6, 0.0,
-                    luminance(glintColor) * GLINT_EMISSION, 0.0, 1.0, 0.0, EMISSION_SOURCE_UNIFORM);
-            payloadSetDielectric(payload, MATERIAL_OPAQUE, entering);
-            // Entity emissive geometry (armour overlays, the flame, held lights): raygen applies the
-            // dynamic/entity emission scale and two-sided lighting to it, like every other entity hit.
-            payload.flags |= PAYLOAD_DYNAMIC_ENTITY;
-            if (viewmodelGeom) {
-                // A held enchanted item glints exactly like armour does, but it must still be layered above
-                // blocks and keep the player's own shadow off it.
-                payload.flags |= PAYLOAD_VIEWMODEL;
-            }
-            return;
-        }
         // POM on the opaque entity BLAS geometry only; cutout/translucent entities keep the exact UV
         // whose alpha the any-hit shader already validated (block-entity models like chests are opaque).
         // Entity textures are model atlases, so the height walk may not tile out of the sprite.
@@ -921,6 +890,17 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float4 entityTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(euvCoord, entityLod);
         float3 entityRgb = srgbToLinear(entityTexel.rgb);
         float3 baseAlbedo = applyEntityOverlay(entityRgb * pr.tint.rgb, pr.flags);
+        // The glint goes on top of the finished picture in vanilla. Here it is part of the surface's colour, for the
+        // light that falls on it, and light of its own beside that, for the dark. A ray that has scattered off a
+        // dull surface would only see it blurred.
+        bool glinting = (pr.flags & PRIM_GLINT) != 0u && material == MATERIAL_OPAQUE && cameraOrMirrorRay;
+        float3 glintLight = float3(0.0, 0.0, 0.0);
+        if (glinting) {
+            float4 glint = ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint;
+            float3 added = enchantmentGlint(pr, header, euvCoord, glint);
+            baseAlbedo = srgbToLinear(min(linearToSrgb(baseAlbedo) + added, float3(1.0, 1.0, 1.0)));
+            glintLight = srgbToLinear(added) * glint.w;
+        }
         float3 albedo = material == MATERIAL_DIELECTRIC
                 ? lerp(float3(1.0, 1.0, 1.0), baseAlbedo, entityTexel.a) : baseAlbedo;
         Surface surface = evaluateMaterial(header, euvCoord, entityLod, albedo, n,
@@ -949,6 +929,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
         payload.flags |= PAYLOAD_DYNAMIC_ENTITY;
+        if (glinting) {
+            payload.iorTransmission = packRgb9e5(glintLight);
+            payload.flags |= PAYLOAD_GLINT;
+        }
         payloadSetDielectric(payload, material, entering);
         if (viewmodelGeom) {
             payload.flags |= PAYLOAD_VIEWMODEL;

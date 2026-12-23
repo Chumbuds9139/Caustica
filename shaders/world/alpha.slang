@@ -54,9 +54,7 @@ RayAnswer rayGoesOnTinted(float3 tint, bool water) {
 }
 
 static const float ALPHA_CUTOFF = 0.5;        // terrain (matches the cutout block models)
-// Entities: only discard near-fully-transparent texels. For enchantment glint this is exactly
-// vanilla's own discard (rendertype glint shaders drop texels below 0.1) — glint texels above it are
-// real, self-lit streak surfaces shaded by world.rchit's PRIM_GLINT branch.
+// Entities: only discard near-fully-transparent texels.
 static const float ENTITY_ALPHA_CUTOFF = 0.1;
 // Faint baseline extinction added to every translucent hit regardless of its color, so perfectly clear
 // glass/ice still dims a shadow ray a little instead of being fully invisible to it (real glass isn't a
@@ -68,7 +66,7 @@ static const float WATER_SHADOW_TINT = 0.5;
 // Camera rays start on the near plane; a ray starting this close to the camera (blocks) counts as one below.
 static const float ALPHA_DITHER_CAMERA_RADIUS = 0.25;
 
-// Alpha threshold of this pixel for one stochastic layer (a translucent entity, particle, rain or glint
+// Alpha threshold of this pixel for one stochastic layer (a translucent entity, particle or rain
 // triangle): the layer is kept where its coverage exceeds the threshold.
 //
 // Within each 4x4 block of pixels the thresholds are the 16 ranks of an ordered pattern, so every block shows
@@ -184,21 +182,8 @@ public RayAnswer atEntity(WorldPushConstants pc, RayCandidate hit) {
         materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(epr.materialId, pc.restirModePacked)];
         stochasticAlpha = (materialHeader.features & MATERIAL_FEATURE_STOCHASTIC_ALPHA) != 0u;
     }
-    // Enchantment glint (PRIM_GLINT): the whole streak pattern scrolls with time — vanilla's
-    // per-frame TextureMat. Sample the SAME scrolled UV world.rchit shades with (glintScrolledUv),
-    // so the coverage gate and the shading agree on the moving pattern; a static mask over a
-    // scrolling colour would freeze the streak shapes and kill the animation.
-    float2 sampleUv = uv;
-    if (instanceKind == ENTITY_BIT && (epr.flags & PRIM_GLINT) != 0u) {
-        WorldPush worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
-        float glintTime = worldPush.waterParams.w; // per-frame animation clock (same as portals)
-        sampleUv = glintScrolledUv(materialHeader, uv, glintTime);
-    }
-    float4 texel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(sampleUv, 0.0);
-    // aux0 stores a float coverage multiplier written by RtEntityCapture. For enchantment glint
-    // this is 1.0 — the glint is special-captured (PRIM_GLINT) and its coverage is derived below
-    // from the texel's BRIGHTNESS (26.x glint textures have no alpha channel; see the glint branch
-    // in the gate), so the armour/body shows through where the texture is dark.
+    float4 texel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(uv, 0.0);
+    // aux0 stores a float coverage multiplier written by RtEntityCapture.
     //
     // How a zero in this lane is read depends on the instance kind, because the two kinds disagree
     // about what a zero MEANS:
@@ -230,41 +215,7 @@ public RayAnswer atEntity(WorldPushConstants pc, RayCandidate hit) {
     if (!particleKind && epr.aux0 == 0u) {
         primCoverage = 1.0;
     }
-    bool glint = instanceKind == ENTITY_BIT && (epr.flags & PRIM_GLINT) != 0u;
-    if (glint) {
-        // 26.x glint textures carry NO alpha channel (the armour glint is a plain grayscale map,
-        // so texel.a is 1.0 everywhere and vanilla's "discard alpha < 0.1" never fires). The
-        // overlay look comes from the pipeline's additive blend (BlendFunction.GLINT = SRC_COLOR,
-        // ONE → dst + src^2): the pattern lives in the texture's BRIGHTNESS, not its alpha.
-        // Reproduce that as per-texel stochastic coverage — the texel's own brightness decides how
-        // often a ray shades the shimmer instead of falling through to the armour: dark texels
-        // stay mostly transparent, bright texels show the streak. (Packs that DO supply an alpha
-        // mask are handled too: alpha multiplies the brightness, so transparent texels stay
-        // transparent.)
-        //
-        // Vanilla additionally gates the glint to the ARMOUR SURFACE with an EQUAL depth test:
-        // the armour pass wrote depth only where the armour texture is opaque, so the glint never
-        // draws over the bare body/legs. Reproduce that here — the collector records the armour
-        // texture slot in aux1 (the armour layer's submission immediately precedes its glint):
-        // wherever that armour texture is transparent (alpha < 0.1, the same cutoff the armour
-        // cutout uses), discard the glint and let the ray fall through to the body beneath.
-        // `uv` is the unscrolled model UV, which is exactly the armour texture's UV (both passes
-        // render the same model geometry).
-        bool armourOpaque = true;
-        if (epr.aux1 != 0u) {
-            int armourSlot = asint(epr.aux1);
-            float4 armourTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(armourSlot, pc.debugViewPacked))].SampleLevel(uv, 0.0);
-            armourOpaque = armourTexel.a >= 0.1;
-        }
-        if (armourOpaque) {
-            float glintCoverage = clamp(texel.a * max(max(texel.r, texel.g), texel.b), 0.0, 1.0);
-            if (alphaDitherThreshold(pc, hit, pid) >= glintCoverage) {
-                return rayGoesOn();
-            }
-        } else {
-            return rayGoesOn();
-        }
-    } else if (weatherSheet) {
+    if (weatherSheet) {
         // Weather alpha is a blend weight, not a binary cutout. Always dither it even when a
         // resource pack's rain sprite did not advertise stochastic alpha: rejected samples see the
         // scene behind the streak, accepted samples get a tiny refractive droplet highlight in
