@@ -113,10 +113,7 @@ public class RtSettingsSubScreen extends OptionsSubScreen {
      */
     private Button resetToDefaultsButton() {
         Button button = Button.builder(Component.translatable("caustica.options.rt.resetToDefaults"), clicked -> {
-            for (CausticaConfig.RuntimeSetting<?> setting : this.resettable) {
-                setting.resetToDefault();
-            }
-            CausticaConfig.save();
+            RtSubScreens.resetToDefaults(this.resettable);
             // Reopen through the factory so every widget re-reads its restored default; the removal
             // caused by the screen swap also persists the file once more via removed().
             this.minecraft.gui.setScreen(this.factory.apply(this.rtParent));

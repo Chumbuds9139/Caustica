@@ -68,6 +68,7 @@ TOOLTIP_HELPER = re.compile(
 FORMAT = re.compile(r"%(?:(\d+)\$)?([A-Za-z%]|$)")
 SELECTOR_VALUES = {
     "rt.dofFocusMode": ("manual", "auto"),
+    "rt.glassFrames": ("connected", "hidden", "vanilla"),
     "rt.exposureMode": ("auto", "manual"),
     "rt.tonemapOperator": ("agx", "pbr_neutral", "aces", "filmic", "linear", "psychov"),
     "rt.bloomQuality": ("low", "medium", "high", "ultra"),
