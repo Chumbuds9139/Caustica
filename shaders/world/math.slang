@@ -93,6 +93,20 @@ public float fresnelDielectric(float cosI, float etaI, float etaT) {
     return 0.5 * (rs * rs + rp * rp);
 }
 
+// The share of the light meeting a face of water or glass that is thrown back; the rest goes through.
+//
+// Water is one face. Glass always has a second one behind it, and to decide by chance there again whether a ray comes
+// back put wrong pixels into every window: one in twenty of what is seen through it. So the way into glass reflects for
+// both faces (what a pane sends back, all the light going to and fro inside it counted), and the way out lets everything
+// through, unless it is too flat for the light to leave at all.
+public float dielectricReflectance(bool isWater, bool entering, float cosI, float etaI, float etaT) {
+    float face = fresnelDielectric(cosI, etaI, etaT);
+    if (isWater) {
+        return face;
+    }
+    return entering ? 2.0 * face / (1.0 + face) : (face < 1.0 ? 0.0 : 1.0);
+}
+
 // PCG hash RNG.
 public uint pcg(inout uint s) {
     s = s * 747796405u + 2891336453u;
