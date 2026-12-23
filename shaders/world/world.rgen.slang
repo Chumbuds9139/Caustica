@@ -426,6 +426,13 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // face we are on comes from the geometry (payloadDielectricEntering), so a stray or missing
         // face cannot desync the medium for the rest of the path.
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
+            // Whatever the eye looks through, it should see something behind it. The first two faces, one pane or
+            // the surface of a pool, count as bounces like any other hit; further ones do not, or three windows in
+            // a row and a stack of slime blocks were black.
+            if (bounce >= min(2, bounceCap()) && !path.scatteredRough && path.freeLayers < MAX_FREE_LAYERS) {
+                path.freeLayers = path.freeLayers + 1u;
+                bounce--;
+            }
             // A dielectric has no local shading term. At the path cap its continuation cannot be traced,
             // so avoid computing an unused Fresnel choice, medium update, and roulette step.
             if (bounce >= bounceCap()) {
