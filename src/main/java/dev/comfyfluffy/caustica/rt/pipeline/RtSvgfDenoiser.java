@@ -67,8 +67,8 @@ public final class RtSvgfDenoiser {
     private static final int REPROJECT_PUSH_BYTES = 5 * Integer.BYTES;
     /** À-trous push: int width, height, step; float phiLuminance, phiNormal, phiDepth; int extraSkySmooth. */
     private static final int ATROUS_PUSH_BYTES = 9 * Integer.BYTES;
-    private static final int REPROJECT_BINDINGS = 12;
-    private static final int ATROUS_BINDINGS = 6;
+    private static final int REPROJECT_BINDINGS = 13;
+    private static final int ATROUS_BINDINGS = 7;
 
     /**
      * Number of à-trous iterations. Each doubles the tap spacing, so the reach is
@@ -265,11 +265,11 @@ public final class RtSvgfDenoiser {
                           long currentView, long historyView, long momentsInView,
                           long histOutView, long momentsOutView, long filterOutView,
                           long motionView, long viewZView, long normalView,
-                          long prevViewZView, long prevNormalView, long albedoView,
+                          long prevViewZView, long prevNormalView, long albedoView, long ownLightView,
                           boolean reset, float maxFrames, float camForwardDelta) {
         long set = reproject.setImages(ctx, parity, new long[] {
                 currentView, historyView, momentsInView, histOutView, momentsOutView, filterOutView,
-                motionView, viewZView, normalView, prevViewZView, prevNormalView, albedoView,
+                motionView, viewZView, normalView, prevViewZView, prevNormalView, albedoView, ownLightView,
         });
         try (MemoryStack stack = MemoryStack.stackPush();
              RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "svgf reproject")) {
@@ -294,14 +294,14 @@ public final class RtSvgfDenoiser {
      */
     public void atrous(VkCommandBuffer cmd, int width, int height, int pass, int parity,
                        long colorInView, long colorOutView, long viewZView, long normalView,
-                       long momentsView, long albedoView,
+                       long momentsView, long albedoView, long ownLightView,
                        float phiLuminance, float phiNormal, float phiDepth,
                        int extraSkySmooth, boolean modulate, int debugMode) {
         // Each (iteration, parity) pair owns a descriptor set, so every dispatch reads exactly the
         // images it was recorded with and no set is rewritten under an in-flight frame (see Stage).
         int step = 1 << pass;
         long set = atrous.setImages(ctx, pass * PARITIES + parity,
-                new long[] {colorInView, colorOutView, viewZView, normalView, momentsView, albedoView});
+                new long[] {colorInView, colorOutView, viewZView, normalView, momentsView, albedoView, ownLightView});
         try (MemoryStack stack = MemoryStack.stackPush();
              RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "svgf a-trous step " + step)) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, atrous.pipeline);

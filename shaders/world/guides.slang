@@ -465,12 +465,11 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gNormal[pix] = float4(gv_normal, gv_rough);
     // The built-in denoiser takes this one guide out of the light it filters. Metal has all of its colour in the
     // reflections: without them it lost its texture there, and copper beside gold became a gradient.
-    bool svgf = viewZEnabled() && !nrdEnabled();
-    gAlbedo[pix] = float4(svgf ? gv_albedo + specAlbedo : gv_albedo, 1.0);
+    gAlbedo[pix] = float4(builtInDenoiser() ? gv_albedo + specAlbedo : gv_albedo, 1.0);
     // It also follows one movement only. In a clear mirror there is nothing to follow but the picture in it.
     bool onlyMirror = all(gv_albedo <= 0.0) && gv_spec.roughness <= MIRROR_ALPHA_MAX;
     gDepth[pix] = depth;
-    gMotion[pix] = storableMotion(svgf && onlyMirror ? specMotion : motion);
+    gMotion[pix] = storableMotion(builtInDenoiser() && onlyMirror ? specMotion : motion);
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
     gSpecMotion[pix] = storableMotion(specMotion);
 }

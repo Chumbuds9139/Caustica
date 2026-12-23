@@ -19,7 +19,8 @@ import world_common;
 [[vk::binding(8, 0)]] [format("rg16f")]   public RWTexture2D<float2> gSpecMotion; // reflection MVs for RR
 // Denoiser signals: gViewZ in Pass A (NRD's IN_VIEWZ, and the guide SVGF validates its reprojection
 // against, so it is written whenever EITHER denoiser is active), plus the YCoCg-packed per-lobe
-// radiance + normalized hit distance in Pass B (NRD only). Formats are NRD's contract (IN_VIEWZ =
+// radiance + normalized hit distance in Pass B (NRD only; the built-in denoiser gets something else in the first of
+// the two: the light that the surface in the pixel gives off itself). Formats are NRD's contract (IN_VIEWZ =
 // R16f+; IN_*_RADIANCE_HITDIST = RGBA16f with the REBLUR pack); the normal + roughness input is
 // gNormal itself (NRD is built with the RGBA16/SNORM normal encoding + LINEAR roughness, whose
 // unpack is exactly xyz + w — no repack needed).
@@ -106,6 +107,8 @@ public bool sssEnabled() { return worldFeature(worldPush, FEATURE_SSS); }
 public bool denoiserEnabled() { return worldFeature(worldPush, FEATURE_DENOISER); }
 public bool nrdEnabled() { return worldFeature(worldPush, FEATURE_NRD); }
 public bool viewZEnabled() { return worldFeature(worldPush, FEATURE_VIEWZ); }
+/** The renderer's own denoiser: shaders/display/svgf_reproject.comp and svgf_atrous.comp. */
+public bool builtInDenoiser() { return viewZEnabled() && !nrdEnabled(); }
 public bool restirEnabled() {
     // Use the explicit hot push uniform as the authoritative live toggle. The featureFlags copy remains
     // useful to diagnostics, but must not be able to leave the shading branch stuck on the RIS fallback.
