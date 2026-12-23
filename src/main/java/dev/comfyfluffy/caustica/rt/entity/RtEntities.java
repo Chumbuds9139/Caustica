@@ -346,6 +346,7 @@ public final class RtEntities {
         float[] prevVerts;                       // block-local verts at this build, for the per-vertex MV diff
         int staticFrames;                        // consecutive full captures that matched meshHash
         long lastEmitFrame = -1L;                // last frame this entry was emitted into the TLAS
+        long lastCapture;                        // frame of the last full capture
         long signature;                          // beSignature() at the last full capture
         BlockEntity owner;                       // the block entity of the last full capture
         int textureGeneration;                   // texture slot generation at the last full capture
@@ -1459,6 +1460,7 @@ public final class RtEntities {
             candidates.sort(BE_CANDIDATE_ORDER);
         }
         int firstBlockEntity = build.count;
+        beCaptureStart = System.nanoTime();
         boolean reuseEnabled = CausticaConfig.Rt.Entities.STATIC_REUSE.value();
         int textureGeneration = RtEntityTextures.INSTANCE.generation();
         for (BeCandidate candidate : candidates) {
@@ -1481,10 +1483,9 @@ public final class RtEntities {
      *
      * <p>Only types whose renderer reads nothing but the block state and a few animation values qualify
      * ({@link #beSignature}); the signature covers those values, so a chest lid, a bell or a skull's mouth
-     * starts moving on the same frame it would have without this. The entry must also have come out of
-     * {@value #STATIC_FRAMES_BEFORE_REUSE} identical captures in a row, have been emitted last frame, and
-     * reference texture slots that still describe the same textures. Like still entities, one frame in
-     * {@value #STATIC_REVALIDATE_FRAMES} captures it in full anyway.
+     * starts moving on the same frame it would have without this. The entry must also have been captured a
+     * second time with the same result, have been emitted last frame, and reference texture slots that still
+     * describe the same textures. One frame in {@value #BE_REVALIDATE_FRAMES} captures it in full anyway.
      */
     private boolean reuseStaticBe(RtContext ctx, FrameBuild build, BlockEntityRenderDispatcher beDispatcher,
                                   ClientLevel level, BeCandidate candidate, float partial, long now,
@@ -1492,12 +1493,12 @@ public final class RtEntities {
         BeEntry entry = beCache.get(candidate.posKey);
         BlockEntity be = candidate.be;
         if (entry == null || entry.accel == null || entry.owner != be
-                || entry.staticFrames < STATIC_FRAMES_BEFORE_REUSE
+                || entry.staticFrames < 1
                 || entry.lastEmitFrame != now - 1L || entry.textureGeneration != textureGeneration
                 || entry.signature == BE_NO_SIGNATURE) {
             return false;
         }
-        if (((now + (candidate.posKey ^ (candidate.posKey >>> 32))) % STATIC_REVALIDATE_FRAMES) == 0L) {
+        if (((now + (candidate.posKey ^ (candidate.posKey >>> 32))) % BE_REVALIDATE_FRAMES) == 0L) {
             return false;
         }
         if (be.isRemoved() || !be.hasLevel()) {
@@ -1604,9 +1605,29 @@ public final class RtEntities {
         return h ^ (h >>> 31);
     }
 
-    /** Re-mesh one block entity; rebuild its cached BLAS only if the mesh changed (budgeted); then emit it. */
+    /**
+     * Re-mesh one block entity; rebuild its cached BLAS only if the mesh changed (budgeted); then emit it.
+     *
+     * <p>Behind a portal, or where a base comes into view, hundreds of signs and chests are new at once, and the text
+     * of a sign takes long. So a new one is not even captured before it can be built, and once this frame's captures
+     * have taken {@value #BE_CAPTURE_NANOS} ns the rest shows what it showed last, though never for long.
+     */
     private void updateBlockEntity(RtContext ctx, FrameBuild build, BlockEntityRenderDispatcher beDispatcher,
                                    BlockEntity be, float partial, long now, int rbx, int rby, int rbz) {
+        long key = be.getBlockPos().asLong();
+        BeEntry entry = beCache.get(key);
+        boolean late = System.nanoTime() - beCaptureStart > BE_CAPTURE_NANOS;
+        if (entry == null) {
+            if (beBuildsThisFrame >= (late ? Math.min(BE_BUILDS_WHEN_LATE, beBuildsPerFrame()) : beBuildsPerFrame())) {
+                return;
+            }
+        } else if (late && entry.accel != null && entry.owner == be && entry.lastEmitFrame == now - 1L
+                && now - entry.lastCapture < BE_CAPTURED_EVERY) {
+            entry.lastSeen = now;
+            emitBe(ctx, build, entry, null, rbx, rby, rbz);
+            entry.lastEmitFrame = now;
+            return;
+        }
         capture.reset();
         try {
             // The flag must equal the renderer's shouldRenderOffScreen() or vanilla returns null. Vanilla
@@ -1632,10 +1653,9 @@ public final class RtEntities {
         if (capture.isEmpty()) {
             return;
         }
-        long key = be.getBlockPos().asLong();
-        BeEntry entry = beCache.get(key);
         if (entry != null) {
             entry.lastSeen = now;
+            entry.lastCapture = now;
         }
         sanitizePositions(capture.verts.elements(), capture.verts.size());
         long hash = meshHash();
@@ -1706,6 +1726,15 @@ public final class RtEntities {
         entry.lastEmitFrame = now;
     }
 
+    /** When this frame began to capture block entities, and how long it may before what can wait has to. */
+    private long beCaptureStart;
+    private static final long BE_CAPTURE_NANOS = 3_000_000L;
+    /** New ones that still get built in a frame whose time for captures is up. */
+    private static final int BE_BUILDS_WHEN_LATE = 4;
+    /** One that is there gets captured at least once in this many frames, however little time there is. */
+    private static final int BE_CAPTURED_EVERY = 8;
+    /** One whose signature says that nothing changed is captured in full on one frame in this many all the same. */
+    private static final int BE_REVALIDATE_FRAMES = 64;
     /** Consecutive changed captures after which a block entity is refit in place instead of rebuilt. */
     private static final int BE_ANIMATED_AFTER = 2;
     /** Consecutive unchanged captures after which an animated block entity is cached as static again. */
@@ -1799,6 +1828,7 @@ public final class RtEntities {
         beBuildsThisFrame++;
 
         BeEntry e = new BeEntry();
+        e.lastCapture = RtComposite.frameCounter();
         e.accel = pb.accel();
         e.backing = pb.backing();
         e.geometry = geometry;
