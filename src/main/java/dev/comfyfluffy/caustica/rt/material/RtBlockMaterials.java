@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntBinaryOperator;
 
 /** Compiles block and entity LabPBR inputs into canonical pages with explicit semantic mip chains. */
 public final class RtBlockMaterials {
@@ -91,6 +92,8 @@ public final class RtBlockMaterials {
         RtMaterialDesc.EmissionSummary emissionSummary = RtMaterialDesc.EmissionSummary.NONE;
         RtEmissionGrid emissionGrid;
         float emissionReference = 1.0f;
+        /** The sprite that vanilla draws over this one, {@code <name>_overlay}, or null. */
+        TextureAtlasSprite overlay;
 
         Candidate(TextureAtlasSprite sprite, Identifier name, Identifier albedoLocation, int features,
                   Identifier specLocation, Identifier normalLocation, int width, int height) {
@@ -157,6 +160,10 @@ public final class RtBlockMaterials {
         int normalCount = 0;
         int heuristicCount = 0;
         int largest = 1 + 2 * GUTTER;
+        Map<Identifier, TextureAtlasSprite> byName = new HashMap<>();
+        for (TextureAtlasSprite sprite : sprites) {
+            if (sprite != null) byName.put(sprite.contents().name(), sprite);
+        }
         for (TextureAtlasSprite sprite : sprites) {
             if (sprite == null) continue;
             Identifier name = sprite.contents().name();
@@ -191,6 +198,7 @@ public final class RtBlockMaterials {
                 largest = Math.max(largest, Math.max(width, height) + 2 * GUTTER);
                 Candidate candidate = new Candidate(sprite, name, null, features, spec, normal, width, height);
                 candidate.emissionReference = emissionSemantics.reference(sprite);
+                candidate.overlay = byName.get(name.withSuffix("_overlay"));
                 authored.add(candidate);
             }
         }
@@ -494,6 +502,16 @@ public final class RtBlockMaterials {
                     }
                 }
             }
+            NativeImage overlay = normal != null && candidate.overlay != null
+                    ? ((SpriteContentsAccessor) candidate.overlay.contents()).caustica$originalImage() : null;
+            if (overlay != null) {
+                boolean[] hidden = hiddenBy((x, y) -> ARGB.alpha(overlay.getPixel(x, y)),
+                        candidate.overlay.contents().width(), candidate.overlay.contents().height(), width, height);
+                if (hidden != null) {
+                    candidate.features |= RtMaterialRegistry.FEATURE_UNDER_OVERLAY;
+                    showEarthBehind(hidden, surface0, normalAo, surface1);
+                }
+            }
             RtMaterialDesc.EmissionSummary emissionSummary = RtMaterialDesc.EmissionSummary.NONE;
             RtEmissionGrid grid = null;
             if (spec != null && !glows(candidate) && anyGlow(spec)) {
@@ -530,6 +548,35 @@ public final class RtBlockMaterials {
             if (spec != null) spec.close();
             if (normal != null) normal.close();
             if (resourceAlbedo != null) resourceAlbedo.close();
+        }
+    }
+
+    /**
+     * Which texels of a sprite lie behind its overlay, as the upper ones of a grass block's side do behind the grass
+     * that hangs over it. Null when none do, or some of the lower half: that half stands in for the hidden texels.
+     */
+    static boolean[] hiddenBy(IntBinaryOperator overlayAlpha, int overlayWidth, int overlayHeight, int width, int height) {
+        boolean[] hidden = new boolean[width * height];
+        boolean any = false;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (overlayAlpha.applyAsInt(x * overlayWidth / width, y * overlayHeight / height) < 128) continue;
+                if (y >= height / 2) return null;
+                hidden[y * width + x] = any = true;
+            }
+        }
+        return any ? hidden : null;
+    }
+
+    /** Hidden texels take the maps of the texel half a sprite below, and a mark in surface1.a (parallaxBehindOverlay). */
+    static void showEarthBehind(boolean[] hidden, float[] surface0, float[] normalAo, float[] surface1) {
+        int half = hidden.length / 2 * 4;
+        for (int i = 0; i < half; i += 4) {
+            if (!hidden[i / 4]) continue;
+            System.arraycopy(surface0, i + half, surface0, i, 4);
+            System.arraycopy(normalAo, i + half, normalAo, i, 4);
+            System.arraycopy(surface1, i + half, surface1, i, 3);
+            surface1[i + 3] = 1.0f;
         }
     }
 

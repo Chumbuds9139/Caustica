@@ -95,6 +95,11 @@ final class RtTerrainMesher {
     static final int TERRAIN_PRIM_LIGHT_PASSES = 256;
     /** Seen from its front only, as a rasterizer would: see {@link RtInsideOutBoxes}. */
     static final int TERRAIN_PRIM_ONE_SIDED = 512;
+    /** Past this border of the picture comes the same block: {@code parallaxTexel} in {@code surface.slang}. */
+    static final int TERRAIN_PRIM_GOES_ON_LEFT = 1024;
+    static final int TERRAIN_PRIM_GOES_ON_UP = 2048;
+    static final int TERRAIN_PRIM_GOES_ON_RIGHT = 4096;
+    static final int TERRAIN_PRIM_GOES_ON_DOWN = 8192;
 
     /** Whether some rays go through this triangle even where its texture is opaque, by its TerrainPrim flags. */
     static boolean someRaysPass(float[] prim, int triangle) {
@@ -808,6 +813,22 @@ final class RtTerrainMesher {
             pendingCount = 0;
         }
 
+        /** At which borders of its picture a face with relief meets the same block (TERRAIN_PRIM_GOES_ON_*). */
+        private int goesOn(PendingQuad q) {
+            if ((materials.material(q.materialId).features() & RtMaterialRegistry.FEATURE_NORMAL) == 0) {
+                return 0;
+            }
+            RtPictureAxes axes = RtPictureAxes.of(q);
+            return axes == null ? 0 : (sameNext(axes.right().getOpposite()) ? TERRAIN_PRIM_GOES_ON_LEFT : 0)
+                    | (sameNext(axes.down().getOpposite()) ? TERRAIN_PRIM_GOES_ON_UP : 0)
+                    | (sameNext(axes.right()) ? TERRAIN_PRIM_GOES_ON_RIGHT : 0)
+                    | (sameNext(axes.down()) ? TERRAIN_PRIM_GOES_ON_DOWN : 0);
+        }
+
+        private boolean sameNext(Direction direction) {
+            return view.getBlockState(cullPos.setWithOffset(pos, direction)) == state;
+        }
+
         /** Emit one resolved quad into its section bucket (2 triangles, corner UVs, per-prim records). */
         private void emit(PendingQuad q) {
             // Recess translucent (glass / ice) faces slightly into their own block. Vanilla culls a glass
@@ -838,6 +859,7 @@ final class RtTerrainMesher {
             addTriUv(g, q.uv[0], q.uv[1], q.uv[2]);
             addTriUv(g, q.uv[0], q.uv[2], q.uv[3]);
             FloatArrayList prim = g.prim;
+            int goesOn = g == cur.opaque ? goesOn(q) : 0;
             for (int t = 0; t < 2; t++) {
                 prim.add(q.nx);
                 prim.add(q.ny);
@@ -850,8 +872,8 @@ final class RtTerrainMesher {
                 prim.add(q.tb);
                 prim.add(0f);
                 prim.add(Float.intBitsToFloat(q.materialId)); // TerrainPrim.materialId uint bits
-                int flags = q.kind == PORTAL_NETHER ? TERRAIN_PRIM_PORTAL_NETHER
-                        : q.kind == PORTAL_END ? TERRAIN_PRIM_PORTAL_END : 0;
+                int flags = goesOn | (q.kind == PORTAL_NETHER ? TERRAIN_PRIM_PORTAL_NETHER
+                        : q.kind == PORTAL_END ? TERRAIN_PRIM_PORTAL_END : 0);
                 if (q.rainExposed) {
                     flags |= TERRAIN_PRIM_RAIN_EXPOSED;
                 }

@@ -47,6 +47,8 @@ public final class RtMaterialRegistry {
     /** The resource pack's own maps say what of the block or the mob glows. */
     public static final int FEATURE_SPEC_EMISSION = 8;
     public static final int FEATURE_STOCHASTIC_ALPHA = 16;
+    /** An overlay covers part of the sprite: {@link RtBlockMaterials#hiddenBy}. */
+    public static final int FEATURE_UNDER_OVERLAY = 32;
     // HDR radiance baseline of a full (level-15-equivalent) emitter, modulated by albedo. Baked into
     // every emissive RtMaterialDesc.emissionStrength at compile time (compileDesc/compileEntityDesc),
     // times any resource-pack emission.strength multiplier; runtime global scales live in WorldPush
@@ -161,7 +163,8 @@ public final class RtMaterialRegistry {
         for (TextureAtlasSprite sprite : sprites) {
             RtBlockMaterials.Entry entry = entriesBySprite.get(sprite);
             int baseFeatures = entry.features()
-                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION | FEATURE_SPEC_EMISSION);
+                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION | FEATURE_SPEC_EMISSION
+                    | FEATURE_UNDER_OVERLAY);
             SpriteStats stats = spriteStats.getOrDefault(sprite, SpriteStats.NEUTRAL);
 
             // The first sprite-wide (block == null) rule owns this sprite for every state, so its variants

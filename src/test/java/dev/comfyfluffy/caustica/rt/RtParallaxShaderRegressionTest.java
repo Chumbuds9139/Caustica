@@ -59,10 +59,26 @@ final class RtParallaxShaderRegressionTest {
         assertTrue(sampler.contains("+ 0.5) / grid"), "columns must be sampled at their texel centre");
         assertFalse(sampler.contains("pomSmoothingEnabled"),
                 "the height field is texel-exact by construction; the smoothing toggle must not reach it");
-        assertTrue(sampler.contains("floor(float2(cell) / grid) * grid"),
-                "out-of-range cells must wrap inside the sprite, never into a neighbouring atlas sprite");
+        String texel = slice(source, "int2 parallaxTexel(", "\n}\n");
+        assertTrue(texel.contains("return clamp(texel, int2(0, 0), grid - int2(1, 1));"),
+                "out-of-range cells must lead back into the sprite, never into a neighbouring atlas sprite");
+        String trace = slice(source, "ParallaxHit parallaxTrace(", "\n}\n");
+        assertInOrder(trace, "texel = parallaxTexel(cell, int2(grid), primFlags);",
+                "parallaxColumnHeight(header, texel, grid, mip)");
+        assertInOrder(trace, "clamp(texelPos + dirTexels * hitDepth - float2(cell), float2(0.01, 0.01), float2(0.99, 0.99))",
+                "float2 hitLocalUv = (float2(texel) + within) / grid;");
         assertFalse(source.contains("samplePageHeight("),
                 "the old bilinear height sampler is gone; parallaxColumnHeight is the only height reader");
+    }
+
+    /** Started again at every border, the earth of a grass block ended in a line of the green of its upper edge. */
+    @Test
+    void thePictureGoesOnOnlyWhereTheSameBlockDoes() throws IOException {
+        String texel = slice(Files.readString(SURFACE), "int2 parallaxTexel(", "\n}\n");
+        assertInOrder(texel, "tile.x < 0 ? TERRAIN_PRIM_GOES_ON_LEFT : TERRAIN_PRIM_GOES_ON_RIGHT",
+                "tile.y < 0 ? TERRAIN_PRIM_GOES_ON_UP : TERRAIN_PRIM_GOES_ON_DOWN",
+                "(primFlags & aside) == 0u) texel.x = grid.x - 1 - texel.x;",
+                "(primFlags & along) == 0u) texel.y = grid.y - 1 - texel.y;");
     }
 
     @Test
@@ -70,18 +86,18 @@ final class RtParallaxShaderRegressionTest {
         String source = Files.readString(SURFACE);
 
         assertTrue(source.contains("terrainParallax = parallaxTrace(pc, hit, materialHeader, uv, blockScale, n, tp0, tp1, tp2,\n"
-                        + "                uv0, uv1, uv2, vdir, true);"),
-                "block sprites tile, so the walk wraps and the relief runs into the block border");
+                        + "                uv0, uv1, uv2, vdir, true, pr.flags);"),
+                "on blocks the walk goes on, so the relief runs into the block border");
         assertTrue(Files.readString(WORLD_RCHIT).contains(
                 "entityParallax = parallaxTrace(pc, hit, header, euvCoord, entityScale, n, ep0, ep1, ep2,\n"
-                        + "                    euv[e0], euv[e1], euv[e2], vdir, false);"),
+                        + "                    euv[e0], euv[e1], euv[e2], vdir, false, 0u);"),
                 "entity textures are model atlases: the walk must stop rather than tile across islands");
 
         // The inward pinch at block borders was the old unconditional edge fade. Only the non-tiling
         // (entity) path may still fade, because only it has to stop at the sprite.
         String trace = slice(source, "ParallaxHit parallaxTrace(", "\n}\n");
         String edgeFade = slice(trace, "float edgeFade = 1.0;", "float reliefDepth");
-        assertTrue(edgeFade.contains("if (!repeat)"), "tiling sprites must not fade the relief at the border");
+        assertTrue(edgeFade.contains("if (!repeat)"), "block sprites must not fade the relief at the border");
     }
 
     @Test

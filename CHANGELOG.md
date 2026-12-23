@@ -82,6 +82,10 @@
 - **New terrain asks the driver for less.** Every 16x16x16 section with plants or torches took several small pieces of memory
   from the graphics driver and gave them back a moment later, hundreds of them at a chunk border, and the picture had to wait
   whenever it needed the driver too. Those pieces are now cut from memory that stays.
+- **No green line at the foot of grass blocks.** With a PBR pack, the relief at the lower border of a block went on with the
+  upper border of the same texture. On the side of a grass block that is its green edge: a thin green line above whatever
+  comes below, and bright green specks beside the hanging grass. The relief now goes on into the next block only where that
+  is the same one.
 - **No white dots beside torches while you walk.** The spot of wall right behind a torch is so bright that the few rays which
   found it on their way through the room showed as white dots. Its light now reaches the room evenly, and dark corners of
   rooms lit by lamps are less grainy too.
