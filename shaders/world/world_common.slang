@@ -667,6 +667,12 @@ public static const uint TERRAIN_PRIM_LIGHT_PASSES = 256u;
 // Bit 9: seen from its front only, as a rasterizer that hides the backs of faces draws it. Vanilla's glow around
 // the head of a lit redstone torch is a box turned inside out. Cutout bucket only, like bit 8.
 public static const uint TERRAIN_PRIM_ONE_SIDED = 512u;
+// Bits 10..13, on faces with relief: past this border of the picture (left is towards smaller u, up towards smaller v)
+// comes the same block, so the same picture goes on there. See parallaxTexel.
+public static const uint TERRAIN_PRIM_GOES_ON_LEFT = 1024u;
+public static const uint TERRAIN_PRIM_GOES_ON_UP = 2048u;
+public static const uint TERRAIN_PRIM_GOES_ON_RIGHT = 4096u;
+public static const uint TERRAIN_PRIM_GOES_ON_DOWN = 8192u;
 // Prim.flags (entity prims): a vanilla rain/snow sheet captured by RtWeatherCapture, or one of
 // vanilla's little rain-impact/splash billboards. Shares the flags lane the portal tags use on terrain —
 // particles never carry portal tags, so the bit is unambiguous. It selects the weather COVERAGE rules:
@@ -925,6 +931,8 @@ public static const uint MATERIAL_FEATURE_NORMAL = 2u;
 public static const uint MATERIAL_FEATURE_HEURISTIC_EMISSION = 4u;
 public static const uint MATERIAL_FEATURE_SPEC_EMISSION = 8u; // the pack's own maps say what of it glows
 public static const uint MATERIAL_FEATURE_STOCHASTIC_ALPHA = 16u;
+// Another sprite, an overlay, covers part of this one; surface1.a marks these texels. See parallaxBehindOverlay.
+public static const uint MATERIAL_FEATURE_UNDER_OVERLAY = 32u;
 // Final HDR emission strength baseline (EMISSIVE_STRENGTH * any JSON override multiplier), baked in
 // Java at material-compile time (RtMaterialRegistry) and packed here as a 16-bit fraction of the max.
 // Runtime global scales are separate WorldPush values so players can tune block and dynamic lights live.

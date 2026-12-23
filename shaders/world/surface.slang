@@ -255,12 +255,36 @@ public ParallaxHit parallaxFlat(float2 atlasUv, float3 geometricNormal) {
 
 // Height of one column. The columns ARE texels, so this always samples the texel centre of a whole mip
 // level: a bilinear tap between two texels would round the box corners back off and reintroduce exactly
-// the smeared, sideless relief the grid walk exists to remove. Out-of-range cells wrap into the sprite
-// so the caller can walk past the sprite border without ever addressing a neighbouring atlas sprite.
-float parallaxColumnHeight(MaterialHeader header, int2 cell, float2 grid, float mip) {
-    float2 wrapped = float2(cell) - floor(float2(cell) / grid) * grid;
-    float2 pageUv = header.materialUv.xy + ((wrapped + 0.5) / grid) * header.materialUv.zw;
+// the smeared, sideless relief the grid walk exists to remove.
+float parallaxColumnHeight(MaterialHeader header, int2 texel, float2 grid, float mip) {
+    float2 pageUv = header.materialUv.xy + ((float2(texel) + 0.5) / grid) * header.materialUv.zw;
     return materialNormalAoTex[NonUniformResourceIndex(header.texturePage)].SampleLevel(pageUv, mip).a;
+}
+
+// The texel of the sprite that stands at `cell` of the endless grid the walk crosses. Never one of a neighbouring
+// atlas sprite. Past a border the next block goes on, and if it is the same block (TERRAIN_PRIM_GOES_ON_*) so does the
+// picture, from its other border. If it is not, this one comes back the way it went: started again there, the earth of
+// a grass block ended in a line of the green of its upper edge.
+int2 parallaxTexel(int2 cell, int2 grid, uint primFlags) {
+    int2 tile = int2(floor(float2(cell) / float2(grid)));
+    int2 texel = cell - tile * grid;
+    uint aside = tile.x < 0 ? TERRAIN_PRIM_GOES_ON_LEFT : TERRAIN_PRIM_GOES_ON_RIGHT;
+    uint along = tile.y < 0 ? TERRAIN_PRIM_GOES_ON_UP : TERRAIN_PRIM_GOES_ON_DOWN;
+    if ((tile.x & 1) != 0 && (primFlags & aside) == 0u) texel.x = grid.x - 1 - texel.x;
+    if ((tile.y & 1) != 0 && (primFlags & along) == 0u) texel.y = grid.y - 1 - texel.y;
+    return clamp(texel, int2(0, 0), grid - int2(1, 1));
+}
+
+// The grass that hangs over the side of a grass block is a picture of its own in front of this one, which has it
+// painted on as well, in a green that vanilla never shows. A ray that comes to such a texel has gone in below the
+// hanging grass: there is earth, of which the lower half of the sprite is full.
+int2 parallaxBehindOverlay(MaterialHeader header, int2 texel, int2 grid, float mip) {
+    if ((header.features & MATERIAL_FEATURE_UNDER_OVERLAY) == 0u) {
+        return texel;
+    }
+    float2 pageUv = header.materialUv.xy + ((float2(texel) + 0.5) / float2(grid)) * header.materialUv.zw;
+    float hidden = materialSurface1Tex[NonUniformResourceIndex(header.texturePage)].SampleLevel(pageUv, mip).a;
+    return hidden > 0.5 ? int2(texel.x, min(texel.y + grid.y / 2, grid.y - 1)) : texel;
 }
 
 // Column grid of one sprite at a whole mip level: one cell per height texel.
@@ -274,14 +298,14 @@ float2 parallaxGrid(MaterialHeader header, float mip) {
 // Trace the height field for one hit. The configured camera distance keeps full relief through 80% of
 // its range, then fades continuously so the cutoff cannot visibly pop.
 //
-// `repeat` says whether the sprite may tile. Block sprites do — a stone face is the same sprite the
-// next block over shows — so the walk simply continues into the wrapped texel and the relief runs
-// uninterrupted into the block border. That is what removes the old inward "suction" at block edges:
-// the previous code faded the displacement to zero over the last texels of the sprite, which squeezed
-// the whole border band toward the middle of the face. Entity textures are model atlases whose islands
+// `repeat` says whether the walk may go on past the border of the sprite. On blocks it does (parallaxTexel; `primFlags`
+// are the terrain triangle's), so the relief runs uninterrupted into the block border. That is what removes the old
+// inward "suction" at block edges: the previous code faded the displacement to zero over the last texels of the sprite,
+// which squeezed the whole border band toward the middle of the face. Entity textures are model atlases whose islands
 // must not bleed into each other, so they keep the narrow border fade and stop at the sprite instead.
 public ParallaxHit parallaxTrace(WorldPushConstants pc, RayCandidate hit, MaterialHeader header, float2 atlasUv, float texelScale,
-        float3 geometricNormal, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2, float3 vdir, bool repeat) {
+        float3 geometricNormal, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2, float3 vdir, bool repeat,
+        uint primFlags) {
     ParallaxHit flatHit = parallaxFlat(atlasUv, geometricNormal);
     if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u || texelScale >= PARALLAX_FLAT_TEXEL_SCALE) {
         return flatHit;
@@ -312,8 +336,8 @@ public ParallaxHit parallaxTrace(WorldPushConstants pc, RayCandidate hit, Materi
     float distanceFade = 1.0 - smoothstep(maxDistance * 0.8, maxDistance, cameraDistance);
     // Only suppress the singular near-horizontal case; a wider fade would override the distance slider.
     float grazingFade = smoothstep(0.002, 0.006, rawNoV);
-    // Tiling sprites need no border fade at all — the walk wraps. Non-tiling (entity) sprites still get
-    // one, because for them the walk has to stop at the border and a hard stop would pop.
+    // Block sprites need no border fade at all: the walk goes on. Entity sprites still get one, because for them the
+    // walk has to stop at the border and a hard stop would pop.
     float edgeFade = 1.0;
     if (!repeat) {
         float edgeDistance = min(min(localUv.x, 1.0 - localUv.x), min(localUv.y, 1.0 - localUv.y));
@@ -346,6 +370,8 @@ public ParallaxHit parallaxTrace(WorldPushConstants pc, RayCandidate hit, Materi
     float2 texelPos = localUv * grid;
     float2 dirTexels = fullDelta * grid;   // texels travelled per unit of relief depth
     int2 cell = clamp(int2(floor(texelPos)), int2(0, 0), int2(grid) - int2(1, 1));
+    int2 firstCell = cell;
+    int2 texel = cell;
     int2 stepDir = int2(dirTexels.x >= 0.0 ? 1 : -1, dirTexels.y >= 0.0 ? 1 : -1);
     float2 tDelta = float2(abs(dirTexels.x) > 1.0e-8 ? 1.0 / abs(dirTexels.x) : 1.0e30,
                            abs(dirTexels.y) > 1.0e-8 ? 1.0 / abs(dirTexels.y) : 1.0e30);
@@ -364,7 +390,8 @@ public ParallaxHit parallaxTrace(WorldPushConstants pc, RayCandidate hit, Materi
     for (int crossing = 0; crossing < maxCrossings; ++crossing) {
         // A column occupies [top, 1] in depth; top == 0 is a texel flush with the face, top == 1 an
         // empty cell that only the base plane closes.
-        float top = 1.0 - parallaxColumnHeight(header, cell, grid, mip);
+        texel = parallaxTexel(cell, int2(grid), primFlags);
+        float top = 1.0 - parallaxColumnHeight(header, texel, grid, mip);
         float exitDepth = min(min(tMax.x, tMax.y), 1.0);
         if (exitDepth >= top) {
             // The ray reaches this column's height before leaving the cell, so this is the hit. If it
@@ -398,21 +425,22 @@ public ParallaxHit parallaxTrace(WorldPushConstants pc, RayCandidate hit, Materi
         // Crossing budget spent (very grazing view, very deep relief, or a high-resolution pack): stop
         // the ray where it stands instead of snapping back to the flat face, which would pop.
         hitDepth = enterDepth;
+        texel = parallaxTexel(cell, int2(grid), primFlags);
+    }
+    if (any(cell != firstCell)) {
+        texel = parallaxBehindOverlay(header, texel, int2(grid), mip);
     }
 
-    float2 hitTexelPos = texelPos + dirTexels * hitDepth;
-    if (wallAxis >= 0) {
-        // A wall belongs to the column it closes, so shade it with that column's own texel: sampling
-        // exactly on the boundary would blend in the neighbour the ray just left.
-        if (wallAxis == 0) {
-            hitTexelPos.x = float(cell.x) + 0.5;
-        } else {
-            hitTexelPos.y = float(cell.y) + 0.5;
-        }
+    // Where in the texel. Not on its rim: the last texel's is the first of the next atlas sprite.
+    float2 within = clamp(texelPos + dirTexels * hitDepth - float2(cell), float2(0.01, 0.01), float2(0.99, 0.99));
+    // A wall belongs to the column it closes, so shade it with that column's own texel: sampling
+    // exactly on the boundary would blend in the neighbour the ray just left.
+    if (wallAxis == 0) {
+        within.x = 0.5;
+    } else if (wallAxis == 1) {
+        within.y = 0.5;
     }
-    float2 hitLocalUv = hitTexelPos / grid;
-    hitLocalUv = repeat ? hitLocalUv - floor(hitLocalUv)
-                        : clamp(hitLocalUv, float2(0.0, 0.0), float2(1.0, 1.0));
+    float2 hitLocalUv = (float2(texel) + within) / grid;
 
     ParallaxHit found;
     found.uv = header.albedoUv.xy + hitLocalUv / header.albedoUv.zw;
@@ -776,14 +804,14 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
 
     // Parallax Occlusion Mapping: restrict relief to the opaque geometry bucket so leaves, plants,
     // grass overlays and translucent blocks cannot shade a different texel than the one that
-    // established their any-hit coverage. Block sprites tile, so the height walk may wrap.
+    // established their any-hit coverage. The height walk goes on past the border of the face.
     ParallaxHit terrainParallax = parallaxFlat(uv, n);
     // Relief is a view-dependent texel shift: it is visible where the camera or a mirror looks at the
     // surface, and nowhere in the cosine-weighted, denoised average a diffuse bounce feeds into. Marching
     // the height field there was a large share of the indirect pass for no visible difference.
     if (cameraOrMirrorRay && hit.geometry == BUCKET_SOLID && materialHeader.model == MATERIAL_OPAQUE) {
         terrainParallax = parallaxTrace(pc, hit, materialHeader, uv, blockScale, n, tp0, tp1, tp2,
-                uv0, uv1, uv2, vdir, true);
+                uv0, uv1, uv2, vdir, true, pr.flags);
         uv = terrainParallax.uv;
     }
 

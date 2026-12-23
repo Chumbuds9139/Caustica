@@ -297,7 +297,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         ParallaxHit entityParallax = parallaxFlat(euvCoord, n);
         if (GeometryIndex() == 0u && material == MATERIAL_OPAQUE) {
             entityParallax = parallaxTrace(pc, hit, header, euvCoord, entityScale, n, ep0, ep1, ep2,
-                    euv[e0], euv[e1], euv[e2], vdir, false);
+                    euv[e0], euv[e1], euv[e2], vdir, false, 0u);
             euvCoord = entityParallax.uv;
         }
         float4 entityTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(euvCoord, entityLod);
