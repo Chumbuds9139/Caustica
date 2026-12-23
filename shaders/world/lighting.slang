@@ -665,7 +665,9 @@ public void restirStore(Reservoir r, uint pixelIndex, float3 surfacePos, float3 
     DevicePtr<PackedRestirReservoir>(pc.restirCurrentAddr)[pixelIndex] = record;
 }
 
+// `previousPixel` showed this surface a frame ago, if `hasPreviousPixel`.
 public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dimensions,
+                       bool hasPreviousPixel, int2 previousPixel,
                        float3 hitPos, float3 motionPrev, float3 n, float3 v, float3 rd,
                        float3 diffAlb, float3 F0, float rough, bool twoSided, float sss,
                        inout uint seed) {
@@ -686,8 +688,6 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
         result.phat = 0.0;
     }
 
-    int2 previousPixel;
-    bool hasPreviousPixel = restirPreviousPixel(hitPos, motionPrev, dimensions, previousPixel);
     if (hasPreviousPixel) {
         ConstPtr<PackedRestirReservoir> history =
                 ConstPtr<PackedRestirReservoir>(pc.restirPreviousAddr);

@@ -24,19 +24,36 @@ public struct PathSegment {
     public float rayConeSpread;
     public uint seed;
     public int bounce;          // interfaces already consumed, so RR start and the bounce cap stay global
+    public uint freeLayers;     // and those consumed that do not count as bounces (PathFlags.freeLayers)
     public bool showCelestial;
     // Fresnel probability of the camera-to-first-interface prefix. Pass A's throughput already contains
     // water transmittance, which can underflow on long grazing rays; keeping the branch weight in its own
     // lane lets Pass B restore the missing prefix in-scatter without dividing by a clamped transmittance.
     public float prefixScatterWeight;
-    public uint cameraHit;      // CAMERA_HIT_*: what pass A already found along this segment
+    public uint found;          // FOUND_*: what pass A already found along this segment
+    public bool mirrored;       // the eye sees what comes in a mirror of glass or water, and not straight through it
+
+    // One more face of glass is passed on the way. It counts as it does in pass B (see tracePath). False where pass B
+    // ends the path.
+    [mutating] public bool passFace(int bounceCap) {
+        if (bounce >= min(2, bounceCap) && freeLayers < MAX_FREE_LAYERS) {
+            freeLayers++;
+            return true;
+        }
+        if (bounce >= bounceCap) {
+            return false;
+        }
+        bounce++;
+        return true;
+    }
 };
 
-// Pass A traces the camera ray first, and what it found is what pass B's first step needs, so the ray is not
-// traced again. A surface is handed over whole (storeCameraSurface); for the sky pass B only runs the miss shader.
-public static const uint CAMERA_HIT_NONE = 0u; // not a camera ray
-public static const uint CAMERA_HIT_SKY = 1u;
-public static const uint CAMERA_HIT_SURFACE = 2u;
+// Pass A traces the camera ray first, and the ways through the glass and off it for its guides. What it found there is
+// what pass B's first step needs, so none of these rays is traced again. A surface is handed over whole
+// (storeSurface); for the sky pass B only runs the miss shader.
+public static const uint FOUND_NOTHING = 0u; // pass B has to look for itself
+public static const uint FOUND_SKY = 1u;
+public static const uint FOUND_SURFACE = 2u;
 
 public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, MediumStack medium,
                             float rayConeWidth, float rayConeSpread, uint seed,
@@ -50,24 +67,27 @@ public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, Medi
     s.rayConeSpread = rayConeSpread;
     s.seed = seed;
     s.bounce = bounce;
+    s.freeLayers = 0u;
     s.showCelestial = showCelestial;
     s.prefixScatterWeight = 0.0;
-    s.cameraHit = CAMERA_HIT_NONE;
+    s.found = FOUND_NOTHING;
+    s.mirrored = false;
     return s;
 }
-// field is a uint, so Std430DataLayout gives this an exact 48-byte stride.
+// field is a uint, so Std430DataLayout gives this an exact 48-byte stride. The direction is kept exactly, because a
+// surface pass A found lies on the ray it traced, and not beside it.
 public struct PackedPathSegment {
     public float3 ro;
-    public uint rd;
     public uint throughput;
+    public float2 rd;
     public PackedMediumStack medium;
     public uint rayCone;
     public uint seed;
     public uint pathFlags;
-    public uint nextRecord;
 };
 
-public static const uint PATH_NO_NEXT = 0xffffffffu;
+// In a pixel's first record: it has a second part.
+static const uint SEGMENT_SPLIT = 16u;
 
 public float2 octEncode(float3 direction) {
     float3 n = direction / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1.0e-20);
@@ -86,73 +106,83 @@ public float3 octDecode(float2 encoded) {
     return normalize(n);
 }
 
-public uint packUnorm16x2(float2 v) {
-    uint2 q = uint2(round(clamp(v, 0.0, 1.0) * 65535.0));
-    return q.x | (q.y << 16u);
-}
-
-public float2 unpackUnorm16x2(uint p) {
-    return float2(p & 0xffffu, p >> 16u) / 65535.0;
-}
-
-public PackedPathSegment packPathSegment(PathSegment seg, uint nextRecord) {
+PackedPathSegment packPathSegment(PathSegment seg, bool split) {
     PackedPathSegment p;
     p.ro = seg.ro;
-    p.rd = packUnorm16x2(octEncode(seg.rd));
+    p.rd = octEncode(seg.rd);
     p.throughput = packRgb9e5(seg.throughput);
     p.medium = packMediumStack(seg.medium);
     p.rayCone = packHalf2(float2(seg.rayConeWidth, seg.rayConeSpread));
     p.seed = seg.seed;
     p.pathFlags = (uint(seg.bounce) & 15u)
+            | (split ? SEGMENT_SPLIT : 0u)
             | (seg.showCelestial ? 1u << 8u : 0u)
-            | (seg.cameraHit << 9u)
+            | (seg.found << 9u)
             // Bits 11..26 carry the 16-bit UNORM prefix-scatter Fresnel weight.
-            | ((uint(round(saturate(seg.prefixScatterWeight) * 65535.0)) & 0xffffu) << 11u);
-    p.nextRecord = nextRecord;
+            | ((uint(round(saturate(seg.prefixScatterWeight) * 65535.0)) & 0xffffu) << 11u)
+            | (seg.mirrored ? 1u << 27u : 0u)
+            | (seg.freeLayers << 28u);
     return p;
 }
 
-public PathSegment unpackPathSegment(PackedPathSegment p) {
+PathSegment unpackPathSegment(PackedPathSegment p) {
     float2 cone = unpackHalf2(p.rayCone);
-    PathSegment seg = makePathSegment(p.ro, octDecode(unpackUnorm16x2(p.rd)),
+    PathSegment seg = makePathSegment(p.ro, octDecode(p.rd),
             unpackRgb9e5(p.throughput), unpackMediumStack(p.medium), cone.x, cone.y, p.seed,
             int(p.pathFlags & 15u), (p.pathFlags & (1u << 8u)) != 0u);
     seg.prefixScatterWeight = float((p.pathFlags >> 11u) & 0xffffu) / 65535.0;
-    seg.cameraHit = (p.pathFlags >> 9u) & 3u;
+    seg.found = (p.pathFlags >> 9u) & 3u;
+    seg.mirrored = (p.pathFlags & (1u << 27u)) != 0u;
+    seg.freeLayers = p.pathFlags >> 28u;
     return seg;
 }
 
-public PathSegment loadPathSegment(uint recordIndex) {
-    return unpackPathSegment(ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[recordIndex]);
-}
-
-// The queue holds two records per pixel: the segment itself, then this one for the second branch of a split.
-public uint secondRecordIndex() {
+// The queue holds four records per pixel, one plane of the picture after the other: the segment, the surface at its
+// end if pass A has found it, and both again for the second part of a pixel that glass or water splits in two.
+public uint pathRecord(uint part) {
     uint2 dimensions = DispatchRaysDimensions().xy;
     uint2 pix = DispatchRaysIndex().xy;
-    return (dimensions.y + pix.y) * dimensions.x + pix.x;
+    return (2u * part * dimensions.y + pix.y) * dimensions.x + pix.x;
 }
 
-// The surface a camera ray ended on (the module-level payload), kept in the pixel's second record, which only a
-// split uses otherwise. Same size as a segment, field for field, so nothing is lost on the way.
+uint surfaceRecord(uint segmentRecord) {
+    uint2 dimensions = DispatchRaysDimensions().xy;
+    return segmentRecord + dimensions.x * dimensions.y;
+}
+
+public PathSegment loadPathSegment(uint record) {
+    return unpackPathSegment(ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[record]);
+}
+
+// `split`: this is the first part of a pixel that has two.
+public void storePathSegment(uint record, PathSegment seg, bool split) {
+    DevicePtr<PackedPathSegment>(pc.pathQueueAddr)[record] = packPathSegment(seg, split);
+}
+
+public bool pixelIsSplit() {
+    return (ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[pathRecord(0u)].pathFlags & SEGMENT_SPLIT) != 0u;
+}
+
+// The surface at the end of a segment (the module-level payload). Same size as a segment, field for field, so nothing
+// is lost on the way.
 struct PackedSurface {
     uint4 a;
     uint4 b;
     uint4 c;
 };
 
-public void storeCameraSurface() {
+public void storeSurface(uint segmentRecord) {
     PackedSurface s;
     s.a = uint4(packHalf2(float2(payload.albedo.xy)), packHalf2(float2(payload.albedo.z, payload.normal.x)),
                 packHalf2(float2(payload.normal.yz)), asuint(payload.hitT));
     s.b = uint4(packHalf2(float2(payload.motionPrev.xy)), packHalf2(float2(payload.motionPrev.z, payload.f0.x)),
                 packHalf2(float2(payload.f0.yz)), payload.flags);
     s.c = uint4(payload.roughMetal, payload.emissionSss, payload.iorTransmission, payload.rayCone);
-    DevicePtr<PackedSurface>(pc.pathQueueAddr)[secondRecordIndex()] = s;
+    DevicePtr<PackedSurface>(pc.pathQueueAddr)[surfaceRecord(segmentRecord)] = s;
 }
 
-public void loadCameraSurface() {
-    PackedSurface s = ConstPtr<PackedSurface>(pc.pathQueueAddr)[secondRecordIndex()];
+public void loadSurface(uint segmentRecord) {
+    PackedSurface s = ConstPtr<PackedSurface>(pc.pathQueueAddr)[surfaceRecord(segmentRecord)];
     half2 split = half2(unpackHalf2(s.a.y));
     payload.albedo = half3(half2(unpackHalf2(s.a.x)), split.x);
     payload.normal = half3(split.y, half2(unpackHalf2(s.a.z)));
@@ -216,10 +246,12 @@ public struct PathFlags {
         get { return int((bits >> 16u) & 15u); }
         set { bits = (bits & ~(15u << 16u)) | ((uint(newValue) & 15u) << 16u); }
     }
-    public property uint cameraHit { // CAMERA_HIT_*
+    public property uint found { // FOUND_*
         get { return (bits >> 20u) & 3u; }
         set { bits = (bits & ~(3u << 20u)) | (newValue << 20u); }
     }
+    // The eye has looked through nothing but water and glass so far, so it sees particles as it does without them.
+    public property bool straight { get { return has(1u << 22u); } set { put(1u << 22u, newValue); } }
 };
 
 // MediumStack in three words, exactly as PackedPathSegment stores it. An index of refraction is never negative,

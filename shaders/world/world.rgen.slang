@@ -110,6 +110,25 @@ float3 sunOnSurface(float3 hitPos, float3 side, float3 lightDir, bool blurred, b
     return light;
 }
 
+// The pixel that showed the surface at `hitPos` a frame ago. A straight line from the eye does not find it for what the
+// eye sees through glass or water or mirrored in them, but pass A has worked out how the picture moves there.
+bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pixel) {
+    uint2 dimensions = DispatchRaysDimensions().xy;
+    if (!beyondInterface) {
+        return restirPreviousPixel(hitPos, payload.motionPrev, dimensions, pixel);
+    }
+    int2 pix = int2(DispatchRaysIndex().xy);
+    float2 movement = loadPathSegment(pathRecord(part)).mirrored ? gSpecMotion[pix] : gMotion[pix];
+    pixel = int2(floor(float2(pix) + 0.5 + worldPush.jitter + movement));
+    return all(pixel >= int2(0, 0)) && all(pixel < int2(dimensions));
+}
+
+// Glass and water split a pixel in two: what shows through them and what they mirror. Pass B takes the brighter part
+// first, by their shares of the pixel, and works out the other in full only where it can be seen beside it. Head-on, a
+// pane mirrors a twentieth of what stands before it: light that adds less than this share of what the pixel has already
+// comes from the light cache, whose cubes are too coarse to be looked at but not to be looked at like that.
+static const float FAINT_SHARE = 0.08;
+
 // The path tracer: resumes one queued continuation and adds what it gathers to the pixel's sums.
 //
 // Light is summed per lobe for NRD (REBLUR_DIFFUSE_SPECULAR), together with the first-bounce hit distance of
@@ -121,12 +140,12 @@ float3 sunOnSurface(float3 hitPos, float3 side, float3 lightDir, bool blurred, b
 // Mind what is still needed after a trace. All of it is stored while the ray is under way and loaded again, on
 // every bounce of every pixel (see PathFlags in segment.slang), so settings are re-read, flags share a word and
 // each surface term is added the moment it is known.
-void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
+void tracePath(uint sampleIndex, inout PixelLight light) {
     // Nothing of the pixel's previous path may leak into this one: its shadow rays see the full scene again
     // (narrowed per bounce below), and no first-person surface is being shaded yet (see visibility()).
     gv_secondaryCull = CULL_SECONDARY;
     payload = makeRadiancePayload(0u, 0u);
-    PathSegment seg = loadPathSegment(recordIndex);
+    PathSegment seg = loadPathSegment(pathRecord(sampleIndex / samplesPerPixel()));
     // Segments split off a dielectric start mid-flight: their first trace inside this call IS the
     // specular continuation hop, so its hit distance feeds the specular channel.
     PathFlags path;
@@ -149,6 +168,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     // tighter lobes and entities, whose emitter reflections come from the traced ray alone.
     path.emittersSampled = !seg.showCelestial;
     path.scatteredRough = !seg.showCelestial;
+    path.freeLayers = seg.freeLayers;
+    path.straight = seg.bounce > 0 && !seg.mirrored;
     float3 ro = seg.ro;
     float3 throughput = seg.throughput;
 
@@ -175,6 +196,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     if (seg.bounce > 0) {
         float3 toStart = ro - worldPush.camOffset;
         float prefixDist = length(toStart);
+        // The share of what the prefix adds that this branch stands for. Its throughput has the colour of the glass it
+        // has passed since as well, which is behind the prefix or close to its end.
+        float branchWeight = saturate(seg.prefixScatterWeight);
         if (prefixDist > 1.0e-4) {
             // Fog first, then cloud: ground-level fog in front of the deck dims the deck's own
             // in-scatter, the same aerial perspective the hit-branch blocks apply in the same order.
@@ -189,7 +213,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             if (fogEnabled(worldPush) && !cameraSubmerged()) {
                 FogVolume preFog = fogSegment(worldPush, worldPush.camOffset, toStart / prefixDist,
                                               prefixDist, seed, seg.showCelestial);
-                light.add(throughput * preFog.scatter, LOBE_SPECULAR);
+                light.add(branchWeight * preFog.scatter, LOBE_SPECULAR);
+                branchWeight *= preFog.transmittance;
                 throughput *= preFog.transmittance;
             }
             // Pass A has already attenuated the camera-to-interface prefix before it queued this
@@ -199,7 +224,6 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // transmittance (that ratio collapses once T underflows, which painted moving black
             // circles / concentric contours at a camera-dependent path length).
             if (cameraSubmerged()) {
-                float branchWeight = saturate(seg.prefixScatterWeight);
                 light.add(waterHazeScattering(toStart / prefixDist, prefixDist) * branchWeight, LOBE_SPECULAR);
             }
             // Atmospheric clouds are not part of an underwater camera prefix: integrating the deck
@@ -208,23 +232,22 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             if (!cameraSubmerged()) {
                 CloudVolume pre = cloudSegment(worldPush, float3(0.0, 0.0, 0.0), toStart / prefixDist,
                                                prefixDist, cloudSkyAmbient(worldPush), seg.showCelestial);
-                light.add(throughput * pre.scatter, LOBE_SPECULAR);
+                light.add(branchWeight * pre.scatter, LOBE_SPECULAR);
                 throughput *= pre.transmittance;
             }
         }
     }
     // The rest of the record, read again here because the prefix above may have fired a ray.
-    PathSegment start = loadPathSegment(recordIndex);
-    // The queue rounds directions, and a surface pass A handed over was measured along the exact one.
-    float3 rd = path.firstBounce == 0 ? cameraRay().dir : start.rd;
-    path.cameraHit = start.cameraHit;
+    PathSegment start = loadPathSegment(pathRecord(sampleIndex / samplesPerPixel()));
+    float3 rd = start.rd;
+    path.found = start.found;
     uint rayCone = packHalf2(float2(start.rayConeWidth, max(start.rayConeSpread, RAY_CONE_MIN_SPREAD)));
     // The medium the segment starts in. For the camera segment that is water when the eye is submerged
     // (so the first ray already carries the right relative index and absorption); for a segment split off
     // a dielectric it is whatever the parent was travelling through.
     PackedMediumStack mediumWords = packMediumStack(start.medium);
     // The explicit pc.restirMode uniform chooses the final-color estimator. On the first stable receiver
-    // of the camera segment, sample 0 shades the ReSTIR reservoir and is scaled by SPP; sibling SPP paths skip
+    // of the pixel's first segment, sample 0 shades the ReSTIR reservoir and is scaled by SPP; sibling SPP paths skip
     // ONLY that receiver. Consequently frame averaging contains one full ReSTIR estimate rather than one
     // ReSTIR estimate diluted by (SPP-1) legacy RIS estimates. Deeper/random paths remain ordinary RIS.
     bool restirOwner = sampleIndex == 0u;
@@ -232,9 +255,10 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     // The last two surfaces of this path that counted a visit in the SHaRC cache (see sharc.slang). What the path
     // meets behind them, the next surface, the sky or an entry that ends it, is brought back to them.
     SharcPathState sharcState = sharcInitPath();
-    // Decided once per path from the freshly mixed seed, so SPP samples and split leaves gate independently.
+    // Decided once per path from the freshly mixed seed, so SPP samples and split leaves gate independently. The
+    // second part of a split pixel updates less often, because a path that does may not take the light from the cache.
     path.updatesSharc = sharcEnabled() && sharcReady(worldPush)
-            && sharcPathSelected(worldPush, seed);
+            && sharcPathSelected(worldPush, seed) && (sampleIndex < samplesPerPixel() || (seed >> 30u) == 0u);
     // Independent light-proposal RNG. Screen-space coherent selection is intentionally deferred until
     // there is a real presampled RIS tile buffer; direct sharing made tile-shaped lighting noise visible.
     // Measured: making a 16x16 tile share this seed recovers at most 1.3ms, so a future pool should share
@@ -246,22 +270,24 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++) {
         gv_cheapMedia = path.showCelestial && !fullMedia(path);
         gv_hideDiscs = path.sunSampled;
-        gv_cameraRay = bounce == 0; // a path that starts beyond an interface begins at a later bounce
+        // The sky the eye looks straight at, through a window too: the clouds are there already (see world.rmiss).
+        gv_cameraRay = path.found == FOUND_SKY && dot(rd, cameraRay().dir) > 0.999999;
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
-        // Bounce rays are secondary (CULL_SECONDARY): they exclude particles and include the player, whom pass A's
-        // camera rays (CULL_PRIMARY) do not see in first person.
+        // Bounce rays are secondary (CULL_SECONDARY): they exclude particles and include the player, whom the eye
+        // (CULL_PRIMARY) does not see in first person, through glass no more than without.
         // Never hand the tracer a ray it is not defined for (see rayTraceable): the path ends here with
         // what it has gathered, which is all an undefined trace could have added at best.
         if (!rayTraceable(ro, rd)) {
             break;
         }
-        // Pass A has traced the camera ray already: the surface it found, with the hand over it, waits in the queue,
+        // Pass A has traced the first ray already: the surface it found, with the hand over it, waits in the queue,
         // and where it found nothing, a mask that matches nothing takes the ray straight to the sky.
-        if (bounce == 0 && path.cameraHit == CAMERA_HIT_SURFACE) {
-            loadCameraSurface();
+        if (path.found == FOUND_SURFACE) {
+            path.found = FOUND_NOTHING;
+            loadSurface(pathRecord(sampleIndex / samplesPerPixel()));
         } else {
-            uint cullMask = bounce > 0 ? secondaryCull(path, bounce) : 0u;
+            uint cullMask = path.found == FOUND_SKY ? 0u : path.straight ? CULL_PRIMARY : secondaryCull(path, bounce);
             float2 cone = unpackHalf2(rayCone);
 #ifdef CAUSTICA_ENABLE_EXT_SER
             // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
@@ -471,7 +497,8 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             float etaT = entering ? entered.ior : medium.outer.ior;
 
             float cosI = clamp(dot(-rd, n), 0.0, 1.0);
-            float F = dielectricReflectance(isWater, entering, cosI, etaI, etaT);
+            float F = path.scatteredRough ? dielectricReflectance(isWater, entering, cosI, etaI, etaT)
+                    : dielectricReflectanceBehind(isWater, entering, cosI, etaI, etaT);
             float3 transmittedDir = refract(rd, n, etaI / etaT);
             // The translucent terrain layer is recessed by TRANSLUCENT_INSET (RtTerrainMesher), so a
             // glass/ice face touching a slab or stair sits a hair behind that neighbour's surface. A full
@@ -514,6 +541,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // the vertex before. What it meets by way of a reflection has not.
             if (chooseReflection) {
                 path.emittersSampled = false;
+                path.straight = false;
             }
             rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
             if (bounce >= rouletteStart() && !survivesRoulette(!path.scatteredRough, throughput, seed)) {
@@ -522,10 +550,12 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             continue;
         }
 
+        path.straight = false;
+
         // Particles (material == 2): camera-facing receiver billboard. The instance mask keeps particles
-        // off secondary rays, so this only fires at bounce 0; they receive direct light and one diffuse
-        // path continuation into the scene, but never appear in shadows/reflections/GI. A glowing particle's
-        // own light is seen by the camera only and lights nothing around it.
+        // off secondary rays, so this only fires where the eye looks straight at them, through glass and water too;
+        // they receive direct light and one diffuse path continuation into the scene, but never appear in
+        // shadows/reflections/GI. A glowing particle's own light is seen by the eye only and lights nothing around it.
         if (material == MATERIAL_PARTICLE) {
             // Particles shade diffuse-only (no specular term exists for billboards), so an
             // unclassified path hitting one becomes a diffuse path here.
@@ -662,7 +692,11 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                             float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, freshCandidates,
                             seed, proposalSeed);
                     if (shadeWithRestir) {
-                        r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
+                        int2 previousPixel;
+                        bool hasPreviousPixel = seenLastFrameAt(sampleIndex / samplesPerPixel(),
+                                path.firstBounce > 0, hitPos, previousPixel);
+                        r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy,
+                                hasPreviousPixel, previousPixel, hitPos, payload.motionPrev,
                                 n, v, rd, albedo, float3(0.0, 0.0, 0.0),
                                 1.0, true, 0.0, seed);
                     }
@@ -754,15 +788,20 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // first: the cubes are too coarse to be seen directly, in a mirror or through water. After that it does not
         // matter how the path began. Close to the surface before, they are too coarse for a first blurring bounce as
         // well. In a room or a tunnel nearly every ray is that short, and behind a second one the difference is gone.
-        if (sharcEnabled() && sharcReady(worldPush)
-                // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else
-                // live on what it once was.
+        // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else live
+        // on what it once was.
+        //
+        // The fainter part of a split pixel may ask at every surface (see FAINT_SHARE).
+        bool blurred = path.scatteredRough
                 && bounce >= max(int(worldPush.sharcParams2.x), path.updatesSharc ? 2 : 1)
-                && path.scatteredRough
+                && (path.scatteredTwice || payload.hitT > worldPush.sharcParams.x * SHARC_NEAR);
+        bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc
+                && !worldFeature(worldPush, FEATURE_PROBE_NOTHING_FAINT);
+        if (sharcEnabled() && sharcReady(worldPush)
+                && (blurred || fainterPart)
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0
-                && !path.restirPending
-                && (path.scatteredTwice || payload.hitT > worldPush.sharcParams.x * SHARC_NEAR)) {
+                && !path.restirPending) {
             gv_sharcDbg |= SHARC_DBG_QUERIED;
             float3 sharcCached;
             float sharcVisits;
@@ -772,13 +811,17 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
                     sharcCached += payloadEmittedLight();
                 }
-                sharcDebugHit(sharcVisits);
-                light.add(throughput * sharcCached * worldPush.sharcParams.y, path.lobe);
-                // The surfaces before learn it too. This is how light spreads over any number of bounces.
-                if (path.updatesSharc) {
-                    sharcBringBack(worldPush, sharcState, sharcCached, throughput);
+                float3 cachedLight = throughput * sharcCached * worldPush.sharcParams.y;
+                if (blurred || luminance(cachedLight) * float(samplesPerPixel())
+                        < FAINT_SHARE * luminance(light.diffuse + light.specular)) {
+                    sharcDebugHit(sharcVisits);
+                    light.add(cachedLight, path.lobe);
+                    // The surfaces before learn it too. This is how light spreads over any number of bounces.
+                    if (path.updatesSharc) {
+                        sharcBringBack(worldPush, sharcState, sharcCached, throughput);
+                    }
+                    break;
                 }
-                break;
             }
         }
 
@@ -900,7 +943,11 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
                         activeSss, spread, freshCandidates, seed, proposalSeed);
                 if (shadeWithRestir) {
-                    r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
+                    int2 previousPixel;
+                    bool hasPreviousPixel = seenLastFrameAt(sampleIndex / samplesPerPixel(),
+                            path.firstBounce > 0, hitPos, previousPixel);
+                    r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy,
+                            hasPreviousPixel, previousPixel, hitPos, payload.motionPrev,
                             n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss, seed);
                 }
                 float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;
@@ -1055,22 +1102,6 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     }
 }
 
-// The queue record of this pixel's camera segment (leaf 0) or of the branch it split off (leaf 1);
-// PATH_NO_NEXT when there is none. Looked up from the pixel each time instead of being carried through the paths.
-uint pathRecord(uint leaf) {
-    uint2 dimensions = DispatchRaysDimensions().xy;
-    uint2 pix = DispatchRaysIndex().xy;
-    uint record = pix.y * dimensions.x + pix.x;
-    if (leaf > 0u) {
-        // The queue holds two records per pixel; nextRecord is range-checked before it addresses the queue.
-        record = ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[record].nextRecord;
-        if (record >= 2u * dimensions.x * dimensions.y) {
-            record = PATH_NO_NEXT;
-        }
-    }
-    return record;
-}
-
 [shader("raygeneration")]
 void main() {
     uint2 dispatchIndex = DispatchRaysIndex().xy;
@@ -1090,13 +1121,13 @@ void main() {
     light.diffuse = float3(0.0, 0.0, 0.0);
     light.specular = float3(0.0, 0.0, 0.0);
     light.hitDistances = 0u;
-    // One counter for segments and samples alike: it lives across every trace of the pixel.
+    // One counter for segments and samples alike: it lives across every trace of the pixel, and which record of the queue
+    // a path begins with is looked up from it each time.
     for (uint sampleIndex = 0u; sampleIndex < MAX_PATH_SEGMENTS * samplesPerPixel(); ++sampleIndex) {
-        uint record = pathRecord(sampleIndex / samplesPerPixel());
-        if (record == PATH_NO_NEXT) {
+        if (sampleIndex == samplesPerPixel() && !pixelIsSplit()) {
             break;
         }
-        tracePath(record, sampleIndex, light);
+        tracePath(sampleIndex, light);
     }
     int2 pix = int2(DispatchRaysIndex().xy);
     uint spp = samplesPerPixel();

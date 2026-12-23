@@ -174,12 +174,13 @@ float3 fogSunColor(WorldPush push, float3 dir) {
 
 // The Nether has no sun for its fog to scatter, and vanilla's fog there is not lit by anything: from
 // NETHER_HAZE_START blocks on it hides the terrain behind the biome's colour. The air glows by itself, so no ray has
-// to ask what reaches it, and every kind of path gets the same haze.
+// to ask what reaches it, and every kind of path gets the same haze. Only the blocks between the eye and the start of a
+// ray it looks along have used up the clear ones (`before`), or the haze would begin anew behind every pane of glass.
 static const float NETHER_HAZE_START = 10.0;
 
-FogVolume netherHaze(WorldPush push, float3 dir, float distance) {
+FogVolume netherHaze(WorldPush push, float3 dir, float distance, float before) {
     FogVolume v;
-    v.transmittance = exp(-push.dimensionSky.w * max(0.0, distance - NETHER_HAZE_START));
+    v.transmittance = exp(-push.dimensionSky.w * max(0.0, distance - max(0.0, NETHER_HAZE_START - before)));
     v.scatter = netherAir(push, dir) * (1.0 - v.transmittance);
     return v;
 }
@@ -198,7 +199,7 @@ FogVolume netherHaze(WorldPush push, float3 dir, float distance) {
 public FogVolume fogSegment(WorldPush push, float3 originBlock, float3 dir, float maxDistance,
                             inout uint seed, bool highQuality) {
     if (push.dimension == DIMENSION_NETHER) {
-        return netherHaze(push, dir, maxDistance);
+        return netherHaze(push, dir, maxDistance, highQuality ? length(originBlock - push.camOffset) : 0.0);
     }
     FogVolume v;
     v.scatter = float3(0.0, 0.0, 0.0);

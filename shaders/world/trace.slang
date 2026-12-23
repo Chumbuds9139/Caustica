@@ -205,6 +205,17 @@ public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tm
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
+// What the eye sees through glass or water or mirrored in it. A guide probe too, but the surface it finds comes as pass B's
+// own ray would bring it, because pass B takes it over (see lookBeyond in guides.slang).
+public void traceBeyondGlass(uint cullMask, float3 ro, float3 rd, bool rayInWater, float rayConeWidth, float rayConeSpread) {
+    payload = makeRadiancePayload(radianceFlags(true, rayInWater, false), packHalf2(float2(rayConeWidth, rayConeSpread)));
+    if (!rayTraceable(ro, rd)) {
+        return;
+    }
+    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+            MISS_GUIDE, makeRay(ro, 0.0, rd, 10000.0), payload);
+}
+
 // One sunray of the sun map (sunmap.slang), traced from the light's side. Terrain answers only with its distance
 // and whether light goes on through it (PAYLOAD_SUN_MAP_RAY), so nothing is shaded for it.
 public void traceSunRay(float3 ro, float tmin, float3 rd, float tmax, float width) {

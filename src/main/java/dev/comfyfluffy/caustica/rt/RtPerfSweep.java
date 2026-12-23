@@ -228,6 +228,10 @@ public final class RtPerfSweep {
             // An option, and less light is worked out ray by ray with it.
             tests.add(new Variant("light cache from the first bounce on", () -> CausticaConfig.Rt.Sharc.START_BOUNCE.set(1)));
         }
+        // The way they were before the first pass handed over the ways through them, and before the light cache answered
+        // for what can hardly be seen in them.
+        tests.add(new Variant("probe: glass and water worked out as before", () -> RtComposite.perfProbes =
+                RtComposite.FEATURE_PROBE_PANES_TWICE | RtComposite.FEATURE_PROBE_NOTHING_FAINT));
         // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
         tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));

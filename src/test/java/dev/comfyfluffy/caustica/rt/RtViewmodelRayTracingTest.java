@@ -172,10 +172,10 @@ final class RtViewmodelRayTracingTest {
         String path = slice(Files.readString(WORLD_RGEN), "for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++)",
                 "// First-bounce hit distance capture");
         // Pass B takes the surface pass A found, hand included, and never sends a camera ray through the scene itself.
-        assertInOrder(path, "if (bounce == 0 && path.cameraHit == CAMERA_HIT_SURFACE) {", "loadCameraSurface();",
-                "} else {", "uint cullMask = bounce > 0 ? secondaryCull(path, bounce) : 0u;");
+        assertInOrder(path, "if (path.found == FOUND_SURFACE) {", "loadSurface(", "} else {",
+                "uint cullMask = path.found == FOUND_SKY ? 0u : ");
         assertFalse(path.contains("traceViewmodelOverlay"), "pass B's own rays are bounces, which never see the hand");
-        assertInOrder(primary, "traceViewmodelOverlay(ro, rd);", "storeCameraSurface();", "return terminal;");
+        assertInOrder(primary, "traceViewmodelOverlay(ro, rd);", "storeSurface(pathRecord(0u));", "return;");
     }
 
     /** The reach the shaders bound their trace by has to come from the frame that instanced the mesh. */

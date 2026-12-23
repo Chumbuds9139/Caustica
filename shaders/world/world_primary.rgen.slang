@@ -1,9 +1,9 @@
 // Primary/guide pass (pass A of the wavefront split — see docs/WAVEFRONT_PLAN.md).
 //
 // Traces one camera radiance ray, captures DLSS-RR guides, and writes one or two resumable
-// continuations per pixel. At the first eligible dielectric it queues both post-interface branches and
-// stops; every later radiance trace belongs to Pass B. Deterministic guide probes may continue through
-// refraction, but Pass A does no NEE, RIS, SSS, or BSDF sampling.
+// continuations per pixel. The first glass or water splits the pixel into what is seen through it and what it mirrors.
+// Both are followed to the surface at their end, for the guides and for Pass B, which begins there (see lookBeyond in
+// guides.slang). Pass A does no NEE, RIS, SSS, or BSDF sampling.
 //
 // Perspective setup: invViewProj = inverse(proj * viewRot) maps clip to camera-relative world; see cameraRay
 // in world_core.slang. camOffset shifts camera-relative space into the terrain's rebased coordinates. Depth
@@ -21,10 +21,7 @@ import trace;
 import guides;
 import sunmap;
 
-public PathSegment tracePrimary(PathSegment seg,
-                                DevicePtr<PackedPathSegment> queue,
-                                uint splitRecord,
-                                out uint nextRecord) {
+void tracePrimary(PathSegment seg) {
     float3 ro = seg.ro;
     float3 rd = seg.rd;
     float3 throughput = seg.throughput;
@@ -34,7 +31,6 @@ public PathSegment tracePrimary(PathSegment seg,
     uint seed = seg.seed;
     bool showCelestial = seg.showCelestial;
     bool waterWaves = waterWavesEnabled();
-    nextRecord = PATH_NO_NEXT;
 
     {
         int bounce = seg.bounce;
@@ -51,7 +47,8 @@ public PathSegment tracePrimary(PathSegment seg,
         traceViewmodelOverlay(ro, rd);
 
         if (payload.hitT < 0.0) {
-            terminal.cameraHit = CAMERA_HIT_SKY;
+            terminal.found = FOUND_SKY;
+            storePathSegment(pathRecord(0u), terminal, false);
             if (bounce == 0) {
                 gv_normal = float3(0.0, 0.0, 0.0);
                 gv_albedo = SKY_DIFF_ALBEDO;
@@ -61,7 +58,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
                 gv_spec = makeSpecSurface(gv_hitCamRel, gv_normal, 1.0, SKY_SPEC_ALBEDO);
             }
-            return terminal;
+            return;
         }
 
         float3 n = payload.normal;
@@ -69,8 +66,9 @@ public PathSegment tracePrimary(PathSegment seg,
         uint material = payloadMaterial();
         if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) {
             // Pass B shades this surface. Hand it over as it is instead of having the ray traced again.
-            storeCameraSurface();
-            terminal.cameraHit = CAMERA_HIT_SURFACE;
+            storeSurface(pathRecord(0u));
+            terminal.found = FOUND_SURFACE;
+            storePathSegment(pathRecord(0u), terminal, false);
             float metal = material == MATERIAL_PARTICLE
                     ? 0.0 : clamp(payloadMetalness(), 0.0, 1.0);
             float rough = material == MATERIAL_PARTICLE
@@ -101,8 +99,7 @@ public PathSegment tracePrimary(PathSegment seg,
                                               rrSpecularAlbedo(payload.f0, rough, dot(n, v)));
                 }
             }
-
-            return terminal;
+            return;
         }
 
         // This hit is consumed in pass A, so carry its travelled-medium absorption and cone growth into
@@ -150,18 +147,21 @@ public PathSegment tracePrimary(PathSegment seg,
         float3 mirrorDir = reflect(rd, n);
         float3 mirrorStart = waterWaveContinueOrigin(waterSurf, mirrorDir, SURF_BIAS);
 
-        // Split once, write both post-interface continuations, and stop Pass A radiance traversal.
-        // Pass B owns every radiance trace after this point.
+        // Split once and write both post-interface continuations. Pass B begins with the one that makes up more of the
+        // pixel, because what it does for the other depends on how much of that will be seen.
         bool split = goesThrough && F > 0.0;
+        uint throughPart = split && F >= 0.5 ? 1u : 0u;
+        uint mirrorPart = split ? 1u - throughPart : 0u;
         PathSegment through = makePathSegment(throughStart, throughDir, throughput * (1.0 - F), throughMedium,
                 rayConeWidth, rayConeSpread, seed, bounce + 1, true);
         through.prefixScatterWeight = 1.0 - F;
         PathSegment mirrored = makePathSegment(mirrorStart, mirrorDir, throughput * F, medium,
                 rayConeWidth, rayConeSpread, split ? seed ^ 0xa511e9b3u : seed, bounce + 1, true);
         mirrored.prefixScatterWeight = F;
-        if (split) {
-            queue[splitRecord] = packPathSegment(through, PATH_NO_NEXT);
-            nextRecord = splitRecord;
+        mirrored.mirrored = true;
+        if (F > 0.0) {
+            storePathSegment(pathRecord(mirrorPart), mirrored, split && mirrorPart == 0u);
+            gv_mirrorPart = mirrorPart + 1u;
         }
 
         if (bounce == 0) {
@@ -183,15 +183,9 @@ public PathSegment tracePrimary(PathSegment seg,
                 // the medium stack carries it as extinction and the walk applies it physically.
                 float3 guideFilter = max(exp(-min(medium.current.extinction * payload.hitT,
                         float3(32.0, 32.0, 32.0))), float3(GUIDE_TRANSMITTANCE_MIN));
-                resolveTransmissionGuide(throughStart, throughDir, throughMedium,
-                        rayConeWidth, rayConeSpread, guideFilter);
+                resolveTransmissionGuide(through, pathRecord(throughPart), split && throughPart == 0u, guideFilter);
             }
         }
-
-        if (F > 0.0) {
-            return mirrored;
-        }
-        return through;
     }
 }
 
@@ -291,16 +285,9 @@ void main() {
             cloudBuffer[texel] = fresh;
         }
     }
-    uint splitRecord = secondRecordIndex();
-    DevicePtr<PackedPathSegment> queue = DevicePtr<PackedPathSegment>(pc.pathQueueAddr);
-
     seed = pcg(seed);
-    PathSegment current = makePathSegment(camera.origin, dir, float3(1.0, 1.0, 1.0),
-            cameraMedium, 0.0, rayConeSpread, seed, 0, true);
-    uint nextRecord;
-    PathSegment terminal = tracePrimary(
-            current, queue, splitRecord, nextRecord);
-    queue[pixelIndex] = packPathSegment(terminal, nextRecord);
+    tracePrimary(makePathSegment(camera.origin, dir, float3(1.0, 1.0, 1.0),
+            cameraMedium, 0.0, rayConeSpread, seed, 0, true));
 
     writeGuides(pix, dir, jndc, size, rayConeSpread);
     // 13 is the SHaRC cache view (SHARC_DEBUG_VIEW_ID in sharc.slang): the cache is queried by pass
