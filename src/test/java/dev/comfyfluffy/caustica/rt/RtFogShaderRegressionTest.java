@@ -58,7 +58,7 @@ final class RtFogShaderRegressionTest {
         String fog = Files.readString(FOG);
         assertInOrder(fog, "FogVolume netherHaze(", "v.scatter = netherAir(push, dir) * (1.0 - v.transmittance);",
                 "public FogVolume fogSegment(", "if (push.dimension == DIMENSION_NETHER) {",
-                "return netherHaze(push, dir, maxDistance);", "fogFarBlocks(push)");
+                "return netherHaze(push, dir, maxDistance, ", "fogFarBlocks(push)");
     }
 
     /**
@@ -70,7 +70,7 @@ final class RtFogShaderRegressionTest {
     @Test
     void fogPrefixIsRecoveredOnceAndNotInPassA() throws IOException {
         String source = Files.readString(WORLD_RGEN);
-        String recovery = slice(source, "if (seg.bounce > 0) {", "PathSegment start = loadPathSegment(recordIndex);");
+        String recovery = slice(source, "if (seg.bounce > 0) {", "PathSegment start = loadPathSegment(");
         assertInOrder(recovery,
                 "FogVolume preFog = fogSegment(",
                 "throughput *= preFog.transmittance;",

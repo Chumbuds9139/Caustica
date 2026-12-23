@@ -35,6 +35,9 @@
   in fog are less grainy.
 - **Shadow rays are much cheaper.** They are followed where the light is worked out instead of in shaders of their own. On a
   laptop RTX 4050 at 1080p that takes 4.5 ms off a frame of 25 ms.
+- **Glass takes less work.** What is behind a window and what it mirrors was looked for twice in every frame, through every
+  pane on the way, and is now looked for once. With SHaRC on, a mirror image too faint to be seen beside what is behind the
+  glass comes from the light cache. Water gains a little too.
 - **Fog traces fewer shadow rays toward lamps.** Where a lamp's glow in the fog is too faint to see, its ray
   is only traced some of the time, which keeps the average brightness the same.
 - **Every JAR says which build it is.** File names and the in-game mod version now carry the Minecraft version,
@@ -80,6 +83,8 @@
   upper border of the same texture. On the side of a grass block that is its green edge: a thin green line above whatever
   comes below, and bright green specks beside the hanging grass. The relief now goes on into the next block only where that
   is the same one.
+- **Smoke, flames and rain show behind windows.** Behind glass or water they were missing or just a faint trace. Behind two or
+  more panes the picture was full of black and red dots, and the Nether's haze began anew after every pane.
 - **Less stutter on the way into rooms full of signs, chests and heads.** Each of them was worked out anew about a dozen times
   when it came into view. Now twice is enough, and where there are many the work is spread over more frames.
 - **Distant terrain interrupts the game less.** With Distant Horizons or Voxy, taking over new LODs kept the picture waiting

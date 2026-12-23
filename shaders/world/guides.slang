@@ -11,6 +11,7 @@ import math;
 import medium;
 import water;
 import trace;
+import segment;
 
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
@@ -33,6 +34,8 @@ public struct SpecSurface {
     public float3 albedo;         // specular albedo fed to DLSS-RR for demodulation (0 = pure diffuse)
 };
 public static SpecSurface gv_spec = {};
+// The part of a split pixel that comes from there (pathRecord) and 1, or 0 if no path does.
+public static uint gv_mirrorPart = 0u;
 
 // Water gives everything itself: the height-field shading point, the waved normal now and last frame, and a start
 // for the reflected ray beyond its mesh, which the waves lift it off.
@@ -98,8 +101,10 @@ public float2 previousReflectionNdc(float3 surfacePos, float3 surfaceNormal, flo
 // Reflection guides remain owned by the physical foreground interface even when transmission later
 // replaces the ordinary guide tuple. The same non-SER probe resolves both motion and, for exact
 // mirrors, the colour of what is seen in them. Destinations without a colour of their own keep the
-// foreground material reflectance: sky, emissive surfaces and another dielectric would otherwise give
+// foreground material reflectance: sky, emissive surfaces and water would otherwise give
 // RR a zero or recursively defined demodulation signal.
+//
+// In a split pixel this is the way of the mirrored part (see lookBeyond), which is queued already.
 public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
                              float2 currentNdc, float2 size, float primaryConeSpread,
                              out float3 specAlbedo) {
@@ -114,31 +119,47 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
     float3 n = normalize(surface.normal);
     float3 specDir = reflect(primaryDir, n);
 
-    // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
-    // deterministic guide probe.
-    traceGuide(CULL_SECONDARY, surface.mirrorStart + worldPush.camOffset, RAY_TMIN, specDir, 10000.0,
-            max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
-            max(primaryConeSpread, RAY_CONE_MIN_SPREAD));
     float3 reflectedHit;
     float3 reflectedMotionPrev;
-    if (payload.hitT > 0.0) {
-        reflectedHit = surfacePos + specDir * payload.hitT;
-        uint reflectedMaterial = payloadMaterial();
-        // Closest-hit writes motionPrev for every material. Terrain/water are zero; dynamic opaque and
-        // dielectric entities carry their per-vertex/object displacement.
-        reflectedMotionPrev = payload.motionPrev;
-        if (surface.roughness <= MIRROR_ALPHA_MAX
-                && (reflectedMaterial == MATERIAL_OPAQUE
-                    || reflectedMaterial == MATERIAL_PARTICLE)
-                && payloadEmission() <= 0.0) {
-            float3 reflectance = payloadReflectance(specDir);
-            if (max(reflectance.r, max(reflectance.g, reflectance.b)) > 0.001) {
-                specAlbedo = surface.albedo * reflectance;
-            }
+    if (gv_mirrorPart != 0u) {
+        uint part = gv_mirrorPart - 1u;
+        uint record = pathRecord(part);
+        PathSegment path = loadPathSegment(record);
+        Beyond seen = lookBeyond(path, record, part == 0u && pixelIsSplit(), CULL_SECONDARY, float3(1.0, 1.0, 1.0));
+        // In the line of sight, or the mirror image of a still scene would seem to move: the start is a little off the
+        // surface, and panes shift what is seen through them.
+        reflectedHit = surfacePos + specDir * (seen.found
+                ? dot(seen.camRel + worldPush.camOffset - path.ro, specDir) : 1.0e6);
+        reflectedMotionPrev = seen.motionPrev;
+        if (surface.roughness <= MIRROR_ALPHA_MAX && seen.opaque
+                && max(seen.colour.r, max(seen.colour.g, seen.colour.b)) > 0.001) {
+            specAlbedo = surface.albedo * seen.colour;
         }
     } else {
-        reflectedHit = surfacePos + specDir * 1.0e6;
-        reflectedMotionPrev = float3(0.0, 0.0, 0.0);
+        // Pass A stops radiance traversal at the first surface, so reflection motion keeps one dedicated,
+        // deterministic guide probe.
+        traceGuide(CULL_SECONDARY, surface.mirrorStart + worldPush.camOffset, RAY_TMIN, specDir, 10000.0,
+                max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
+                max(primaryConeSpread, RAY_CONE_MIN_SPREAD));
+        if (payload.hitT > 0.0) {
+            reflectedHit = surfacePos + specDir * payload.hitT;
+            uint reflectedMaterial = payloadMaterial();
+            // Closest-hit writes motionPrev for every material. Terrain/water are zero; dynamic opaque and
+            // dielectric entities carry their per-vertex/object displacement.
+            reflectedMotionPrev = payload.motionPrev;
+            if (surface.roughness <= MIRROR_ALPHA_MAX
+                    && (reflectedMaterial == MATERIAL_OPAQUE
+                        || reflectedMaterial == MATERIAL_PARTICLE)
+                    && payloadEmission() <= 0.0) {
+                float3 reflectance = payloadReflectance(specDir);
+                if (max(reflectance.r, max(reflectance.g, reflectance.b)) > 0.001) {
+                    specAlbedo = surface.albedo * reflectance;
+                }
+            }
+        } else {
+            reflectedHit = surfacePos + specDir * 1.0e6;
+            reflectedMotionPrev = float3(0.0, 0.0, 0.0);
+        }
     }
     float3 previousN = length(surface.previousNormal) >= 0.5
             ? normalize(surface.previousNormal) : n;
@@ -166,11 +187,32 @@ public void setTransmissionGuide(float3 hitCamRel, float3 motionPrev, float3 nor
 // diffuse, so the pixel is effectively the foreground Fresnel reflection and the guide is moot.
 public static const float GUIDE_TRANSMITTANCE_MIN = 1.0e-3;
 
-// Deterministic ordinary guide behind the first transmitted interface. This is guide-only work:
-// radiance reflection/transmission continuations are queued at the first split and traced by Pass B.
+// How much air may lie between panes for the path to be brought along through all of them (see lookBeyond). What air
+// adds to the picture before the start of a path, pass B works out in one piece along the straight line from the eye,
+// without the colour of the panes and without the turn in a mirror, for which it is half as much.
+static const float AIR_BETWEEN_PANES = 16.0;
+
+// What the eye sees through the glass or water that splits a pixel, or in the mirror of it.
+struct Beyond {
+    float3 camRel;     // where it seems to be: behind a side that throws the ray back, straight on
+    float3 motionPrev;
+    float3 normal;     // zero for the sky
+    float roughness;
+    float3 colour;     // the share of the light on it that reaches the eye: its own colour by that of all the panes
+    bool found;
+    bool opaque;       // a surface with a colour, neither sky nor glass nor water
+};
+
+// Follows one part of a split pixel to what is seen at its end, through everything the eye can look through.
 //
-// `guideFilter` arrives as the transmittance of the camera prefix (Pass A applied the same factor to
-// the split throughputs) and leaves as the transmittance of the ENTIRE refracted walk: every segment
+// The path pass B takes goes the same way as long as it meets nothing but panes, so it is brought along. What waits for
+// it in the queue in the end begins behind the last of them and comes with the surface found there, and pass B need
+// not trace any of that again. At each further pane chance decides, as it does in pass B, whether the path goes on or is
+// thrown back there. It also stays behind when the next face is water, or a pane too far away. All samples of a pixel
+// share what chance has decided here.
+//
+// `filter` arrives as the transmittance of the camera prefix (Pass A applied the same factor to
+// the split throughputs) and leaves as the transmittance of the ENTIRE walk: every segment
 // multiplies in the Beer–Lambert attenuation of the medium it travelled through, exactly the factor
 // Pass B applies to the real transmitted branch over the same deterministic hops. Folding it into the
 // endpoint albedo is what keeps the denoiser's contract honest for translucent pixels:
@@ -185,15 +227,23 @@ public static const float GUIDE_TRANSMITTANCE_MIN = 1.0e-3;
 // the destination albedo with NO water attenuation — read as a halo around water. NRD and SVGF
 // demodulate by the same texture (and re-modulate by it downstream), so their round trip stays exact;
 // only the domain they filter in improves.
-public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
-                              MediumStack medium,
-                              float rayConeWidth, float rayConeSpread, float3 guideFilter) {
-    if (dot(transmittedDir, transmittedDir) <= 0.0) return;
-
-    float3 direction = normalize(transmittedDir);
-    // `origin` arrives already offset off the foreground interface (Pass A uses
+Beyond lookBeyond(PathSegment queued, uint record, bool split, uint cullMask, float3 filter) {
+    Beyond seen = {};
+    PathSegment path = queued;
+    // The start is already offset off the foreground interface (Pass A uses
     // waterWaveContinueOrigin so a crest/trough cannot immediately re-hit the rest-plane mesh).
-    float3 ro = origin;
+    float3 ro = path.ro;
+    float3 direction = path.rd;
+    MediumStack medium = path.medium;
+    float rayConeWidth = path.rayConeWidth;
+    int bounceCap = int(worldPush.maxBounces & 0xFFu);
+    // The path is still where this walk is. (One row of the performance test leaves it at the first face.)
+    bool together = !worldFeature(worldPush, FEATURE_PROBE_PANES_TWICE);
+    if (!together) {
+        storePathSegment(record, path, split);
+    }
+    float air = queued.mirrored ? 0.5 * AIR_BETWEEN_PANES : AIR_BETWEEN_PANES; // that may still lie between panes
+    uint seed = path.seed ^ 0x6c8e9cf5u;
     // A ray that meets the side of water or glass at too flat an angle cannot leave and is thrown back inside. What it
     // meets then the eye has in a mirror, straight on behind that side, and there the guides have to put it:
     // place = unfold * (camera-relative position) + unfoldBy.
@@ -201,45 +251,66 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
     float3 unfoldBy = float3(0.0, 0.0, 0.0);
 
     // As far as a path of pass B can look through glass and water (see MAX_FREE_LAYERS there).
-    for (uint crossing = 0u; crossing < (worldPush.maxBounces & 0xFFu) + MAX_FREE_LAYERS; ++crossing) {
+    for (uint crossing = 0u; crossing < uint(bounceCap) + MAX_FREE_LAYERS; ++crossing) {
         // From 0, as pass B's rays: a block that touches the glass is a tenth of RAY_TMIN behind it.
-        traceGuide(CULL_PRIMARY, ro, 0.0, direction, 10000.0,
-                rayConeWidth, rayConeSpread);
-        if (payload.hitT <= 0.0) {
-            setTransmissionGuide(mul(unfold, ro + direction * 1.0e6 - worldPush.camOffset) + unfoldBy,
-                    float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), 1.0,
-                    guideFilter * SKY_DIFF_ALBEDO);
-            return;
+        traceBeyondGlass(cullMask, ro, direction, medium.current.water, rayConeWidth, path.rayConeSpread);
+        if (payload.hitT < 0.0) {
+            if (together) {
+                path.found = FOUND_SKY;
+            }
+            seen.camRel = mul(unfold, ro + direction * 1.0e6 - worldPush.camOffset) + unfoldBy;
+            seen.roughness = 1.0;
+            seen.colour = filter * SKY_DIFF_ALBEDO;
+            seen.found = true;
+            break;
         }
 
         uint material = payloadMaterial();
-        float3 interfacePos = ro + direction * payload.hitT;
+        float3 hitPos = ro + direction * payload.hitT;
         // Transmittance of the segment just traced: Beer–Lambert over the medium it travelled in
         // (water extinction for water, one-block-reference volume extinction for glass), bounded
         // so a long segment cannot denormalize exp().
-        // This replaces the old one-shot `guideFilter *= payload.albedo` per glass entry: the medium
+        // This replaces the old one-shot `filter *= payload.albedo` per glass entry: the medium
         // the stack pushed already encodes that tint as extinction, so applying the physical factor
         // over the real segment length matches Pass B exactly instead of over-darkening thin panes.
-        guideFilter = max(guideFilter * exp(-min(medium.current.extinction * payload.hitT,
+        filter = max(filter * exp(-min(medium.current.extinction * payload.hitT,
                 float3(32.0, 32.0, 32.0))), float3(GUIDE_TRANSMITTANCE_MIN));
 
-        if (material == MATERIAL_OPAQUE || material == MATERIAL_PARTICLE) {
-            float endpointMetalness = material == MATERIAL_PARTICLE
+        if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) {
+            if (together) {
+                path.found = FOUND_SURFACE;
+                storeSurface(record);
+            }
+            float metalness = material == MATERIAL_PARTICLE
                     ? 0.0 : clamp(payloadMetalness(), 0.0, 1.0);
-            float endpointRoughness = material == MATERIAL_PARTICLE
-                    ? 1.0 : metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), endpointMetalness);
-            setTransmissionGuide(mul(unfold, interfacePos - worldPush.camOffset) + unfoldBy,
-                    mul(unfold, float3(payload.motionPrev)), mul(unfold, float3(payload.normal)),
-                    endpointRoughness, guideFilter * payloadReflectance(direction));
-            return;
+            seen.camRel = mul(unfold, hitPos - worldPush.camOffset) + unfoldBy;
+            seen.motionPrev = mul(unfold, float3(payload.motionPrev));
+            seen.normal = mul(unfold, float3(payload.normal));
+            seen.roughness = material == MATERIAL_PARTICLE
+                    ? 1.0 : metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), metalness);
+            seen.colour = filter * payloadReflectance(direction);
+            seen.found = true;
+            seen.opaque = payloadEmission() <= 0.0;
+            break;
         }
-        if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) return;
 
         bool isWater = material == MATERIAL_WATER;
+        if (queued.mirrored && isWater) {
+            // Water in the mirror of glass or water: its own face has to do as a guide.
+            seen.camRel = mul(unfold, hitPos - worldPush.camOffset) + unfoldBy;
+            seen.motionPrev = mul(unfold, float3(payload.motionPrev));
+            seen.found = true;
+            break;
+        }
         bool entering = payloadDielectricEntering();
+        air -= entering ? payload.hitT : 0.0;
+        if (together && (isWater || cameraSubmerged() || air < 0.0)) {
+            storePathSegment(record, path, split);
+            together = false;
+        }
         float3 geometricNormal = normalize(payload.normal);
         float3 interfaceNormal = geometricNormal;
-        WaterWaves waterSurf = flatWaterWaves(interfacePos, payload.hitT, geometricNormal);
+        WaterWaves waterSurf = flatWaterWaves(hitPos, payload.hitT, geometricNormal);
         if (isWater && waterWavesEnabled()) {
             float waterFootprint = rayConeWidth
                     / max(abs(dot(-direction, geometricNormal)), 0.2);
@@ -247,7 +318,7 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
                     worldPush.waterParams.w, worldPush.waterParams.w, waterFootprint,
                     payloadWaterRainExposed());
             interfaceNormal = waterSurf.normal;
-            interfacePos = waterSurf.position;
+            hitPos = waterSurf.position;
         }
 
         float transmission = clamp(payloadTransmission(), 0.0, 1.0);
@@ -256,12 +327,30 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
         float etaT = entering ? entered.ior : medium.outer.ior;
         float3 nextDirection = refract(direction, interfaceNormal, medium.current.ior / etaT);
         bool thrownBack = dot(nextDirection, nextDirection) <= 0.0;
+        rayConeWidth = max(rayConeWidth + path.rayConeSpread * payload.hitT, RAY_CONE_MIN_WIDTH);
+        if (together) {
+            PathSegment before = path;
+            path.throughput *= exp(-medium.current.extinction * payload.hitT);
+            path.rayConeWidth = rayConeWidth;
+            bool goesOn = path.passFace(bounceCap);
+            bool reflected = goesOn && !thrownBack && rndf(seed) < dielectricReflectanceBehind(false, entering,
+                    clamp(dot(-direction, interfaceNormal), 0.0, 1.0), medium.current.ior, etaT);
+            if (reflected) {
+                path.rd = reflect(direction, interfaceNormal);
+                path.ro = offsetSurfaceOrigin(hitPos, geometricNormal, path.rd, SURF_BIAS);
+                path.mirrored = true;
+            }
+            if (!goesOn || reflected) {
+                storePathSegment(record, goesOn ? path : before, split);
+                together = false;
+            }
+        }
         // (No per-interface tint multiply for glass here: the medium push/pop below plus the
         // per-segment factor above applies the tint's extinction over the true segment length.)
         if (thrownBack) {
             nextDirection = reflect(direction, interfaceNormal);
             float3 across = mul(unfold, interfaceNormal);
-            unfoldBy += 2.0 * dot(interfacePos - worldPush.camOffset, interfaceNormal) * across;
+            unfoldBy += 2.0 * dot(hitPos - worldPush.camOffset, interfaceNormal) * across;
             for (int row = 0; row < 3; ++row) {
                 unfold[row] -= 2.0 * across[row] * interfaceNormal;
             }
@@ -274,7 +363,25 @@ public void resolveTransmissionGuide(float3 origin, float3 transmittedDir,
         float bias = isWater || thrownBack ? SURF_BIAS : INSET_TRANSMIT_BIAS;
         ro = isWater && waterWavesEnabled()
                 ? waterWaveContinueOrigin(waterSurf, direction, bias)
-                : offsetSurfaceOrigin(interfacePos, geometricNormal, direction, bias);
+                : offsetSurfaceOrigin(hitPos, geometricNormal, direction, bias);
+        if (together) {
+            path.ro = ro;
+            path.rd = direction;
+            path.medium = medium;
+        }
+    }
+    if (together) {
+        storePathSegment(record, path, split);
+    }
+    return seen;
+}
+
+// Deterministic ordinary guide behind the first transmitted interface.
+public void resolveTransmissionGuide(PathSegment path, uint record, bool split, float3 filter) {
+    // The eye sees particles through the glass, but not the player, as without the glass.
+    Beyond seen = lookBeyond(path, record, split, CULL_PRIMARY, filter);
+    if (seen.found) {
+        setTransmissionGuide(seen.camRel, seen.motionPrev, seen.normal, seen.roughness, seen.colour);
     }
 }
 
@@ -367,8 +474,6 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
     gSpecMotion[pix] = storableMotion(specMotion);
 }
-
-// 48-byte queue record. float3 + uint intentionally share the first 16-byte lane; every remaining
 
 public void writeDebugView(int2 pix) {
     float4 normalRough = gNormal[pix];

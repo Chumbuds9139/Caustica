@@ -163,6 +163,8 @@ public final class RtComposite {
     // distance). The NRD images are only written when FEATURE_NRD is on, but the bindings always exist.
     private static final int GUIDE_COUNT = 9;
     private static final long PATH_RECORD_BYTES = 48L;
+    /** A segment and the surface at its end, for both parts of a pixel that glass or water splits (segment.slang). */
+    private static final long PATH_RECORDS_PER_PIXEL = 4L;
     // Reflected from PackedRestirReservoir's std430 array stride (world_layout_probe.slang).
     private static final long RESTIR_RECORD_BYTES = RestirReservoirData.BYTE_SIZE;
     private static int debugView() {
@@ -323,6 +325,8 @@ public final class RtComposite {
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets them through perfProbes, never a setting.
     static final int FEATURE_PROBE_KEEP_SKY_MAPS = 67108864;
+    static final int FEATURE_PROBE_NOTHING_FAINT = 536870912;
+    static final int FEATURE_PROBE_PANES_TWICE = 1073741824;
     static final int FEATURE_PROBE_SOLID_SHADOWS = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
@@ -1813,10 +1817,10 @@ public final class RtComposite {
         output = ctx.createStorageImage(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "trace color " + renderW + "x" + renderH);
         long pixelRecords = Math.multiplyExact((long) renderW, (long) renderH);
         long continuationBytes = Math.multiplyExact(
-                Math.multiplyExact(pixelRecords, 2L), PATH_RECORD_BYTES);
+                Math.multiplyExact(pixelRecords, PATH_RECORDS_PER_PIXEL), PATH_RECORD_BYTES);
         continuationQueue = ctx.createBuffer(continuationBytes,
                 VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
-                "path continuation queue " + renderW + "x" + renderH + "x2");
+                "path continuation queue " + renderW + "x" + renderH);
         skyCache = ctx.createBuffer(SKY_CACHE_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
                 "sky cache for bounced light");
         sunMap = ctx.createBuffer(SUN_MAP_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,

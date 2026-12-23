@@ -37,7 +37,7 @@ final class RtMetallicShininessShaderRegressionTest {
                 "the indirect GGX radiance path must use polished roughness");
         assertTrue(primary.contains("metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), metal)"),
                 "the primary guide must agree with the radiance path");
-        assertTrue(guides.contains("metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), endpointMetalness)"),
+        assertTrue(guides.contains("metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), metalness)"),
                 "transmission-endpoint guides must agree with the radiance path");
     }
 

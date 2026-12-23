@@ -115,6 +115,19 @@ public float dielectricReflectance(bool isWater, bool entering, float cosI, floa
     return entering ? 2.0 * face / (1.0 + face) : (face < 1.0 ? 0.0 : 1.0);
 }
 
+// The same for whatever the eye meets behind the first face, where chance has to decide. Head-on a pane mirrors one
+// part in thirteen. Nobody misses that in the second pane, but one ray in thirteen that comes back is a dot of something
+// else in all that is seen through it. So that much is left out, which at flat angles, where a pane becomes a mirror,
+// makes no difference.
+public float dielectricReflectanceBehind(bool isWater, bool entering, float cosI, float etaI, float etaT) {
+    float reflectance = dielectricReflectance(isWater, entering, cosI, etaI, etaT);
+    if (isWater || !entering || reflectance >= 1.0) {
+        return reflectance;
+    }
+    float headOn = dielectricReflectance(false, true, 1.0, etaI, etaT);
+    return max(reflectance - headOn, 0.0) / (1.0 - headOn);
+}
+
 // PCG hash RNG.
 public uint pcg(inout uint s) {
     s = s * 747796405u + 2891336453u;
