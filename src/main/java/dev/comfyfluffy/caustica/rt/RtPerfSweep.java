@@ -175,7 +175,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
-            RtComposite.probeTableShadows = false;
+            RtComposite.probeInlineRays = false;
             RtAccel.probeTerrainOnly = false;
             RtAccel.probeSolidCutouts = false;
         };
@@ -192,7 +192,8 @@ public final class RtPerfSweep {
         // cheaper scheme for exactly that piece could save at most, before anyone builds one.
         // Also answered then: the fog's lamp rays cost 2.3 ms and firing the faint ones too up to 1.4 ms more.
         // Answered on 2026-12-23: the sun map saves the fog 4.2 ms against a shadow ray per path, and tracing the
-        // camera ray in both passes instead of handing its surface over makes no difference.
+        // camera ray in both passes instead of handing its surface over makes no difference. Shadow rays followed inside
+        // the main shader instead of through the shader table save 4.5 ms.
         // This round: the 20 ms that are neither fog nor clouds. A probe that lets a ray through can make the
         // light it reaches cost more, so these rows are a lower limit.
         tests.add(new Variant("probe: terrain only (no mobs, items, particles)", false,
@@ -203,11 +204,10 @@ public final class RtPerfSweep {
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_SUN_RAY));
         tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
-        // Not a probe: the same rays and the same picture, traced another way (the time shown as added is what tracing
-        // them inside the main shader saves). 4.5 ms on 2026-12-23, when that became the default.
+        // Not a probe: the same rays and the same picture, traced another way.
         if (!ser) {
-            tests.add(new Variant("shadow rays through the shader table, as before", false,
-                    () -> RtComposite.probeTableShadows = true));
+            tests.add(new Variant("all rays inside the main shaders", false,
+                    () -> RtComposite.probeInlineRays = true));
         }
         if (fog) {
             // What the sun map saves for bounced light (shown as time added). 2.8 ms on 2026-12-23, when shadow rays

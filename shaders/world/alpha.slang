@@ -2,7 +2,8 @@
 // alpha, partly covered layers by chance, and glass and water tint a shadow ray and let it go on.
 //
 // Everything that traces against the world asks here, so all rays agree about what they pass: the any-hit shaders
-// (world.rahit.slang) and the shadow rays a raygen shader traces by itself (CAUSTICA_INLINE_SHADOWS in trace.slang).
+// (world.rahit.slang) and the rays a raygen shader follows by itself (CAUSTICA_INLINE_SHADOWS and
+// CAUSTICA_INLINE_RADIANCE in trace.slang).
 //  * terrain (per section): the custom index names the section table entry -> uv buffer, interpolate the atlas UV,
 //    pass below the cutoff (leaves, grass and glass are see-through).
 //  * entity (ENTITY_BIT) and particle (PARTICLE_BIT): the low bits name the entity geometry table entry ->
@@ -12,10 +13,11 @@
 import world_common;
 import math;
 
-[[vk::binding(2, 0)]] Sampler2D blockAlbedoAtlas;
-[[vk::binding(0, 1)]] Sampler2D entityAlbedoTex[];
+[[vk::binding(2, 0)]] public Sampler2D blockAlbedoAtlas;
+// Per-draw entity albedo slots. The arrays with the material pages follow it, see surface.slang.
+[[vk::binding(0, 1)]] public Sampler2D entityAlbedoTex[];
 
-// One triangle a ray has met but not yet stopped at.
+// One triangle a ray has met.
 public struct RayCandidate {
     public uint instance; // custom index: kind bits and table index
     public uint geometry;
@@ -28,7 +30,8 @@ public struct RayCandidate {
     public bool light;    // stands for light: shadow rays and the rays of the sun map
     public uint tag;      // hitFaultTag, for an index the tables refuse
 
-    float3 corners() {
+    // The weights of its three corners there.
+    public float3 corners() {
         return float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
     }
 };
@@ -261,19 +264,20 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
         return rayGoesOn();
     }
 
-    // Water radiance rays use a closest-hit-only SBT record. Shadow rays run this record: tint sunlight by
-    // the biome water color, then keep walking so submerged terrain is lit by colored transmission.
+    // What the ray sees of glass and water is shaded where it stops. (An any-hit shader hears of the water only, because
+    // the distant water sharing its record has to run its hand-off mask.)
+    if (bucket >= BUCKET_TRANSLUCENT && !hit.shadow) {
+        return rayStops();
+    }
+
+    // Shadow rays tint sunlight by the biome water color, then keep walking so submerged terrain is lit by colored
+    // transmission.
     if (bucket == BUCKET_WATER) {
-        // Loaded-chunk water radiance rays reach any-hit too (the SBT enables it so distant water can run its
-        // hand-off mask); accept them unchanged for closest-hit shading.
-        if (!hit.shadow) {
-            return rayStops();
-        }
         TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
         return rayGoesOnTinted(lerp(float3(1.0, 1.0, 1.0), pr.tint.rgb, WATER_SHADOW_TINT), true);
     }
 
-    // Translucent radiance rays use a closest-hit-only SBT record; shadow rays tint and pass through here.
+    // Shadow rays tint and pass through here.
     // This doesn't touch the atlas at all: a shadow ray only needs the pane's overall tint/opacity, so
     // MaterialHeader carries a precomputed whole-sprite average {r,g,b,a}; per-primitive biome tint is
     // applied here. The average is compiled once per resource epoch rather than copied per triangle.

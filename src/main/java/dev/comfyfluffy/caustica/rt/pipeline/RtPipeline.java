@@ -289,7 +289,7 @@ public final class RtPipeline {
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             if (withBlockAlbedoAtlas) {
-                // Raygen too: world_inline.rgen tests leaves and entity textures for its own shadow rays.
+                // Raygen too: it tests leaves and entity textures for the shadow rays it follows itself.
                 int atlasStages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
                         | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_RAYGEN_BIT_KHR : 0);
                 binds.get(2).binding(2).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
@@ -349,9 +349,10 @@ public final class RtPipeline {
                 VkDescriptorSetLayoutBinding.Buffer bl = VkDescriptorSetLayoutBinding.calloc(nb, stack);
                 java.nio.IntBuffer bindFlags = stack.mallocInt(nb);
                 for (int b = 0; b < nb; b++) {
-                    int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
+                    // Raygen for the rays it follows and shades itself.
+                    int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_RAYGEN_BIT_KHR;
                     if (b == ENTITY_ALBEDO_BINDING && hasAhit) {
-                        stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+                        stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
                     }
                     bl.get(b).binding(b).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                             .descriptorCount(bindlessTextures).stageFlags(stages);

@@ -220,8 +220,7 @@ public final class RtDeviceBringup {
             RAY_QUERY_FEATURE);
 
     private enum SerBackend {
-        // Follows its shadow rays itself, which on the GPU measured is far quicker than through the shader table.
-        NONE("none", null, "world_primary.rgen.spv", "world_inline.rgen.spv"),
+        NONE("none", null, "world_primary.rgen.spv", "world.rgen.spv"),
         EXT("EXT", VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME,
                 "world_primary.rgen.spv", "world_ser.rgen.spv"),
         // The vendor extension the EXT one was promoted from: same shader source, the driver's older path.
@@ -262,9 +261,14 @@ public final class RtDeviceBringup {
         return serBackend.worldRaygenShader;
     }
 
-    /** The indirect raygen with every ray sent through the shader table: for devices with reordering, and to compare. */
-    public static String worldTableRaygenShader() {
-        return "world.rgen.spv";
+    /** The indirect raygen that follows all its rays itself, not only its shadow rays: for the F8 test. */
+    public static String worldInlineRaygenShader() {
+        return "world_inline.rgen.spv";
+    }
+
+    /** The primary raygen that does the same. */
+    public static String worldPrimaryInlineRaygenShader() {
+        return "world_primary_inline.rgen.spv";
     }
 
     /** The indirect raygen built without Shader Execution Reordering, whatever the backend. */

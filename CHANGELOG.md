@@ -53,7 +53,7 @@
 - **New option: Simple Clouds in Reflections** (off by default). It makes rain cheaper, because the wet ground reflects the
   whole cloud deck. Reflected clouds look slightly brighter with it.
 - The F8 performance test now also measures what the fog costs and how much of that is its lamp rays, compares the ways
-  above with the old ones, and lists what the rest of the frame costs.
+  above with the old ones, tries following all other rays like the shadow rays, and lists what the rest of the frame costs.
 - **PBR packs need less video memory.** Their normal and specular maps no longer fill the game's own texture atlases as
   well, which a pack could make four times as large.
 - **Relief stops where it is too small to see.** Beyond about 8 blocks it fades into the normal map, which costs less.
