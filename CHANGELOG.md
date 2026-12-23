@@ -82,6 +82,8 @@
   is the same one.
 - **Less stutter on the way into rooms full of signs, chests and heads.** Each of them was worked out anew about a dozen times
   when it came into view. Now twice is enough, and where there are many the work is spread over more frames.
+- **Distant terrain interrupts the game less.** With Distant Horizons or Voxy, taking over new LODs kept the picture waiting
+  while they were packed for the graphics card. Another thread does that now.
 - **Damaged terrain repairs itself.** It has happened that the graphics card had a triangle of the terrain stored wrongly: a
   slanted piece of a block with a hole beside it, until the resource packs were reloaded. When a ray meets such a triangle
   now, its section is built again at once, and the log and the F8 report say what was wrong with it. What damages them is
