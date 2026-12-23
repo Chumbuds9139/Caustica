@@ -109,8 +109,9 @@ final class RtLightCollector {
      * How much stronger the light cast by a block must be to reach {@link #LAMP_POWER} for its light level.
      * Never below 1. It scales only the listed light: what the camera sees of the flame stays the texture's.
      *
-     * @param power the sum of {@link #quadPower} over ALL faces of the block, hidden ones too, so a lamp
-     *              sunk into a wall still gives a sixth of a free one
+     * @param power the sum of {@link #quadPower} over ALL faces of the block, faces a neighbour hides too, so a
+     *              lamp sunk into a wall still gives a sixth of a free one; less what the block's own faces
+     *              keep in ({@link RtLampShade})
      */
     static float lampGain(float power, int level) {
         if (!(power > 0.0f) || level <= 0) {
@@ -122,10 +123,12 @@ final class RtLightCollector {
     /**
      * Luminance x area / 4 of one face: its share of the block's light in an average direction. At the
      * engine's own emission strength, so a resource pack that dims a lamp is not undone by the gain.
+     *
+     * @param place receives where on the face the light is: aLo, aHi, bLo, bHi of its {@link Footprint}
      */
     static float quadPower(float[] x, float[] y, float[] z, float[] u, float[] v, TextureAtlasSprite sprite,
                            int materialId, float stateEmission, float tintR, float tintG, float tintB,
-                           RtMaterialRegistry.Snapshot materials) {
+                           RtMaterialRegistry.Snapshot materials, float[] place) {
         RtMaterialDesc.EmissionSource source = materials.material(materialId).emissionSource();
         RtEmissionGrid grid = materials.emissionGrid(materialId);
         if (source == RtMaterialDesc.EmissionSource.NONE
@@ -137,7 +140,13 @@ final class RtLightCollector {
         float cx = ey * fz - ez * fy, cy = ez * fx - ex * fz, cz = ex * fy - ey * fx;
         float area = (float) Math.sqrt(cx * cx + cy * cy + cz * cz);
         Footprint glow = new Footprint();
-        glow.scan(u, v, sprite, grid);
+        if (!glow.scan(u, v, sprite, grid)) {
+            return 0.0f;
+        }
+        place[0] = glow.aLo;
+        place[1] = glow.aHi;
+        place[2] = glow.bLo;
+        place[3] = glow.bHi;
         float factor = source == RtMaterialDesc.EmissionSource.LAB_PBR ? 1.0f : stateEmission;
         return luminance(glow.r * tintR, glow.g * tintG, glow.b * tintB)
                 * factor * RtMaterialRegistry.EMISSIVE_STRENGTH * area * 0.25f;

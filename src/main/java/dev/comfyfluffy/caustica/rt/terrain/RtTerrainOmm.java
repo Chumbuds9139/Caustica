@@ -414,6 +414,11 @@ final class RtTerrainOmm {
         return anyFail ? OMM_FULLY_TRANSPARENT : OMM_CLASS_UNSAFE;
     }
 
+    /** Whether a cutout texture is see-through at this place in the atlas, in every frame of its animation. */
+    static boolean isHole(TextureAtlasSprite sprite, float u, float v) {
+        return spriteRegionOmmState(sprite, u, v, u, v) == OMM_FULLY_TRANSPARENT;
+    }
+
     private static float clamp01(float v) {
         return Math.max(0.0f, Math.min(1.0f, v));
     }
