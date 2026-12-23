@@ -314,6 +314,8 @@ final class RtTerrainMesher {
                     capture.state = state;
                     capture.pos = m;
                     capture.holedKind = QuadCapture.holedKind(state.getBlock());
+                    capture.flatPictures = model.hasMaterialFlag(BakedQuad.FLAG_TRANSLUCENT)
+                            && flatPictures(model, blockEmitter, region, m, state, blockRandom, capture);
                     if (region instanceof RtSectionSnapshots.Region snapshot) {
                         capture.rainExposed = snapshot.isRainExposed(m);
                         capture.rainBiome = snapshot.isLiquidRainColumn(m);
@@ -344,11 +346,40 @@ final class RtTerrainMesher {
     }
 
 
-    /** One material snapshot's {@link RtLightCollector#lampGain} per block state, filled as states turn up. */
-    private record LampGains(RtMaterialRegistry.Snapshot materials, ConcurrentHashMap<BlockState, Float> gains) {
+    /**
+     * What is measured once per block state from its whole model, under one material snapshot: its
+     * {@link RtLightCollector#lampGain} and {@link RtFlatPictures#only}. Filled as states turn up.
+     */
+    private record ModelNotes(RtMaterialRegistry.Snapshot materials, ConcurrentHashMap<BlockState, Float> gains,
+                              ConcurrentHashMap<BlockState, Boolean> pictures) {
     }
 
-    private static volatile LampGains lampGains;
+    private static volatile ModelNotes modelNotes;
+
+    private static ModelNotes modelNotes(RtMaterialRegistry.Snapshot materials) {
+        ModelNotes notes = modelNotes;
+        if (notes == null || notes.materials != materials) {
+            modelNotes = notes = new ModelNotes(materials, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+        }
+        return notes;
+    }
+
+    /** Whether the see-through faces of this model, redstone dust for one, are not to be taken for glass. */
+    private static boolean flatPictures(BlockStateModel model, QuadEmitter blockEmitter, BlockAndTintGetter region,
+                                        BlockPos pos, BlockState state, RandomSource blockRandom, QuadCapture capture) {
+        ModelNotes notes = modelNotes(capture.materials);
+        Boolean known = notes.pictures.get(state);
+        if (known == null) {
+            capture.flatPictures = false;
+            blockRandom.setSeed(state.getSeed(pos));
+            model.emitQuads(blockEmitter, region, pos, state, blockRandom, direction -> false);
+            known = RtFlatPictures.only(capture.pending, capture.pendingCount,
+                    q -> q.sprite != null && RtTerrainOmm.hasClearTexel(q.sprite, q.uv));
+            capture.discardBlock();
+            notes.pictures.put(state, known);
+        }
+        return known;
+    }
 
     /** The smallest nether portal is six blocks and counts as one lamp of its level. */
     private static final int PORTAL_SHARE = 6;
@@ -359,11 +390,8 @@ final class RtTerrainMesher {
      */
     private static float lampGain(BlockStateModel model, QuadEmitter blockEmitter, BlockAndTintGetter region,
                                   BlockPos pos, BlockState state, RandomSource blockRandom, QuadCapture capture) {
-        LampGains cache = lampGains;
-        if (cache == null || cache.materials != capture.materials) {
-            lampGains = cache = new LampGains(capture.materials, new ConcurrentHashMap<>());
-        }
-        Float known = cache.gains.get(state);
+        ModelNotes notes = modelNotes(capture.materials);
+        Float known = notes.gains.get(state);
         if (known == null) {
             blockRandom.setSeed(state.getSeed(pos));
             model.emitQuads(blockEmitter, region, pos, state, blockRandom, direction -> false);
@@ -371,7 +399,7 @@ final class RtTerrainMesher {
             float power = capture.pendingPower() * (state.is(Blocks.NETHER_PORTAL) ? PORTAL_SHARE : 1);
             known = power > 0.0f ? RtLightCollector.lampGain(power, state.getLightEmission()) : 0.0f;
             capture.discardBlock();
-            cache.gains.put(state, known);
+            notes.gains.put(state, known);
         }
         return known;
     }
@@ -568,6 +596,8 @@ final class RtTerrainMesher {
 
         /** What {@link #holedKind} says about the current block. */
         Class<?> holedKind;
+        /** The see-through faces of the current block are cut-outs ({@link RtFlatPictures}). */
+        boolean flatPictures;
 
         // Coplanar resolution: putFabric() buffers a block's quads here, flushBlock() (called per block)
         // sorts out the ones that share a place (RtCoplanarQuads) and emits them. Pooled — reset each
@@ -634,7 +664,7 @@ final class RtTerrainMesher {
 
             ChunkSectionLayer layer = quad.chunkLayer();
             q.cutout = layer != ChunkSectionLayer.SOLID;
-            q.translucent = layer == ChunkSectionLayer.TRANSLUCENT;
+            q.translucent = layer == ChunkSectionLayer.TRANSLUCENT && !flatPictures;
 
             // Fabric colors are authored albedo. Continuity uses them for already-resolved overlay tint;
             // ordinary biome-tinted quads retain tintIndex and are multiplied by the world tint below.

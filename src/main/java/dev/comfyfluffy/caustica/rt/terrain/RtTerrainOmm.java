@@ -315,14 +315,16 @@ final class RtTerrainOmm {
         float maxU = Math.max(tu0, Math.max(tu1, tu2));
         float minV = Math.min(tv0, Math.min(tv1, tv2));
         float maxV = Math.max(tv0, Math.max(tv1, tv2));
-        return spriteRegionOmmState(sprite, minU, minV, maxU, maxV);
+        return spriteRegionOmmState(sprite, minU, minV, maxU, maxV, OMM_ALPHA_CUTOFF);
     }
 
     private static float triangleUv(float v0, float v1, float v2, float b, float c) {
         return v0 + (v1 - v0) * b + (v2 - v0) * c;
     }
 
-    private static int spriteRegionOmmState(TextureAtlasSprite sprite, float minU, float minV, float maxU, float maxV) {
+    /** The state of a region of the atlas; texels of at least {@code cutoff} alpha are opaque. */
+    private static int spriteRegionOmmState(TextureAtlasSprite sprite, float minU, float minV, float maxU, float maxV,
+                                            int cutoff) {
         if (!Float.isFinite(minU) || !Float.isFinite(minV) || !Float.isFinite(maxU) || !Float.isFinite(maxV)) {
             return OMM_CLASS_UNSAFE;
         }
@@ -358,11 +360,11 @@ final class RtTerrainOmm {
         localMaxU = clamp01(localMaxU);
         localMinV = clamp01(localMinV);
         localMaxV = clamp01(localMaxV);
-        return spriteRegionCutoutState(contents, localMinU, localMinV, localMaxU, localMaxV);
+        return spriteRegionCutoutState(contents, localMinU, localMinV, localMaxU, localMaxV, cutoff);
     }
 
     private static int spriteRegionCutoutState(SpriteContents contents,
-                                               float minU, float minV, float maxU, float maxV) {
+                                               float minU, float minV, float maxU, float maxV, int cutoff) {
         int width = contents.width();
         int height = contents.height();
         // Inset by a sub-texel epsilon so a footprint whose edges sit exactly on texel
@@ -397,7 +399,7 @@ final class RtTerrainOmm {
             for (int y = y0; y < y1; y++) {
                 for (int x = x0; x < x1; x++) {
                     int alpha = ARGB.alpha(image.getPixel(frameX + x, frameY + y));
-                    if (alpha >= OMM_ALPHA_CUTOFF) {
+                    if (alpha >= cutoff) {
                         anyPass = true;
                     } else {
                         anyFail = true;
@@ -416,7 +418,23 @@ final class RtTerrainOmm {
 
     /** Whether a cutout texture is see-through at this place in the atlas, in every frame of its animation. */
     static boolean isHole(TextureAtlasSprite sprite, float u, float v) {
-        return spriteRegionOmmState(sprite, u, v, u, v) == OMM_FULLY_TRANSPARENT;
+        return spriteRegionOmmState(sprite, u, v, u, v, OMM_ALPHA_CUTOFF) == OMM_FULLY_TRANSPARENT;
+    }
+
+    /** Whether any of the texture a quad shows is fully clear; {@code uv} are its corners in the atlas. */
+    static boolean hasClearTexel(TextureAtlasSprite sprite, long[] uv) {
+        float minU = Float.POSITIVE_INFINITY, minV = Float.POSITIVE_INFINITY;
+        float maxU = Float.NEGATIVE_INFINITY, maxV = Float.NEGATIVE_INFINITY;
+        for (long corner : uv) {
+            float u = Float.intBitsToFloat((int) (corner >>> 32));
+            float v = Float.intBitsToFloat((int) corner);
+            minU = Math.min(minU, u);
+            maxU = Math.max(maxU, u);
+            minV = Math.min(minV, v);
+            maxV = Math.max(maxV, v);
+        }
+        int state = spriteRegionOmmState(sprite, minU, minV, maxU, maxV, 1);
+        return state == OMM_CLASS_MIXED || state == OMM_FULLY_TRANSPARENT;
     }
 
     private static float clamp01(float v) {
