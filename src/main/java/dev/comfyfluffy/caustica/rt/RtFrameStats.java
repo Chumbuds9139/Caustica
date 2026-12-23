@@ -123,6 +123,11 @@ public final class RtFrameStats {
 
     private static final List<GarbageCollectorMXBean> GC_BEANS = ManagementFactory.getGarbageCollectorMXBeans();
 
+    /** The name of the garbage collector's first part, which tells which one it is. */
+    static String garbageCollector() {
+        return GC_BEANS.isEmpty() ? "no garbage collector" : GC_BEANS.getFirst().getName();
+    }
+
     private static long gcCollections() {
         long total = 0;
         for (GarbageCollectorMXBean bean : GC_BEANS) {

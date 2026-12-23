@@ -118,7 +118,8 @@ public final class RtPerfSweep {
             say(Component.translatable("caustica.options.perfTest.needWorld"), false);
             return;
         }
-        slowMoments = RtSlowFrames.INSTANCE.report(System.currentTimeMillis(), ZoneId.systemDefault());
+        long wallMillis = System.currentTimeMillis();
+        slowMoments = RtSlowFrames.INSTANCE.report(wallMillis, ZoneId.systemDefault()) + RtSlowFrames.INSTANCE.places(wallMillis);
         buildVariants();
         results.clear();
         stageTotals.clear();
@@ -165,7 +166,7 @@ public final class RtPerfSweep {
                 + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s, time %d, tables: %s", bounces, spp, ris,
                 cloudText, fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
                 ser ? "on" : "off", weather, time, gpu != null ? gpu.tablePlacement() : "unknown")
-                + "\npicture: " + picture();
+                + "\npicture: " + picture() + "\ncomputer: " + computer();
         restore = () -> {
             CausticaConfig.Rt.Composite.MAX_BOUNCES.set(bounces);
             CausticaConfig.Rt.Composite.SPP.set(spp);
@@ -240,6 +241,12 @@ public final class RtPerfSweep {
                 + ", VSync " + (mc.options.enableVsync().get() ? "on" : "off")
                 + ", view distance " + mc.options.getEffectiveRenderDistance()
                 + ", video memory " + VulkanDiagnostics.videoMemory() + ", " + RtDeviceBringup.gpuName();
+    }
+
+    private static String computer() {
+        Runtime java = Runtime.getRuntime();
+        return String.format(Locale.ROOT, "%d processor threads, Java memory %d of %d MB in use, %s", java.availableProcessors(),
+                java.totalMemory() - java.freeMemory() >> 20, java.maxMemory() >> 20, RtFrameStats.garbageCollector());
     }
 
     private static Variant baselineVariant() {
