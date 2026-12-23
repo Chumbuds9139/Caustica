@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.client.gui;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.client.RtVideoOptions;
+import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -325,7 +326,8 @@ public final class RtSubScreens {
         return List.of(
                 CausticaConfig.Rt.Composite.SSS,
                 CausticaConfig.Rt.Composite.WEATHER_LIGHTING,
-                CausticaConfig.Rt.Composite.METALLIC_SHININESS);
+                CausticaConfig.Rt.Composite.METALLIC_SHININESS,
+                CausticaConfig.Rt.Terrain.GLASS_FRAMES);
     }
 
     private static List<CausticaConfig.RuntimeSetting<?>> waterSettings() {
@@ -482,6 +484,35 @@ public final class RtSubScreens {
                 CausticaConfig.Rt.Lights.STATS,
                 CausticaConfig.Rt.Lights.DUMP,
                 CausticaConfig.Rt.Lights.DUMP_RADIUS);
+    }
+
+    /** Settings that are built into the terrain's sections: a new value shows in those that are built after it. */
+    private static final List<CausticaConfig.RuntimeSetting<?>> TERRAIN_SETTINGS = List.of(
+            CausticaConfig.Rt.Omm.ENABLED,
+            CausticaConfig.Rt.Omm.SUBDIVISION,
+            CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS,
+            CausticaConfig.Rt.Lights.MIN_FILL_RATIO,
+            CausticaConfig.Rt.Terrain.BLAS_COMPACTION,
+            CausticaConfig.Rt.Terrain.GLASS_FRAMES);
+
+    /** What the reset buttons do: the defaults, in the terrain that is there as well. */
+    static void resetToDefaults(List<CausticaConfig.RuntimeSetting<?>> settings) {
+        List<Object> before = terrainValues();
+        for (CausticaConfig.RuntimeSetting<?> setting : settings) {
+            setting.resetToDefault();
+        }
+        CausticaConfig.save();
+        if (!before.equals(terrainValues())) {
+            RtTerrain.requestFullClear();
+        }
+    }
+
+    private static List<Object> terrainValues() {
+        List<Object> values = new ArrayList<>();
+        for (CausticaConfig.RuntimeSetting<?> setting : TERRAIN_SETTINGS) {
+            values.add(setting.get());
+        }
+        return values;
     }
 
     /**

@@ -13,6 +13,9 @@
   one, so any screen faster than the output showed it for a moment and the rendered one for the rest of the frame: twice the
   pictures, but hardly smoother motion. Now each stays for the same time. On a screen that can show every picture, motion
   should look clearly smoother. New option: Even Frame Pacing (on by default), under Frame Generation.
+- **Glass that touches is one window.** Blocks and panes of the same glass share one frame around the outside, and what is
+  inside is clear: no lines between the blocks, and none of the dots that the texture has. No resource pack is needed. New
+  option: Glass Frames (Connected, Hidden or Vanilla), under Effects.
 
 ### Changes
 
@@ -76,6 +79,8 @@
   upper border of the same texture. On the side of a grass block that is its green edge: a thin green line above whatever
   comes below, and bright green specks beside the hanging grass. The relief now goes on into the next block only where that
   is the same one.
+- **Reset to Defaults reaches the terrain.** Boost Weak Lamps and a few others kept showing the old value in the places
+  already loaded.
 - **No white dots beside torches while you walk.** The spot of wall right behind a torch is so bright that the few rays which
   found it on their way through the room showed as white dots. Its light now reaches the room evenly, and dark corners of
   rooms lit by lamps are less grainy too.

@@ -288,15 +288,19 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
     // non-linearly. The caller multiplies the tints of stacked panes.
     if (bucket == BUCKET_TRANSLUCENT) {
         TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
-        MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
-        float3 avgColor = max(materialHeader.average.rgb * pr.tint.rgb,
+        // The middle and the frame of a glass block have an average of their own (RtGlassLook.filter).
+        uint part = asuint(pr.tint.w);
+        float4 average = part != 0u
+                ? float4((uint4(part, part, part, part) >> uint4(0u, 7u, 14u, 21u)) & 127u) / 127.0
+                : ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)].average;
+        float3 avgColor = max(average.rgb * pr.tint.rgb,
                 float3(1.0e-3, 1.0e-3, 1.0e-3));
         float3 colorExtinction = max(-log(avgColor), float3(0.0, 0.0, 0.0));
         // The neutral floor is a flat per-hit dimming, NOT scaled by alpha: vanilla clear glass has a low
         // natural alpha, so folding it into the alpha-scaled term crushed it to near-zero for exactly the
         // white/clear-glass case it's meant to cover.
         return rayGoesOnTinted(
-                exp(-colorExtinction * materialHeader.average.a - TRANSLUCENT_NEUTRAL_EXTINCTION), false);
+                exp(-colorExtinction * average.a - TRANSLUCENT_NEUTRAL_EXTINCTION), false);
     }
 
     // Cutout geometry: alpha from the atlas. The primitive index restarts at 0 per geometry, so re-add this

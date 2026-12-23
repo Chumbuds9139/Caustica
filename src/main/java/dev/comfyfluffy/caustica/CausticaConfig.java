@@ -132,7 +132,8 @@ public final class CausticaConfig {
         FILE.setComment("terrain",
                 " Render-thread terrain work is bounded by dispatch/result counts per streaming pass.\n"
                         + " Buffer fill and BLAS/OMM preparation run on workers. max-inflight-sections bounds\n"
-                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.");
+                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.\n"
+                        + " glass-frames: connected (glass that touches shares one frame), hidden or vanilla.");
         FILE.setComment("frame-generation",
                 " DLSS Frame Generation. Default off; gated additionally by hardware/driver availability\n"
                         + " (the driver's NGX capability query reports FrameGeneration_Available; RTX 40/50 series only).\n"
@@ -1217,8 +1218,19 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.rebaseDistanceBlocks", "terrain.rebase-distance-blocks", 128, 0);
             public static final BooleanSetting BLAS_COMPACTION =
                     bool("caustica.rt.blasCompaction", "terrain.blas-compaction", true);
+            /** The frames that the textures of glass blocks and panes have. Meshed in, so a change needs a full rebuild. */
+            public static final StringSetting GLASS_FRAMES =
+                    string("caustica.rt.glassFrames", "terrain.glass-frames", "connected", Terrain::sanitizeGlassFrames);
 
             private Terrain() {
+            }
+
+            private static String sanitizeGlassFrames(String value) {
+                return value == null ? "connected" : switch (value.toLowerCase(java.util.Locale.ROOT)) {
+                    case "hidden", "none", "off" -> "hidden";
+                    case "vanilla" -> "vanilla";
+                    default -> "connected";
+                };
             }
         }
 

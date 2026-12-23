@@ -235,6 +235,7 @@ public final class RtVideoOptions {
             subsurfaceScattering(),
             weatherLighting(),
             metallicShininess(),
+            glassFrames(),
         };
     }
 
@@ -405,6 +406,22 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> dofEnabled() {
         return bool("caustica.options.rt.dof", CausticaConfig.Rt.Dof.ENABLED);
+    }
+
+    private static final List<String> GLASS_FRAMES = List.of("connected", "hidden", "vanilla");
+
+    private static OptionInstance<String> glassFrames() {
+        StringSetting setting = CausticaConfig.Rt.Terrain.GLASS_FRAMES;
+        return new OptionInstance<>(
+            "caustica.options.rt.glassFrames",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.glassFrames.tooltip")),
+            (caption, value) -> Component.translatable("caustica.options.rt.glassFrames." + value),
+            new OptionInstance.Enum<>(GLASS_FRAMES, Codec.STRING),
+            setting.get(),
+            value -> {
+                setting.set(value);
+                RtTerrain.requestFullClear(); // the frames are part of each section's mesh
+            });
     }
 
     private static final List<String> DOF_FOCUS_MODES = List.of("manual", "auto");

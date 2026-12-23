@@ -133,10 +133,7 @@ public class RtVideoOptionsScreen extends OptionsSubScreen {
      */
     private Button resetAllButton() {
         Button button = Button.builder(Component.translatable("caustica.options.rt.resetAll"), clicked -> {
-            for (CausticaConfig.RuntimeSetting<?> setting : RtSubScreens.allResettableSettings()) {
-                setting.resetToDefault();
-            }
-            CausticaConfig.save();
+            RtSubScreens.resetToDefaults(RtSubScreens.allResettableSettings());
             this.minecraft.gui.setScreen(new RtVideoOptionsScreen(this.rtParent, this.rtOptions));
         }).width(310).build();
         button.setTooltip(Tooltip.create(Component.translatable("caustica.options.rt.resetAll.tooltip")));

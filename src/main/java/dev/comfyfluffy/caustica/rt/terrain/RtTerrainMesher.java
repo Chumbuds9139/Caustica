@@ -1,7 +1,9 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
+import dev.comfyfluffy.caustica.mixin.SpriteContentsAccessor;
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
@@ -41,6 +43,7 @@ import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
@@ -65,6 +68,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
@@ -253,6 +257,7 @@ final class RtTerrainMesher {
         capture.view = region;
         fluidCapture.cur = mesh;
         boolean boostLamps = CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.value();
+        capture.glassFrames = CausticaConfig.Rt.Terrain.GLASS_FRAMES.get();
         Predicate<BlockState> seeThrough = s -> {
             BlockStateModel model = modelSet.get(s);
             return model != null && model.hasMaterialFlag(BakedQuad.FLAG_TRANSLUCENT);
@@ -354,10 +359,12 @@ final class RtTerrainMesher {
 
     /**
      * What is measured once per block state from its whole model, under one material snapshot: its
-     * {@link RtLightCollector#lampGain} and {@link RtFlatPictures#only}. Filled as states turn up.
+     * {@link RtLightCollector#lampGain} and {@link RtFlatPictures#only}. Filled as states turn up. And what the textures
+     * of glass blocks look like.
      */
     private record ModelNotes(RtMaterialRegistry.Snapshot materials, ConcurrentHashMap<BlockState, Float> gains,
-                              ConcurrentHashMap<BlockState, Boolean> pictures) {
+                              ConcurrentHashMap<BlockState, Boolean> pictures,
+                              ConcurrentHashMap<TextureAtlasSprite, Optional<RtGlassLook>> glass) {
     }
 
     private static volatile ModelNotes modelNotes;
@@ -365,9 +372,19 @@ final class RtTerrainMesher {
     private static ModelNotes modelNotes(RtMaterialRegistry.Snapshot materials) {
         ModelNotes notes = modelNotes;
         if (notes == null || notes.materials != materials) {
-            modelNotes = notes = new ModelNotes(materials, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+            modelNotes = notes = new ModelNotes(materials, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
+                    new ConcurrentHashMap<>());
         }
         return notes;
+    }
+
+    private static RtGlassLook glassLook(RtMaterialRegistry.Snapshot materials, TextureAtlasSprite sprite) {
+        return modelNotes(materials).glass.computeIfAbsent(sprite, key -> {
+            SpriteContents contents = key.contents();
+            NativeImage image = ((SpriteContentsAccessor) contents).caustica$originalImage();
+            return image == null || contents.isAnimated() ? Optional.empty()
+                    : Optional.ofNullable(RtGlassLook.of(image::getPixel, contents.width(), contents.height()));
+        }).orElse(null);
     }
 
     /** Whether the see-through faces of this model, redstone dust for one, are not to be taken for glass. */
@@ -604,6 +621,10 @@ final class RtTerrainMesher {
         Class<?> holedKind;
         /** The see-through faces of the current block are cut-outs ({@link RtFlatPictures}). */
         boolean flatPictures;
+        /** {@link CausticaConfig.Rt.Terrain#GLASS_FRAMES}. */
+        String glassFrames;
+        private final RtGlassJoins glassJoins = new RtGlassJoins();
+        private final RtConnectedGlass glassCutter = new RtConnectedGlass();
 
         // Coplanar resolution: putFabric() buffers a block's quads here, flushBlock() (called per block)
         // sorts out the ones that share a place (RtCoplanarQuads) and emits them. Pooled — reset each
@@ -830,15 +851,42 @@ final class RtTerrainMesher {
             return view.getBlockState(cullPos.setWithOffset(pos, direction)) == state;
         }
 
-        /** Emit one resolved quad into its section bucket (2 triangles, corner UVs, per-prim records). */
+        /** Emit one resolved quad, a face of glass without the frames it is not to have. */
         private void emit(PendingQuad q) {
+            if (!q.translucent) {
+                write(q, 0.0f);
+                return;
+            }
+            boolean glass = !"vanilla".equals(glassFrames) && RtGlassJoins.isGlass(state.getBlock());
+            if (glass) {
+                glassJoins.look(view, pos, state, q, originX, originZ);
+                if (glassJoins.betweenPanes(q, originY)) {
+                    return;
+                }
+            }
             // Recess translucent (glass / ice) faces slightly into their own block. Vanilla culls a glass
             // face that touches a full solid block, but KEEPS the one touching a non-occluding neighbour
             // (slabs / stairs) — which lands exactly coplanar with that neighbour's face and z-fights. A tiny
             // inward inset makes the glass resolve consistently behind the neighbour's surface.
-            if (q.translucent) {
-                q.push(-TRANSLUCENT_INSET);
+            q.push(-TRANSLUCENT_INSET);
+            if (!glass || !cutGlass(q)) {
+                write(q, 0.0f);
             }
+        }
+
+        private boolean cutGlass(PendingQuad q) {
+            RtGlassLook look = glassLook(materials, q.sprite);
+            RtPictureAxes axes = look != null ? RtPictureAxes.of(q) : null;
+            return axes != null && glassCutter.cut(q, axes, look, "connected".equals(glassFrames) ? glassJoins : null,
+                    q.sprite.getU0(), q.sprite.getV0(), q.sprite.getU1(), q.sprite.getV1(), filter -> write(q, filter));
+        }
+
+        /**
+         * Write one quad into its section bucket (2 triangles, corner UVs, per-prim records).
+         *
+         * @param filter what a part of a glass block does to light that passes, or 0 to leave that to its material
+         */
+        private void write(PendingQuad q, float filter) {
             // Rays only ask about triangles of the cutout bucket, so what they may pass goes there.
             Geom g = q.lightOnly ? cur.backs()
                     : q.translucent ? cur.translucent()
@@ -871,7 +919,7 @@ final class RtTerrainMesher {
                 prim.add(q.tr);
                 prim.add(q.tg);
                 prim.add(q.tb);
-                prim.add(0f);
+                prim.add(filter);
                 prim.add(Float.intBitsToFloat(q.materialId)); // TerrainPrim.materialId uint bits
                 int flags = goesOn | (q.kind == PORTAL_NETHER ? TERRAIN_PRIM_PORTAL_NETHER
                         : q.kind == PORTAL_END ? TERRAIN_PRIM_PORTAL_END : 0);
