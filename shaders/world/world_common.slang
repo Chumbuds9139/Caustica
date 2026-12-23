@@ -274,6 +274,10 @@ public struct WorldPush {
     // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). It has a buffer of
     // its own because this record is in video memory, which the CPU is slow to read and loses with the device.
     public uint64_t hitFaultAddr;
+    // Vanilla's enchantment glint this frame (RtComposite.glintPush): xy = how far the pattern has moved, in
+    // texture widths, z = the strength from the accessibility options, w = the light that shows as full brightness
+    // on the display, so the glint is as bright as vanilla's in a cave and at noon.
+    public float4   glint;
 };
 
 // Which lookup refused its index (x of the record at WorldPush.hitFaultAddr). Mirrored by RtComposite's log.
@@ -662,12 +666,12 @@ public static const uint PRIM_WEATHER = 16u;
 // PAYLOAD_WEATHER_SNOW (and deliberately not PAYLOAD_WEATHER), which shades the flake as an ordinary
 // white billboard — NEE, RIS and hand light included — like every other particle.
 public static const uint PRIM_WEATHER_SNOW = 32u;
-// Prim.flags (entity prims): an enchantment/foil glint overlay captured by RtEntityCollector. Tagging
-// lets world.rchit shade it with a dedicated branch — an animated, self-lit shimmer (the same special
-// capture the portal surfaces get) instead of a scene-lit paint — while world.rahit keeps the vanilla
-// alpha cutout (discard texels below 0.1), so the armour/body shows where the texture has no streak.
+// Prim.flags (entity prims): vanilla's enchantment glint runs over this surface. aux1 then holds the glint
+// texture's slot in bits 0-15 and the size of the pattern (GLINT_ENTITY, GLINT_ARMOUR, otherwise an item's) above.
 // Entity-only bit: terrain never sets it, and the weather bit (16) is unambiguous there.
 public static const uint PRIM_GLINT = 8u;
+public static const uint GLINT_ENTITY = 1u;
+public static const uint GLINT_ARMOUR = 2u;
 // Prim.flags (entity prims): vanilla's overlay texture (OverlayTexture), which its entity shader mixes
 // into the surface colour before lighting. PRIM_OVERLAY_RED is the hurt/death flash (rows 0-7 of the
 // texture: red at alpha 178/255, so the surface keeps 70% of its colour); bits 8-11 hold the white-flash
@@ -675,20 +679,28 @@ public static const uint PRIM_GLINT = 8u;
 // does in vanilla, whose red rows ignore u. Entity-only: terrain's bit 7 and up are not these.
 public static const uint PRIM_OVERLAY_RED = 128u;
 public static const uint PRIM_OVERLAY_WHITE_SHIFT = 8u;
-// Vanilla's glint shader scrolls its sample UV diagonally over time via a per-frame TextureMat; the
-// hit shaders apply the same drift so the whole streak pattern moves (a static any-hit mask over a
-// scrolling colour would freeze the streak shapes). Texture widths per second, matched to the old
-// item-shimmer pace (the 26.x armor_entity_glint transform scrolls at a different, slower rate).
-public static const float GLINT_SCROLL_U = 0.25;
-public static const float GLINT_SCROLL_V = 0.125;
 
-// Shared glint-UV scroll (see PRIM_GLINT). Both world.rahit (coverage gate) and world.rchit (shading)
-// must sample the same scrolled texel, so this single transform keeps the any-hit gate and the
-// closest-hit colour in lock-step on the moving pattern.
-public float2 glintScrolledUv(MaterialHeader header, float2 uv, float time) {
-    float2 localUv = (uv - header.albedoUv.xy) * header.albedoUv.zw;
-    float2 scrolled = frac(localUv + float2(time * GLINT_SCROLL_U, time * GLINT_SCROLL_V));
-    return header.albedoUv.xy + scrolled / header.albedoUv.zw;
+// Shared exponent colour, 9 bits a channel (DXGI_FORMAT_R9G9B9E5_SHAREDEXP), implemented locally because Slang
+// exposes no packing intrinsic.
+public uint packRgb9e5(float3 value) {
+    float3 v = clamp(value, 0.0, 65408.0);
+    float maxChannel = max(v.x, max(v.y, v.z));
+    uint exponent = maxChannel < exp2(-16.0)
+            ? 0u : uint(floor(log2(maxChannel))) + 16u;
+    exponent = min(exponent, 31u);
+    float scale = exp2(float(int(exponent) - 24));
+    uint maxMantissa = uint(floor(maxChannel / scale + 0.5));
+    if (maxMantissa == 512u && exponent < 31u) {
+        exponent++;
+        scale *= 2.0;
+    }
+    uint3 mantissa = min(uint3(floor(v / scale + 0.5)), uint3(511u, 511u, 511u));
+    return mantissa.x | (mantissa.y << 9u) | (mantissa.z << 18u) | (exponent << 27u);
+}
+
+public float3 unpackRgb9e5(uint p) {
+    float scale = exp2(float(int(p >> 27u) - 24));
+    return float3(p & 0x1ffu, (p >> 9u) & 0x1ffu, (p >> 18u) & 0x1ffu) * scale;
 }
 
 // Largest finite half. The payload's half3 lanes carry HDR values (sky radiance most of all), so
@@ -708,10 +720,10 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray, bit 23 sky without discs.
+    public uint  flags;       // bits 0..1 material, bit 2 celestial, bit 3 water-entering, bits 4..6 emission source, bit 7 emitter-in-list, bit 8 dynamic entity, bit 9 weather, bit 10 unlit (light, no surface), bit 11 ray still in water (miss), bit 12 rain-exposed water (hit), bit 14 ray-traced viewmodel, bits 20-21 camera-in-solid back-face skip (request, answer), bit 22 sun map ray, bit 23 sky without discs, bit 24 enchantment glint.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
-    public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
+    public uint   iorTransmission; // packHalf2x16(IOR, transmission factor), or a glint's light (PAYLOAD_GLINT)
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
@@ -767,6 +779,9 @@ public static const uint PAYLOAD_TERRAIN_BACK_FACE = 2097152u;
 // A ray of the sun map (sunmap.slang), which wants to know where the light stops and nothing about the surface:
 // world.rchit answers a terrain hit with its distance and, as its material, whether light passes through.
 public static const uint PAYLOAD_SUN_MAP_RAY = 4194304u;
+// Set by world.rchit on an opaque surface with an enchantment glint: iorTransmission, which only transparent
+// surfaces need, holds the light the glint adds there (packRgb9e5).
+public static const uint PAYLOAD_GLINT = 16777216u;
 // WorldPush.hitFault.w: bits 0-23 instance custom index, bits 24-25 geometry index, bit 31 reordered trace.
 public static const uint HIT_FAULT_REORDERED = 0x80000000u;
 // Bits 26-27: where the index was refused. 0 = inside a hit shader; the other two are the indirect
@@ -849,8 +864,8 @@ public struct Prim {
     public float4 tint;   // rgb = un-premultiplied vertex/model tint, w = bindless albedo texture slot
     public uint materialId;
     public uint flags;
-    public uint aux0;     // asfloat(aux0) = primitive coverage multiplier for stochastic alpha/glint
-    public uint aux1;
+    public uint aux0;     // asfloat(aux0) = primitive coverage multiplier for stochastic alpha
+    public uint aux1;     // the enchantment glint on this surface (PRIM_GLINT)
 };
 
 // Terrain per-triangle record (48 B). The final 16-byte lane contains integer geometry-local metadata;

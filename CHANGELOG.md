@@ -82,6 +82,9 @@
     half of their own light. Lava in a cauldron is as bright as lava.
 - **Plants, leaves and grass blocks look as they are drawn.** Flowers showed their mirror image through their own holes, tree
   crowns came out a third too dense, and grass blocks in the hand flickered between two pictures.
+- **Enchanted things shimmer as in vanilla.** Items in frames, on the ground and in the hands of others showed no enchantment at
+  all, an enchanted shield was purple all over, and the shimmer on armour was small and grainy. All of it now has vanilla's
+  pattern, colour and speed, and follows Glint Speed and Glint Strength in the accessibility options.
 - **Iron looks like metal**, and so do copper grates and bulbs. Rails, bells, turtle and sniffer eggs and end portal frames are
   no longer polished like metal or glass.
 - **Quick edits show at once.** Fast digging or a running redstone clock could freeze a section, and blocks at section borders

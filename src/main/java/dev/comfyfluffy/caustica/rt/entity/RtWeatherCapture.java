@@ -216,7 +216,6 @@ public final class RtWeatherCapture {
         // shading a blue billboard. The sheets stay real geometry — terrain occlusion and the heightmap
         // clip are kept — and their alpha is stochastic coverage.
         capture.currentPrimFlags = RtEntityCapture.PRIM_FLAG_WEATHER;
-        capture.currentGlintArmorSlot = 0; // weather never carries a glint armour context
         try {
             // Rain is a water droplet and gets the refractive branch in raygen.
             captured += captureColumns(capture, out, state.rainColumns, camPos, RAIN_MAX_ALPHA,

@@ -10,6 +10,7 @@ import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.ExternalTextureProvider;
@@ -343,27 +344,35 @@ public final class RtEntityTextures {
     }
 
     /**
-     * Whether {@code renderType} draws its own texture AND an enchantment glint in one pass. 26.x folded
-     * the glint into the base render type for foil armour ({@code armorCutoutNoCullGlint}: the armour
-     * texture in Sampler0, the glint in GlintSampler) and for enchanted tridents and plain shields
-     * ({@code entitySolidGlint}); only trimmed armour and patterned shields still draw the glint as a
-     * separate overlay whose Sampler0 is the glint texture itself.
+     * The enchantment glint {@code renderType} draws together with its own texture, as
+     * {@link RtEntityCapture#currentGlint} takes it, or 0: enchanted armour, tridents and plain shields.
      */
-    public boolean hasGlintSampler(RenderType renderType) {
+    int glintOf(RenderType renderType) {
+        return glint(samplerLocation(renderType, GLINT_SAMPLER, glintLocationCache));
+    }
+
+    boolean hasGlintSampler(RenderType renderType) {
         return samplerLocation(renderType, GLINT_SAMPLER, glintLocationCache) != null;
     }
 
-    /** Bindless slot of a combined render type's glint texture (GlintSampler), or 0 if unresolvable. */
-    public int glintSlotFor(RenderType renderType) {
-        Identifier location = samplerLocation(renderType, GLINT_SAMPLER, glintLocationCache);
-        return location == null ? 0 : slotForTexture(location);
+    /**
+     * The glint of a render type that draws nothing else, over what is there already: enchanted armour with a trim
+     * and shields with a pattern.
+     */
+    int separateGlintOf(RenderType renderType) {
+        return glint(textureLocation(renderType));
     }
 
-    /** Material of a combined render type's glint texture, resolved like a standalone glint overlay's. */
-    public int glintMaterialIdFor(RenderType renderType) {
-        if (!entityPbr()) return RtMaterialRegistry.INSTANCE.entityFallbackId(false);
-        return RtMaterialRegistry.INSTANCE.resolveEntityTexture(
-                samplerLocation(renderType, GLINT_SAMPLER, glintLocationCache), false);
+    /** The glint of an item made of baked quads. */
+    int itemGlint() {
+        return slotForTexture(ItemFeatureRenderer.ENCHANTED_GLINT_ITEM);
+    }
+
+    /** The two textures come with a pattern size of their own (RenderTypes, TextureTransform). */
+    private int glint(Identifier texture) {
+        int slot = texture == null ? 0 : slotForTexture(texture);
+        return slot == 0 ? 0 : slot | (ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR.equals(texture)
+                ? RtEntityCapture.GLINT_ARMOUR : RtEntityCapture.GLINT_ENTITY);
     }
 
     /** Recover the resource Identifier of {@code renderType}'s primary texture (Sampler0), or null. */

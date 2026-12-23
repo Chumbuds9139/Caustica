@@ -33,6 +33,7 @@ import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.BlockItem;
@@ -2292,7 +2293,9 @@ public final class RtComposite {
                     selectedPushSlot.tableLimits,
                     // WorldPush.hitFaultAddr: written by the hit shaders, read back and cleared above when
                     // this ring slot is selected again.
-                    selectedPushSlot.hitFaultAddress
+                    selectedPushSlot.hitFaultAddress,
+                    // WorldPush.glint: vanilla's enchantment glint this frame.
+                    glintPush()
             ).write(push);
             MemoryUtil.memCopy(MemoryUtil.memAddress(push), pushBuf.mapped, WORLD_PUSH_SIZE);
             int flushBytes = Math.max(WORLD_PUSH_SIZE, READY_MASK_OFFSET + readyMaskBytes);
@@ -3282,6 +3285,17 @@ public final class RtComposite {
         float scale = intensity * Math.clamp(NIGHT_VISION_FLOOR / applied, NIGHT_VISION_FILL_MIN, NIGHT_VISION_FILL_MAX);
         return new Float4(srgbToLinear(color.x()) * scale, srgbToLinear(color.y()) * scale,
                 srgbToLinear(color.z()) * scale, intensity);
+    }
+
+    /**
+     * WorldPush.glint: where vanilla's enchantment glint has moved to (TextureTransform.setupGlintTexturing), its
+     * strength, both with the player's accessibility options, and the light that the display shows as white.
+     */
+    private Float4 glintPush() {
+        var options = Minecraft.getInstance().options;
+        long millis = (long) (Util.getMillis() * options.glintSpeed().get() * 8.0);
+        return new Float4(-(millis % 110000L) / 110000.0f, (millis % 30000L) / 30000.0f,
+                options.glintStrength().get().floatValue(), 1.0f / Math.max(exposure.appliedExposure(), 1.0e-4f));
     }
 
     private SkyPush skyPush(int dimension, WeatherState weather) {
