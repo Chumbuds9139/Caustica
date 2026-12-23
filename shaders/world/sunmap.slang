@@ -163,7 +163,7 @@ public void traceSunMapTexel(uint index) {
     float3 passed = float3(1.0, 1.0, 1.0);
     if (firstPane >= 0.0) {
         float bottom = (stopped < 0.0 ? end : stopped) - 1.0e-2;
-        passed = visibility(start - map.light * bottom, map.light, bottom).transmittance;
+        passed = frequentVisibility(start - map.light * bottom, map.light, bottom).transmittance;
     }
     // Every point of the ray below the clouds lies in the same cloud shadow.
     float3 fromCamera = besideEye - worldPush.camOffset;

@@ -140,7 +140,10 @@ abstract class CompileShaders extends DefaultTask {
 				commandLine spirvVal.get(), "--target-env", "vulkan1.2", spv.absolutePath
 			}
 		}
-		def compileOne = { File src, File spv, List<String> defines ->
+		// The files do not depend on each other, and the path tracer's variants take ten seconds each: they are
+		// collected here and compiled side by side below.
+		def jobs = []
+		def compileOne = { File src, File spv, List<String> defines -> jobs << {
 			execOps.exec {
 				// -g (OpLine/OpSource debug info), not -gVS: the NonSemantic.Shader.DebugInfo form (-gVS)
 				// emits OpExtInstWithForwardRefsKHR (SPV_KHR_relaxed_extended_instruction), which trips a
@@ -151,8 +154,8 @@ abstract class CompileShaders extends DefaultTask {
 						+ [src.absolutePath, "-o", spv.absolutePath])
 			}
 			validate(spv)
-		}
-		def compileOneSlang = { File src, File spv, List<String> extra ->
+		} }
+		def compileOneSlang = { File src, File spv, List<String> extra -> jobs << {
 			execOps.exec {
 				// Release: -O2 (measured on world.rgen/world.rchit: 15% fewer SPIR-V instructions than the
 				// default -O1; -O3 produced identical output). Debug builds embed Slang source and line
@@ -164,7 +167,7 @@ abstract class CompileShaders extends DefaultTask {
 						+ ["-o", spv.absolutePath])
 			}
 			validate(spv)
-		}
+		} }
 		def shaderFiles = srcDir.get().asFileTree.matching {
 			include stageIncludes
 		}.files.sort { it.absolutePath }
@@ -188,13 +191,13 @@ abstract class CompileShaders extends DefaultTask {
 			if (src.name.endsWith(".slang")) {
 				def worldIndirectRaygen = base == "world.rgen"
 				if (worldIndirectRaygen) {
-					// Keep a capability-free TraceRay fallback for devices without EXT SER, and
-					// publish the reordered variant separately when the extension is available.
-					compileOneSlang(src, spv, [])
-					// The one normally run: the shadow rays nearly every pixel fires are followed in the
-					// raygen itself. The F8 performance test compares it with the one above.
+					// The one normally run. The shadow rays nearly every pixel fires are followed in the
+					// raygen itself.
+					compileOneSlang(src, spv, ["-DCAUSTICA_INLINE_SHADOWS"])
+					// And all other rays as well: the F8 performance test compares it with the one above.
 					compileOneSlang(src, new File(scratchDir, "world_inline.rgen.spv"),
-							["-DCAUSTICA_INLINE_SHADOWS"])
+							["-DCAUSTICA_INLINE_SHADOWS", "-DCAUSTICA_INLINE_RADIANCE"])
+					// The reordered variants, for devices that have the extension.
 					compileOneSlang(src, new File(scratchDir, "world_ser.rgen.spv"),
 							["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
 					compileOneSlang(src, new File(scratchDir, "world_ser_nv.rgen.spv"),
@@ -210,8 +213,13 @@ abstract class CompileShaders extends DefaultTask {
 					compileOneSlang(src, spv, [])
 					compileOneSlang(src, new File(scratchDir, "world_entity.rchit.spv"),
 							["-DCAUSTICA_CHIT_ENTITY"])
+				} else if (base == "world_primary.rgen") {
+					// Pass A intentionally uses ordinary TraceRay, never the reordered one. The second is for
+					// the F8 performance test, like world_inline above.
+					compileOneSlang(src, spv, [])
+					compileOneSlang(src, new File(scratchDir, "world_primary_inline.rgen.spv"),
+							["-DCAUSTICA_INLINE_SHADOWS", "-DCAUSTICA_INLINE_RADIANCE"])
 				} else {
-					// Pass A intentionally uses ordinary TraceRay.
 					compileOneSlang(src, spv, [])
 				}
 			} else {
@@ -229,6 +237,15 @@ abstract class CompileShaders extends DefaultTask {
 							["-DCAUSTICA_NFG_RGBA8"])
 				}
 			}
+		}
+		def pool = java.util.concurrent.Executors.newFixedThreadPool(
+				Math.max(1, Math.min(jobs.size(), Runtime.runtime.availableProcessors())))
+		try {
+			pool.invokeAll(jobs.collect { it as java.util.concurrent.Callable }).each { it.get() }
+		} catch (java.util.concurrent.ExecutionException e) {
+			throw e.cause
+		} finally {
+			pool.shutdownNow()
 		}
 		outDirFile.mkdirs()
 		outDirFile.listFiles().findAll { it.isFile() && it.name.endsWith(".spv") }.each { it.delete() }
@@ -681,7 +698,7 @@ tasks.register("verifyModJar") {
 					zip.getEntry("META-INF/LICENSE.md") == null) {
 				throw new GradleException("Missing compiled entrypoint or license")
 			}
-			["world.rgen.spv", "world_inline.rgen.spv", "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv",
+			["world.rgen.spv", "world_inline.rgen.spv", "world_primary_inline.rgen.spv", "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv",
 			 "world_entity.rahit.spv", "world.rmiss.spv",
 			 "world_primary.rgen.spv", "shadow.rmiss.spv", "display.comp.spv", "svgf_reproject.comp.spv",
 			 "exposure_hist.comp.spv", "sdr_present.comp.spv", "hdr_ui_composite.comp.spv",

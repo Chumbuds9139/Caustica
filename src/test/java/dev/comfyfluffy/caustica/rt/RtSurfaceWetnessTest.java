@@ -76,7 +76,7 @@ final class RtSurfaceWetnessTest {
     void rainWetnessIsWiredFromTheHeightmapThroughTheMesher() throws IOException {
         Path root = repoRoot();
         String common = Files.readString(root.resolve("shaders/world/world_common.slang"));
-        String hit = Files.readString(root.resolve("shaders/world/world.rchit.slang"));
+        String hit = Files.readString(root.resolve("shaders/world/surface.slang"));
         String composite = Files.readString(root.resolve(
                 "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java"));
         String mesher = Files.readString(root.resolve(

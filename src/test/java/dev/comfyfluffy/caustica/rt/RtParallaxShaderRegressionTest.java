@@ -24,13 +24,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RtParallaxShaderRegressionTest {
     private static final Path REPO_ROOT = repoRoot();
     private static final Path WORLD_RCHIT = REPO_ROOT.resolve("shaders/world/world.rchit.slang");
+    private static final Path SURFACE = REPO_ROOT.resolve("shaders/world/surface.slang");
     private static final Path WORLD_COMMON = REPO_ROOT.resolve("shaders/world/world_common.slang");
     private static final Path COMPOSITE =
             REPO_ROOT.resolve("src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java");
 
     @Test
     void heightFieldIsWalkedAsAColumnGridNotAsDepthLayers() throws IOException {
-        String trace = slice(Files.readString(WORLD_RCHIT), "ParallaxHit parallaxTrace(", "\n}\n");
+        String trace = slice(Files.readString(SURFACE), "ParallaxHit parallaxTrace(", "\n}\n");
 
         assertFalse(trace.contains("layerDepth"), "the layer march must not come back: layers have no sides");
         assertFalse(trace.contains("layerCount"), "the walk is bounded by texel crossings, not by layers");
@@ -51,7 +52,7 @@ final class RtParallaxShaderRegressionTest {
 
     @Test
     void columnHeightsAreTexelExactAndStayInsideTheSprite() throws IOException {
-        String source = Files.readString(WORLD_RCHIT);
+        String source = Files.readString(SURFACE);
         String sampler = slice(source, "float parallaxColumnHeight(", "\n}\n");
 
         // Columns ARE texels: a bilinear tap between two of them rounds the boxes back into a smear.
@@ -66,12 +67,13 @@ final class RtParallaxShaderRegressionTest {
 
     @Test
     void blockSpritesTileWhileEntityAtlasesStopAtTheirIsland() throws IOException {
-        String source = Files.readString(WORLD_RCHIT);
+        String source = Files.readString(SURFACE);
 
-        assertTrue(source.contains("terrainParallax = parallaxTrace(materialHeader, uv, blockScale, n, tp0, tp1, tp2,\n"
+        assertTrue(source.contains("terrainParallax = parallaxTrace(pc, hit, materialHeader, uv, blockScale, n, tp0, tp1, tp2,\n"
                         + "                uv0, uv1, uv2, vdir, true);"),
                 "block sprites tile, so the walk wraps and the relief runs into the block border");
-        assertTrue(source.contains("entityParallax = parallaxTrace(header, euvCoord, entityScale, n, ep0, ep1, ep2,\n"
+        assertTrue(Files.readString(WORLD_RCHIT).contains(
+                "entityParallax = parallaxTrace(pc, hit, header, euvCoord, entityScale, n, ep0, ep1, ep2,\n"
                         + "                    euv[e0], euv[e1], euv[e2], vdir, false);"),
                 "entity textures are model atlases: the walk must stop rather than tile across islands");
 
@@ -84,9 +86,10 @@ final class RtParallaxShaderRegressionTest {
 
     @Test
     void sideWallsReplaceTheMappedNormalOnBothHitPaths() throws IOException {
-        String source = Files.readString(WORLD_RCHIT);
+        String source = Files.readString(SURFACE);
 
-        assertTrue(source.contains("n = entityParallax.wall ? entityParallax.normal : surface.normal;"),
+        assertTrue(Files.readString(WORLD_RCHIT).contains(
+                        "n = entityParallax.wall ? entityParallax.normal : surface.normal;"),
                 "an entity wall hit must shade with the wall, not with the face's normal map");
         assertTrue(source.contains("if (terrainParallax.wall) {\n        n = terrainParallax.normal;\n    }"),
                 "a terrain wall hit must shade with the wall, not with the face's normal map");
@@ -101,7 +104,7 @@ final class RtParallaxShaderRegressionTest {
     /** A column's side is narrower than its texel: from afar it was a black dot that came and went with the jitter. */
     @Test
     void reliefTooSmallToSeeIsNotTraced() throws IOException {
-        String source = Files.readString(WORLD_RCHIT);
+        String source = Files.readString(SURFACE);
         String trace = slice(source, "ParallaxHit parallaxTrace(", "\n}\n");
         assertInOrder(trace, "texelScale >= PARALLAX_FLAT_TEXEL_SCALE", "return flatHit;", "float2 g1");
         assertTrue(trace.contains("smoothstep(PARALLAX_FULL_TEXEL_SCALE, PARALLAX_FLAT_TEXEL_SCALE, texelScale)"),
@@ -134,7 +137,7 @@ final class RtParallaxShaderRegressionTest {
         assertTrue(params.contains("float depth = enabled ? strength * 0.125f : 0.0f;"),
                 "a disabled POM must push a zero relief depth, which the shader treats as \"no effect\"");
 
-        String trace = slice(Files.readString(WORLD_RCHIT), "ParallaxHit parallaxTrace(", "\n}\n");
+        String trace = slice(Files.readString(SURFACE), "ParallaxHit parallaxTrace(", "\n}\n");
         assertInOrder(trace, "if (reliefDepth <= 1.0e-5)", "return flatHit;");
         assertTrue(trace.contains("if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u"),
                 "a material without an _n page has no height field and must keep its flat UV");
@@ -173,7 +176,7 @@ final class RtParallaxShaderRegressionTest {
 
     @Test
     void everyHeightSampleIsBoundedByTheCrossingBudget() throws IOException {
-        String trace = slice(Files.readString(WORLD_RCHIT), "ParallaxHit parallaxTrace(", "\n}\n");
+        String trace = slice(Files.readString(SURFACE), "ParallaxHit parallaxTrace(", "\n}\n");
         assertEquals(1, count(trace, "parallaxColumnHeight("),
                 "the walk must read the height field from exactly one bounded loop");
         assertTrue(trace.contains("clamp(int(round(parallaxParams.y)), PARALLAX_MIN_CROSSINGS, PARALLAX_MAX_CROSSINGS)"),
