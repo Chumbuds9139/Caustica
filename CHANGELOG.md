@@ -51,6 +51,10 @@
   They now cast at least the light their light level stands for, not counting what their own block keeps in: campfires,
   candles and sea pickles too. The flame itself looks the same. New option: Boost Weak Lamps (on by default). If lamps are too
   bright for you outdoors at night, lower Emissive Block Intensity.
+- **The Nether has the colours of its biomes.** The air glowed in the same orange everywhere. It is now teal in a soul sand
+  valley, purple in a warped forest and grey in the basalt deltas, and with Volumetric Fog on distant terrain fades into it.
+- **The End's sky flashes.** The flashes of light that Minecraft shows there every half minute were missing. They also light
+  the ground, unless the accessibility option Hide Sky Flashes is on.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a

@@ -279,6 +279,11 @@ public struct WorldPush {
     // bright as vanilla's in a cave and at noon. The rest is about the glint: xy = how far its pattern has moved, in
     // texture widths, z = its strength from the accessibility options.
     public float4   glint;
+    // The sky of a dimension without sun and moon (RtDimensionSky).
+    // Nether: xyz = the light its air gives off where it is brightest, in the colour of the camera's biome; w = the
+    // share of the view that one block of it hides (0 = volumetric fog is off).
+    // End: xyz = the direction of the sky flash, as long as the flash looks strong (0..1); w = how strong its light is.
+    public float4   dimensionSky;
 };
 
 // Which lookup refused its index (x of the record at WorldPush.hitFaultAddr). Mirrored by RtComposite's log.
@@ -323,6 +328,20 @@ public void recordHitFault(uint64_t worldPushAddr, uint kind, uint value, uint l
 public static const uint DIMENSION_OVERWORLD = 0u;
 public static const uint DIMENSION_NETHER = 1u;
 public static const uint DIMENSION_END = 2u;
+
+// The Nether's air overhead next to its glow above the lava below: how bright it is, and how much of its colour it
+// has lost.
+static const float NETHER_AIR_OVERHEAD = 0.3;
+static const float NETHER_AIR_OVERHEAD_GREY = 0.15;
+
+// The Nether's air along `dir`: what a ray sees where the terrain ends, and what the haze (fog.slang) hides the
+// terrain behind, so that the one runs into the other.
+public float3 netherAir(WorldPush push, float3 dir) {
+    float3 below = push.dimensionSky.xyz;
+    float grey = dot(below, float3(0.2126, 0.7152, 0.0722));
+    float3 overhead = NETHER_AIR_OVERHEAD * lerp(below, float3(grey, grey, grey), NETHER_AIR_OVERHEAD_GREY);
+    return lerp(overhead, below, smoothstep(-0.75, 0.35, -dir.y));
+}
 
 // worldPush.featureFlags: player-facing toggles that gate whole effects rather than tune them. They
 // live in their own word (not WorldPush.flags, which describes the camera's physical state) so a new
