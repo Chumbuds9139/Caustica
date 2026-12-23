@@ -36,7 +36,7 @@ void payloadSetDielectric(inout Payload payload, uint material, bool entering) {
 
 uint materialEmissionSource(MaterialHeader header, float emission) {
     if (emission <= 0.0) return EMISSION_SOURCE_NONE;
-    if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) return EMISSION_SOURCE_LAB_PBR;
+    if ((header.features & MATERIAL_FEATURE_SPEC_EMISSION) != 0u) return EMISSION_SOURCE_LAB_PBR;
     if ((header.features & MATERIAL_FEATURE_HEURISTIC_EMISSION) != 0u) return EMISSION_SOURCE_HEURISTIC;
     return EMISSION_SOURCE_UNIFORM;
 }
@@ -116,12 +116,16 @@ float edgeTexelsPerWorld(float3 p0, float3 p1, float2 uv0, float2 uv1, float2 te
     return length((uv1 - uv0) * textureSizePx) / worldLen;
 }
 
-float rayConeTextureLod(uint rayCone, float2 textureSizePx, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2) {
+// How many texels a pixel covers here, as a mip level: below 0 where a texel is larger than a pixel.
+float rayConeTexelScale(uint rayCone, float2 textureSizePx, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2) {
     float texelsPerWorld = max(edgeTexelsPerWorld(p0, p1, uv0, uv1, textureSizePx),
             max(edgeTexelsPerWorld(p1, p2, uv1, uv2, textureSizePx),
                 edgeTexelsPerWorld(p2, p0, uv2, uv0, textureSizePx)));
-    float footprint = max(rayConeHitWidth(rayCone) * texelsPerWorld, RAY_CONE_MIN_TEXEL_FOOTPRINT);
-    return clamp(log2(footprint), 0.0, RAY_CONE_MAX_LOD);
+    return log2(max(rayConeHitWidth(rayCone) * texelsPerWorld, RAY_CONE_MIN_TEXEL_FOOTPRINT));
+}
+
+float textureLod(float texelScale) {
+    return clamp(texelScale, 0.0, RAY_CONE_MAX_LOD);
 }
 
 float rayConeUnitUvLod(uint rayCone, float2 textureSizePx) {
@@ -222,6 +226,13 @@ float4 samplePageNormalAo(uint page, float2 uv, float lod) {
 // crossing: a head-on view resolves in one sample instead of always paying the full layer count, and
 // only grazing views walk far. parallaxParams.y bounds that walk (see PARALLAX_MIN/MAX_CROSSINGS).
 
+// Relief is traced where a texel is at least this large on the screen, in log2(1 / pixels), and fades to the flat face
+// over the first range of distances: from 4 pixels on in full, below 1.5 not at all. A column's side is narrower than
+// its texel. Farther away it is a dark dot of one pixel that comes and goes with the jitter, and noise to any
+// denoiser. The normal map shows the relief from there.
+static const float PARALLAX_FULL_TEXEL_SCALE = -2.0;
+static const float PARALLAX_FLAT_TEXEL_SCALE = -0.6;
+
 struct ParallaxHit {
     float2 uv;      // atlas UV to shade with (displaced when the height field moved the hit)
     float3 normal;  // world-space normal of the surface that was actually hit
@@ -263,10 +274,10 @@ float2 parallaxGrid(MaterialHeader header, float mip) {
 // the previous code faded the displacement to zero over the last texels of the sprite, which squeezed
 // the whole border band toward the middle of the face. Entity textures are model atlases whose islands
 // must not bleed into each other, so they keep the narrow border fade and stop at the sprite instead.
-ParallaxHit parallaxTrace(MaterialHeader header, float2 atlasUv, float lod, float3 geometricNormal,
+ParallaxHit parallaxTrace(MaterialHeader header, float2 atlasUv, float texelScale, float3 geometricNormal,
         float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2, float3 vdir, bool repeat) {
     ParallaxHit flatHit = parallaxFlat(atlasUv, geometricNormal);
-    if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u) {
+    if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u || texelScale >= PARALLAX_FLAT_TEXEL_SCALE) {
         return flatHit;
     }
 
@@ -302,15 +313,15 @@ ParallaxHit parallaxTrace(MaterialHeader header, float2 atlasUv, float lod, floa
         float edgeDistance = min(min(localUv.x, 1.0 - localUv.x), min(localUv.y, 1.0 - localUv.y));
         edgeFade = smoothstep(0.015, 0.09, edgeDistance);
     }
-    float reliefDepth = parallaxParams.x * distanceFade * grazingFade * edgeFade;
+    float sizeFade = 1.0 - smoothstep(PARALLAX_FULL_TEXEL_SCALE, PARALLAX_FLAT_TEXEL_SCALE, texelScale);
+    float reliefDepth = parallaxParams.x * distanceFade * grazingFade * edgeFade * sizeFade;
     if (reliefDepth <= 1.0e-5) {
         return flatHit;
     }
 
-    // Column grid: one cell per texel of the sprite at this mip. The walk needs a whole mip level (a
-    // fractional LOD would blend two differently sized grids), so the ray-cone LOD is floored here.
+    // Column grid: one cell per texel of the sprite. The texels are larger than a pixel here, so this is mip 0.
     float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
-    float mip = clamp(floor(lod), 0.0, maxMaterialLod);
+    float mip = 0.0;
     int maxCrossings = clamp(int(round(parallaxParams.y)), PARALLAX_MIN_CROSSINGS, PARALLAX_MAX_CROSSINGS);
     float2 grid = parallaxGrid(header, mip);
 
@@ -416,6 +427,12 @@ ParallaxHit parallaxTrace(MaterialHeader header, float2 atlasUv, float lod, floa
 // Texels darker than this share of the brightest do not glow: RtEmissionHeuristic.DARK_FLOOR.
 static const float GLOW_DARK_FLOOR = 0.1;
 
+// Metal reflects in its own colour. Hoppers, anvils, chains and netherite were black that way: they showed a twentieth
+// of the room around them. Below BARE_METAL a texel turns to paint in its colour, with a dull shine on top.
+static const float DARK_METAL = 0.08;
+static const float BARE_METAL = 0.25;
+static const float3 DARK_METAL_F0 = float3(0.09, 0.09, 0.09);
+
 // RtEmissionHeuristic.brightness: how bright a texel looks as a light.
 float glowBrightness(float3 texel) {
     return 0.5 * (luminance(texel) + max(texel.r, max(texel.g, texel.b)));
@@ -432,8 +449,9 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     Surface surface;
     surface.normal = geometricNormal;
     surface.roughness = fallbackRoughness;
-    surface.metalness = fallbackMetalness;
-    surface.f0 = lerp(float3(0.04, 0.04, 0.04), albedo, fallbackMetalness);
+    float bare = smoothstep(DARK_METAL, BARE_METAL, max(albedo.r, max(albedo.g, albedo.b)));
+    surface.metalness = fallbackMetalness * bare;
+    surface.f0 = lerp(float3(0.04, 0.04, 0.04), lerp(DARK_METAL_F0 + 0.8 * albedo, albedo, bare), fallbackMetalness);
     surface.emission = fallbackEmission;
     surface.sss = 0.0;
     surface.ao = 1.0;
@@ -450,10 +468,12 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
             float4 surface1 = samplePageSurface1(page, pageUv, materialLod); // LabPBR F0
             surface.roughness = surface0.r;
             surface.metalness = surface0.g;
-            surface.emission = surface0.b;
             surface.sss = allowSss ? surface0.a : 0.0;
             surface.f0 = surface1.rgb;
-        } else {
+        }
+        if ((header.features & MATERIAL_FEATURE_SPEC_EMISSION) != 0u) {
+            surface.emission = surface0.b;
+        } else if ((header.features & MATERIAL_FEATURE_HEURISTIC_EMISSION) != 0u) {
             // Eligibility is compiled from block-state semantics; the primitive's exact light level
             // supplies strength, while the page supplies only the normalized spatial mask.
             float mask = surface0.b;
@@ -738,8 +758,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 pp0 = mul(o2w, HitTriangleVertexPosition(0));
         float3 pp1 = mul(o2w, HitTriangleVertexPosition(1));
         float3 pp2 = mul(o2w, HitTriangleVertexPosition(2));
-        float particleLod = rayConeTextureLod(rayCone, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(pslot, pc.debugViewPacked))]),
-                pp0, pp1, pp2, uvb[p0], uvb[p1], uvb[p2]);
+        float particleLod = textureLod(rayConeTexelScale(rayCone, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(pslot, pc.debugViewPacked))]),
+                pp0, pp1, pp2, uvb[p0], uvb[p1], uvb[p2]));
         float3 pn = normalize(pr.normal.xyz);
         if (dot(pn, WorldRayDirection()) > 0.0) {
             pn = -pn;
@@ -827,8 +847,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 ep0 = mul(entityO2w, HitTriangleVertexPosition(0));
         float3 ep1 = mul(entityO2w, HitTriangleVertexPosition(1));
         float3 ep2 = mul(entityO2w, HitTriangleVertexPosition(2));
-        float entityLod = rayConeTextureLod(rayCone, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))]),
+        float entityScale = rayConeTexelScale(rayCone, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))]),
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2]);
+        float entityLod = textureLod(entityScale);
         MaterialHeader header = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
         uint material = header.model;
         // The ray-traced first-person viewmodel (RtViewmodel) is tagged per geometry, not per instance kind,
@@ -892,7 +913,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // Entity textures are model atlases, so the height walk may not tile out of the sprite.
         ParallaxHit entityParallax = parallaxFlat(euvCoord, n);
         if (GeometryIndex() == 0u && material == MATERIAL_OPAQUE) {
-            entityParallax = parallaxTrace(header, euvCoord, entityLod, n, ep0, ep1, ep2,
+            entityParallax = parallaxTrace(header, euvCoord, entityScale, n, ep0, ep1, ep2,
                     euv[e0], euv[e1], euv[e2], vdir, false);
             euvCoord = entityParallax.uv;
         }
@@ -1029,7 +1050,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float3 tp0 = HitTriangleVertexPosition(0);
     float3 tp1 = HitTriangleVertexPosition(1);
     float3 tp2 = HitTriangleVertexPosition(2);
-    float blockLod = rayConeTextureLod(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
+    float blockScale = rayConeTexelScale(rayCone, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
+    float blockLod = textureLod(blockScale);
 
     // Orient the GEOMETRIC normal toward the viewer FIRST (double-sided geometry), so the normal-map TBN
     // is built in the correct hemisphere. Doing this before the map — rather than flipping the perturbed
@@ -1048,7 +1070,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // surface, and nowhere in the cosine-weighted, denoised average a diffuse bounce feeds into. Marching
     // the height field there was a large share of the indirect pass for no visible difference.
     if (cameraOrMirrorRay && GeometryIndex() == BUCKET_SOLID && materialHeader.model == MATERIAL_OPAQUE) {
-        terrainParallax = parallaxTrace(materialHeader, uv, blockLod, n, tp0, tp1, tp2,
+        terrainParallax = parallaxTrace(materialHeader, uv, blockScale, n, tp0, tp1, tp2,
                 uv0, uv1, uv2, vdir, true);
         uv = terrainParallax.uv;
     }

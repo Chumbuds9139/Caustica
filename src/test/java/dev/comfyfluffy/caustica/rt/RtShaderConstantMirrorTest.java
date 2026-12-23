@@ -65,6 +65,24 @@ final class RtShaderConstantMirrorTest {
         assertEquals(slang.size(), slang.values().stream().distinct().count(), "duplicate dimension id");
     }
 
+    /** What a material's record says about it. The bits above are the emission strength and the last mip level. */
+    @Test
+    void materialFeatureBitsMatchBetweenJavaAndSlang() throws IOException {
+        Map<String, Long> java = scan(Files.readString(REPO_ROOT.resolve(
+                        "src/main/java/dev/comfyfluffy/caustica/rt/material/RtMaterialRegistry.java")),
+                Pattern.compile("static\\s+final\\s+int\\s+(FEATURE_\\w+)\\s*=\\s*(\\d+)\\s*;"));
+        long seen = 0L;
+        for (Map.Entry<String, Long> entry : slangConstants("MATERIAL_FEATURE_").entrySet()) {
+            long bit = entry.getValue();
+            assertEquals(1, Long.bitCount(bit), entry.getKey() + " must be a single bit");
+            assertEquals(0L, bit & (seen | -256L), entry.getKey() + " reuses a bit already taken");
+            seen |= bit;
+            assertEquals(bit, java.remove(entry.getKey().substring("MATERIAL_".length())),
+                    entry.getKey() + " differs from RtMaterialRegistry");
+        }
+        assertTrue(java.isEmpty(), "no shader knows " + java.keySet());
+    }
+
     @Test
     void terrainPrimFlagBitsMatchBetweenJavaAndSlang() throws IOException {
         Map<String, Long> slang = slangConstants("TERRAIN_PRIM_");

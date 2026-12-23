@@ -66,6 +66,10 @@ const float SIGMA_LUMINANCE_FLOOR = 0.02;
 // reflectance rather than raw albedo.
 const float ALBEDO_FLOOR = 0.10;
 const float SPECULAR_SHARE = 0.04;
+// A pixel whose neighbours of the same normal weigh less than this together (of 0.86) also takes in the others.
+// The side of a groove in a relief map can be one pixel wide. The jitter hits it only now and then, so it has no
+// history either, and what it showed was its single sample of this frame: a black or a bright dot.
+const float ALONE_BELOW = 0.2;
 
 /** Mirror of svgf_reproject.comp's demodFactor. */
 vec3 modFactor(ivec2 p) {
@@ -216,6 +220,11 @@ void main() {
     // discontinuity on top of it.
     int step = pc.step;
 
+    // The same sums over the neighbours that face another way (see ALONE_BELOW).
+    float otherWeight = 0.0;
+    vec3 otherColor = vec3(0.0);
+    float otherVariance = 0.0;
+
     for (int dy = -2; dy <= 2; dy++) {
         for (int dx = -2; dx <= 2; dx++) {
             if (dx == 0 && dy == 0) {
@@ -241,25 +250,35 @@ void main() {
             float lt = prefilteredLuma(q, maxPix);
 
             float w = KERNEL[dx + 2] * KERNEL[dy + 2];
+            float wn = 1.0;
             if (!centerSky) {
                 // Depth: allowed difference grows with the surface's own screen-space slope.
                 float expectedDz = gradZ * length(vec2(offset));
                 float wz = exp(-abs(zt - zc) / (pc.phiDepth * expectedDz + 1.0e-3));
                 // Normal: the standard SVGF power-of-cosine stop.
                 vec3 nt = imageLoad(normal, q).xyz;
-                float wn = pow(max(dot(nc, nt), 0.0), pc.phiNormal);
-                w *= wz * wn;
+                wn = pow(max(dot(nc, nt), 0.0), pc.phiNormal);
+                w *= wz;
             }
             // Luminance: the variance-guided term.
             w *= exp(-abs(lt - lc) / sigmaL);
             if (w <= 0.0) {
                 continue;
             }
+            float other = w * (1.0 - wn);
+            otherWeight += other;
+            otherColor += other * ct;
+            otherVariance += other * other * vt;
+            w *= wn;
             colorSum += w * ct;
             weightSum += w;
             varianceSum += w * w * vt;
         }
     }
+    float alone = 1.0 - smoothstep(0.0, ALONE_BELOW, weightSum - KERNEL[2] * KERNEL[2]);
+    colorSum += alone * otherColor;
+    weightSum += alone * otherWeight;
+    varianceSum += alone * alone * otherVariance;
 
     if (weightSum <= 1.0e-6) {
         // Degenerate: pass the pixel through untouched, but still leave lighting space on the
