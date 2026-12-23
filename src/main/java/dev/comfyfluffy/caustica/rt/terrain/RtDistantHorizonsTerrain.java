@@ -841,14 +841,18 @@ public final class RtDistantHorizonsTerrain {
         BuildSession session = buildSession;
         if (session == null || pending || packPending) return;
 
+        // Most batches are taken over as they are, hundreds in a row on a long horizon. What they replace is looked for
+        // once after all of them: every look goes through the whole horizon.
+        boolean sourceReady = false;
         while (!session.remaining.isEmpty()) {
             PlannedBatch next = session.remaining.removeFirst();
             if (next.reused != null) {
                 session.workingEntries.put(next.batchKey, next.reused);
-                if (session.markBatchReady(next)) evictSupersededSources(session);
+                sourceReady |= session.markBatchReady(next);
                 continue;
             }
-            schedulePack(next, session);
+            if (sourceReady) evictSupersededSources(session);
+            schedulePack(ctx, next, session);
             return;
         }
         if (session.workingEntries.isEmpty()) {
@@ -862,13 +866,13 @@ public final class RtDistantHorizonsTerrain {
         publishBuildSession(ctx, true);
     }
 
-    private void schedulePack(PlannedBatch item, BuildSession session) {
+    private void schedulePack(RtContext ctx, PlannedBatch item, BuildSession session) {
         packPending = true;
         synchronized (activeLock) {
             activeTasks++;
         }
         cpuWorker.execute(() -> {
-            PackedSection packed = null;
+            PreparedSection prepared = null;
             Throwable failure = null;
             try {
                 if (session.epoch != epoch) {
@@ -877,11 +881,17 @@ public final class RtDistantHorizonsTerrain {
                 // Exactly one bounded quad batch is expanded into final float/int arrays at a time. The old
                 // implementation expanded every active DH section up front, temporarily consuming many GB
                 // of Java heap and causing the 5-10 second system-wide stalls reported on large horizons.
-                packed = packDhBatch(item.slices, item.originX, item.originZ, session.materials);
+                PackedSection packed = packDhBatch(item.slices, item.originX, item.originZ, session.materials);
+                // Copying a batch into upload memory, up to 28 MB, would hold up the frame. Unchanged source meshes never
+                // allocate staging, build inputs, scratch, or replacement BLAS memory. Compaction follows the same
+                // player-facing toggle as vanilla terrain sections.
+                prepared = RtSectionBuilder.prepare(ctx, packed, null,
+                        CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value(), item.batchKey,
+                        item.originX, 0, item.originZ);
             } catch (Throwable t) {
                 failure = t;
             } finally {
-                packCompleted.add(new PackCompleted(session.epoch, session.revision, item, packed, failure));
+                packCompleted.add(new PackCompleted(session.epoch, session.revision, item, prepared, failure));
                 finishActiveTask();
             }
         });
@@ -893,9 +903,10 @@ public final class RtDistantHorizonsTerrain {
             packPending = false;
             BuildSession session = buildSession;
             if (done.epoch != epoch || session == null || done.revision != session.revision) {
+                if (done.prepared != null) RtSectionBuilder.destroy(done.prepared);
                 continue;
             }
-            if (done.failure != null || done.mesh == null) {
+            if (done.failure != null || done.prepared == null) {
                 abortBuildSession();
                 requestRetry();
                 if (!(done.failure instanceof CancellationException)) {
@@ -903,22 +914,14 @@ public final class RtDistantHorizonsTerrain {
                 }
                 continue;
             }
-            schedule(ctx, done.item, done.mesh, done.epoch, done.revision);
+            schedule(ctx, done.item, done.prepared, done.epoch, done.revision);
         }
     }
 
-    private void schedule(RtContext ctx, PlannedBatch item, PackedSection mesh,
+    private void schedule(RtContext ctx, PlannedBatch item, PreparedSection owned,
                           long taskEpoch, long revision) {
-        PreparedSection prepared = null;
         boolean taskRegistered = false;
         try {
-            // Only one changed/new bounded batch is prepared at a time. Unchanged source meshes never
-            // allocate staging, build inputs, scratch, or replacement BLAS memory. Compaction follows the
-            // same player-facing toggle as vanilla terrain sections.
-            prepared = RtSectionBuilder.prepare(ctx, mesh, null,
-                    CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value(), item.batchKey,
-                    item.originX, 0, item.originZ);
-            PreparedSection owned = prepared;
             pending = true;
             synchronized (activeLock) {
                 activeTasks++;
@@ -953,7 +956,7 @@ public final class RtDistantHorizonsTerrain {
                     });
         } catch (Throwable t) {
             if (taskRegistered) finishActiveTask();
-            if (prepared != null) RtSectionBuilder.destroy(prepared);
+            RtSectionBuilder.destroy(owned);
             pending = false;
             abortBuildSession();
             requestRetry();
@@ -1223,7 +1226,10 @@ public final class RtDistantHorizonsTerrain {
         while ((done = completed.poll()) != null) {
             if (done.prepared != null) destroyBuilt(done.prepared);
         }
-        packCompleted.clear();
+        PackCompleted packed;
+        while ((packed = packCompleted.poll()) != null) {
+            if (packed.prepared != null) RtSectionBuilder.destroy(packed.prepared);
+        }
         packPending = false;
         abortBuildSession();
         if (current != null) current.destroy();
@@ -1255,7 +1261,7 @@ public final class RtDistantHorizonsTerrain {
     }
 
     private record PackCompleted(long epoch, long revision, PlannedBatch item,
-                                 PackedSection mesh, Throwable failure) {
+                                 PreparedSection prepared, Throwable failure) {
     }
 
     private record PlannedBatch(long batchKey, long sourceKey, long sourceVersion, int originX, int originZ,
