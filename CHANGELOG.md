@@ -65,6 +65,9 @@
   white specks. With SHaRC on, rooms lit through a window are a little brighter.
 - **You can look through any number of windows.** Behind the third pane in a row, behind glass blocks behind glass and in
   stacks of slime or honey blocks the picture was black.
+- **Lava shows through glass.** Under a glass floor, behind a window, and next to leaves, doors, trapdoors or copper grates, lava
+  was invisible and gave no light. Water now has its surface behind such blocks too, and under frogspawn, and slabs, stairs and
+  cauldrons at the edge of a pool no longer turn into mirrors below the waterline.
 - **Lamps glow where their textures glow.**
   - A lit redstone torch shows its head with a glow around it instead of a plain red cube, also on repeaters and
     comparators, and no longer throws red specks on the walls.

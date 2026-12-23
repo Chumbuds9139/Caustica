@@ -41,6 +41,7 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -63,6 +64,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 final class RtTerrainMesher {
     /** {@code TerrainPrim.flags} bit 0: this emissive quad is in the RIS light buffer. Mirrored in
@@ -244,6 +246,10 @@ final class RtTerrainMesher {
         capture.view = region;
         fluidCapture.cur = mesh;
         boolean boostLamps = CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.value();
+        Predicate<BlockState> seeThrough = s -> {
+            BlockStateModel model = modelSet.get(s);
+            return model != null && model.hasMaterialFlag(BakedQuad.FLAG_TRANSLUCENT);
+        };
         for (int lx = 0; lx < 16; lx++) {
             for (int ly = 0; ly < 16; ly++) {
                 for (int lz = 0; lz < 16; lz++) {
@@ -273,7 +279,8 @@ final class RtTerrainMesher {
                         } else {
                             fluidCapture.rainExposed = false;
                         }
-                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidModels, state, fluid);
+                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidModels, state, fluid,
+                                fluidCapture.water, seeThrough);
                     }
                     if (state.getRenderShape() != RenderShape.MODEL) {
                         // Light blocks have no model but do give light: record them for the light list
