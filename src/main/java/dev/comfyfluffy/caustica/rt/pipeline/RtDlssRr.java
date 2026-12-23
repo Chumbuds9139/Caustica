@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.client.RtUpscalerSupport;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
@@ -31,9 +32,11 @@ public final class RtDlssRr {
      * in Video Settings. Keeping the check here rather than at each call site means every consumer —
      * the render-size query, the per-frame evaluate, the resize path and teardown — sees one consistent
      * answer, so flipping the toggle can never leave the trace sized for RR while RR is not running.
+     * Where RR turned out not to run, the answer is no as well, and the built-in denoiser is set up in its place.
      */
     public static boolean enabled() {
-        return CausticaConfig.Rt.DlssRr.ENABLED.value() && CausticaConfig.Rt.Composite.DENOISER.value();
+        return CausticaConfig.Rt.DlssRr.ENABLED.value() && CausticaConfig.Rt.Composite.DENOISER.value()
+                && !INSTANCE.failed;
     }
 
     // DLSS feature flags. IsHDR (bit 0): color is linear HDR (rgba16f) — RR requires it ("HDR Color
@@ -131,10 +134,20 @@ public final class RtDlssRr {
             }
             return true;
         } catch (Throwable t) {
-            failed = true;
-            CausticaMod.LOGGER.error("DLSS-RR evaluate failed; RT composite continues without it", t);
+            fail(t);
             return false;
         }
+    }
+
+    /** The player asks for DLSS (again): what failed before gets another try. */
+    public void tryAgain() {
+        failed = false;
+    }
+
+    private void fail(Throwable t) {
+        failed = true;
+        CausticaMod.LOGGER.error("DLSS Ray Reconstruction cannot run; the built-in denoiser takes over", t);
+        RtUpscalerSupport.dlssCannotRun();
     }
 
     /**
@@ -163,23 +176,21 @@ public final class RtDlssRr {
 
     /**
      * Asks NGX what render resolution the current quality mode expects for the given display size.
-     * Returns {@code null} only when RR is off (or already disabled from an earlier failure elsewhere)
-     * — in that state there is no feature to query and the caller should trace at full resolution.
-     * Once RR is active, a failed query (stale shim, old driver, bad NGX result) throws instead of
-     * silently falling back, so a broken render/display sync is never masked.
+     * Returns {@code null} when RR is off or cannot run (another maker's GPU, an old driver, a stale shim):
+     * the caller then traces at full resolution, and from the next frame on {@link #enabled()} says no.
      */
     public int[] queryOptimalRenderSize(int displayWidth, int displayHeight) {
-        if (!enabled() || failed) {
+        if (!enabled()) {
             return null;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
             return null;
         }
-        ensureInitialized(device);
-        if (!lib.hasQueryOptimalDlssd()) {
-            throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
-        }
         try (Arena arena = Arena.ofConfined()) {
+            ensureInitialized(device);
+            if (!lib.hasQueryOptimalDlssd()) {
+                throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
+            }
             MemorySegment outWidth = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outHeight = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outSharpness = arena.allocate(ValueLayout.JAVA_FLOAT);
@@ -194,6 +205,9 @@ public final class RtDlssRr {
                         "ngxshim_query_optimal_dlssd returned invalid render size " + renderWidth + "x" + renderHeight);
             }
             return new int[] { renderWidth, renderHeight };
+        } catch (Throwable t) {
+            fail(t);
+            return null;
         }
     }
 
@@ -203,7 +217,7 @@ public final class RtDlssRr {
      * caller falls back to the non-RR path.
      */
     public boolean ensureFeature(long cmd, int renderWidth, int renderHeight, int displayWidth, int displayHeight) {
-        if (!enabled() || failed) {
+        if (!enabled()) {
             return false;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
@@ -236,8 +250,7 @@ public final class RtDlssRr {
             }
             return true;
         } catch (Throwable t) {
-            failed = true;
-            CausticaMod.LOGGER.error("DLSS-RR setup failed; RT composite continues without it", t);
+            fail(t);
             return false;
         }
     }
@@ -272,6 +285,7 @@ public final class RtDlssRr {
             releaseFeature(device);
         }
         initialized = false;
+        failed = false;
         lib = null;
     }
 

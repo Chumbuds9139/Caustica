@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "Способ масштабирования. DLSS также убирает шум (NVIDIA RTX). FSR 3 и XeSS экспериментальные. Выкл. — полное разрешение.",
 	"caustica.options.rt.upscaler.none": "Выкл.",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica: DLSS здесь не работает",
+	"caustica.options.rt.dlssCannotRun.message": "Вместо него работает встроенный шумоподавитель. См. «Апскейлер» в настройках графики.",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3 (Экспериментально)",
 	"caustica.options.rt.fsrQuality": "Качество FSR 3",
 	"caustica.options.rt.fsrQuality.tooltip": "Режимы производительности быстрее; режимы качества чётче.",

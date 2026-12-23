@@ -19,7 +19,7 @@
 //
 // Outputs (all render resolution):
 //   histOut    rgba16f  rgb = accumulated colour (the next frame's history); alpha unused
-//   momentsOut rgba16f  x = luminance m1, y = m2, z = history length in FRAMES
+//   momentsOut rgba16f  x = luminance m1, y = m2, z = history length in FRAMES, w = reflectance
 //   filterOut  rgba16f  rgb = accumulated colour, a = VARIANCE — the à-trous pass's input
 //
 // The frame count deliberately lives in the moments texture rather than the history's alpha: the
@@ -39,7 +39,7 @@ layout(binding = 7, set = 0, r32f)    uniform readonly  image2D viewZ;      // l
 layout(binding = 8, set = 0, rgba16f) uniform readonly  image2D normal;     // world normal (xyz) + roughness (w)
 layout(binding = 9, set = 0, r32f)    uniform readonly  image2D prevViewZ;  // linear view depth, previous frame
 layout(binding = 10, set = 0, rgba16f) uniform readonly image2D prevNormal; // world normal, previous frame
-layout(binding = 11, set = 0, rgba16f) uniform readonly image2D albedo;     // diffuse albedo guide (demodulation)
+layout(binding = 11, set = 0, rgba16f) uniform readonly image2D albedo;     // reflectance guide (demodulation)
 
 layout(push_constant) uniform Push {
     int width;
@@ -94,48 +94,39 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // collapses the albedo contrast ratio from 3.00 to 1.04, i.e. the texture is essentially erased,
 // while demodulating first preserves it exactly at 3.00 and more than halves the error.
 //
-// This is the same reason NRD demands demodulated input, and the NRD path here already does it. The
-// built-in path has to do it too. The floor keeps a near-black surface from exploding the division;
-// the guide is the tracer's own gAlbedo, so the round trip inside this pass is exact.
-// The demodulation floor. This is deliberately NOT tiny: the signal being demodulated is COMBINED
-// radiance (diffuse + specular + emissive), and only the diffuse part is proportional to albedo.
-// Dividing a sky reflection or a glint by a near-black albedo inflates it enormously -- at a 0.04
-// floor the same specular sample lands at 0.25 on light stone and 3.05 on coal, a 12x spread. The
-// cascade then averages neighbours living at incompatible scales and re-modulates each by ITS own
-// albedo, which is exactly the "some blocks look oversaturated" and "colour flickers in shadow while
-// moving" reports. A specular-aware factor with a 0.10 floor keeps the spread under ~2x.
-const float ALBEDO_FLOOR = 0.10;
-// Fresnel-ish share of the response that does NOT scale with diffuse albedo. Mirrors the constant
-// in svgf_atrous.comp; the two must agree or the round trip tints the image.
-const float SPECULAR_SHARE = 0.04;
+// This is the same reason NRD demands demodulated input, and the NRD path here already does it.
+//
+// What is divided out is all the surface sends back of the light that meets it: the guide holds its gloss as well as
+// its colour (writeGuides in guides.slang). Where that is next to nothing, a black texel or the frame of a window, the
+// quotient says little about the light, and a reflection makes it enormous. So in every average a neighbour counts by
+// the smaller reflectance of the two: a black texel takes its light from the ones around it and cannot spoil theirs, nor
+// does metal, which sends back nearly everything, outweigh the grass beside it. The floor only avoids dividing by zero;
+// a high one gave everything darker than itself the grey of the floor.
+const float REFLECTANCE_FLOOR = 0.01;
 
-/**
- * Total reflectance: the diffuse albedo blended toward a constant specular share. Demodulating by
- * this instead of by raw albedo keeps a dark block's specular highlight at a sane magnitude, so the
- * spatial filter compares like with like.
- */
-vec3 demodFactor(ivec2 p) {
+/** The share of the light the surface of a pixel sends back, by which its light is told apart from its colour. */
+vec3 reflectance(ivec2 p) {
     vec3 a = imageLoad(albedo, p).rgb;
     if (any(isnan(a)) || any(isinf(a))) {
         return vec3(1.0);
     }
-    a = clamp(a, vec3(0.0), vec3(1.0));
-    return max(a * (1.0 - SPECULAR_SHARE) + SPECULAR_SHARE, vec3(ALBEDO_FLOOR));
+    return clamp(a, vec3(REFLECTANCE_FLOOR), vec3(1.0));
 }
 
 // A single NaN/Inf sample would poison the history forever (it survives every blend and then spreads
 // through the spatial filter), so every read is sanitized at the source. isnan/isinf rather than a
 // bare clamp: clamp() propagates NaN on most implementations.
-vec3 loadCurrent(ivec2 p) {
+vec3 loadCurrent(ivec2 p, out float weight) {
     ivec2 q = clamp(p, ivec2(0), ivec2(pc.width - 1, pc.height - 1));
     vec3 c = imageLoad(current, q).rgb;
+    vec3 share = reflectance(q);
+    weight = dot(share, LUMA);
     if (any(isnan(c)) || any(isinf(c))) {
         return vec3(0.0);
     }
     // Demodulated: everything downstream (history, moments, variance, the whole a-trous cascade)
     // works in lighting space, and the combine at the end multiplies the albedo back in.
-    c = c / demodFactor(q);
-    return clamp(c, vec3(0.0), vec3(65504.0));
+    return clamp(c / share, vec3(0.0), vec3(65504.0));
 }
 
 bool isSky(float z) {
@@ -176,7 +167,8 @@ void main() {
     if (pix.x >= pc.width || pix.y >= pc.height) {
         return;
     }
-    vec3 cur = loadCurrent(pix);
+    float reflected;
+    vec3 cur = loadCurrent(pix, reflected);
 
     float lum = dot(cur, LUMA);
     float z = imageLoad(viewZ, pix).r;
@@ -212,6 +204,7 @@ void main() {
     vec2 histMoments = vec2(0.0);
     float histFrames = 0.0;
     float weightSum = 0.0;
+    float accepted = 0.0;
     if (pc.reset == 0) {
         for (int i = 0; i < 4; i++) {
             ivec2 q = ivec2(base) + offsets[i];
@@ -223,14 +216,16 @@ void main() {
             if (any(isnan(hc)) || any(isinf(hc)) || any(isnan(hm)) || any(isinf(hm))) {
                 continue;
             }
-            histColor += bilinear[i] * clamp(hc, vec3(0.0), vec3(65504.0));
-            histMoments += bilinear[i] * hm.xy;
-            histFrames += bilinear[i] * max(hm.z, 0.0);
-            weightSum += bilinear[i];
+            float w = bilinear[i] * max(min(hm.w, reflected), REFLECTANCE_FLOOR);
+            histColor += w * clamp(hc, vec3(0.0), vec3(65504.0));
+            histMoments += w * hm.xy;
+            histFrames += w * max(hm.z, 0.0);
+            weightSum += w;
+            accepted += bilinear[i];
         }
     }
 
-    bool hasHistory = weightSum > 0.01;
+    bool hasHistory = accepted > 0.01;
     if (hasHistory) {
         // Colour, moments AND the frame count are all renormalized over the taps that PASSED.
         //
@@ -267,10 +262,12 @@ void main() {
                 if (dx == 0 && dy == 0) {
                     continue; // exclude the centre: an outlier must not raise its own bound
                 }
-                vec3 c = loadCurrent(pix + ivec2(dx, dy));
-                mean += c;
-                meanSq += c * c;
-                count += 1.0;
+                float w;
+                vec3 c = loadCurrent(pix + ivec2(dx, dy), w);
+                w = min(w, reflected);
+                mean += w * c;
+                meanSq += w * c * c;
+                count += w;
             }
         }
         mean /= count;
@@ -290,7 +287,7 @@ void main() {
     // à-trous pass skip it too. This is what keeps the sun a disc and cloud edges crisp.
     if (sky) {
         imageStore(histOut, pix, vec4(cur, 1.0));
-        imageStore(momentsOut, pix, vec4(lum, lum * lum, min(histFrames + 1.0, max(pc.maxFrames, 1.0)), 0.0));
+        imageStore(momentsOut, pix, vec4(lum, lum * lum, min(histFrames + 1.0, max(pc.maxFrames, 1.0)), reflected));
         imageStore(filterOut, pix, vec4(cur, 0.0));
         return;
     }
@@ -354,10 +351,12 @@ void main() {
         float count = 0.0;
         for (int dy = -SPATIAL_VARIANCE_RADIUS; dy <= SPATIAL_VARIANCE_RADIUS; dy++) {
             for (int dx = -SPATIAL_VARIANCE_RADIUS; dx <= SPATIAL_VARIANCE_RADIUS; dx++) {
-                float l = dot(loadCurrent(pix + ivec2(dx, dy)), LUMA);
-                sum += l;
-                sumSq += l * l;
-                count += 1.0;
+                float w;
+                float l = dot(loadCurrent(pix + ivec2(dx, dy), w), LUMA);
+                w = min(w, reflected);
+                sum += w * l;
+                sumSq += w * l * l;
+                count += w;
             }
         }
         float mean = sum / count;
@@ -375,6 +374,6 @@ void main() {
     // histOut is the fallback history for the next frame; the à-trous pass overwrites it with its
     // first iteration's (cleaner) result, which is why the frame count does not live in its alpha.
     imageStore(histOut, pix, vec4(accum, 1.0));
-    imageStore(momentsOut, pix, vec4(moments, frames, 0.0));
+    imageStore(momentsOut, pix, vec4(moments, frames, reflected));
     imageStore(filterOut, pix, vec4(accum, variance));
 }

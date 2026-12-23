@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "Wie das Bild hochskaliert wird. DLSS entrauscht auch (NVIDIA RTX). FSR 3 und XeSS sind experimentell. Aus rendert in voller Auflösung.",
 	"caustica.options.rt.upscaler.none": "Aus",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica: DLSS läuft hier nicht",
+	"caustica.options.rt.dlssCannotRun.message": "Der eingebaute Entrauscher übernimmt. Siehe „Hochskalierung“ in den Grafikeinstellungen.",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3 (Experimentell)",
 	"caustica.options.rt.fsrQuality": "FSR-3-Qualität",
 	"caustica.options.rt.fsrQuality.tooltip": "Leistungsmodi sind schneller; Qualitätsmodi sind schärfer.",

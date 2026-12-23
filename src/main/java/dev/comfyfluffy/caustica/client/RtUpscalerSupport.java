@@ -5,7 +5,10 @@ import dev.comfyfluffy.caustica.fsr.FsrRuntime;
 import dev.comfyfluffy.caustica.ngx.NgxLibrary;
 import dev.comfyfluffy.caustica.ngx.NgxRuntime;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
+import dev.comfyfluffy.caustica.rt.pipeline.RtDlssRr;
 import dev.comfyfluffy.caustica.xess.XessRuntime;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +74,21 @@ public final class RtUpscalerSupport {
         CausticaConfig.Rt.Fsr.ENABLED.set(MODE_FSR3.equals(mode));
         CausticaConfig.Rt.Xess.ENABLED.set(MODE_XESS.equals(mode));
         CausticaConfig.Rt.DlssRr.ENABLED.set(MODE_DLSS.equals(mode));
+        RtDlssRr.INSTANCE.tryAgain();
+    }
+
+    /**
+     * Tells the player that DLSS Ray Reconstruction does not run here and what draws the picture instead. On
+     * another maker's GPU it never will, so there the selection goes to Off and the notice comes only once.
+     */
+    public static void dlssCannotRun() {
+        if (!RtDeviceBringup.isNvidia()) {
+            CausticaConfig.Rt.DlssRr.ENABLED.set(false);
+            CausticaConfig.save();
+        }
+        RtRecommendedSettings.toast(Minecraft.getInstance(),
+                Component.translatable("caustica.options.rt.dlssCannotRun.title"),
+                Component.translatable("caustica.options.rt.dlssCannotRun.message"));
     }
 
     /**

@@ -176,7 +176,7 @@ final class RtDenoiserShaderRegressionTest {
         String reproject = Files.readString(SVGF_REPROJECT);
         String atrous = Files.readString(SVGF_ATROUS);
 
-        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, frames, 0.0));"),
+        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, frames, reflected));"),
                 "the reprojection must store the frame count in the moments texture");
         // The wavelet no longer reads the count at all: its only consumer was the per-pixel reach
         // cap, which was the mutating-footprint bug (see svgfCascadeReachIsUniform). The count is
@@ -216,7 +216,7 @@ final class RtDenoiserShaderRegressionTest {
                 "variance must come from the accumulated luminance moments");
         assertTrue(atrous.contains("pc.phiLuminance * sqrt(max(filteredVar, 1.0e-8))"),
                 "the luminance edge-stop must be scaled by the estimated standard deviation");
-        assertTrue(atrous.contains("varianceSum += w * w * vt;"),
+        assertTrue(atrous.contains("varianceSum += pow2(dot(counted, LUMA)) * vt;"),
                 "variance must propagate through the squared filter weights");
     }
 
@@ -251,19 +251,33 @@ final class RtDenoiserShaderRegressionTest {
     void svgfFiltersDemodulatedRadiance() throws Exception {
         String reproject = Files.readString(SVGF_REPROJECT);
         String atrous = Files.readString(SVGF_ATROUS);
-        assertTrue(reproject.contains("c = c / demodFactor(q)"),
-                "svgf_reproject must divide the albedo guide out of the current sample");
+        assertTrue(reproject.contains("c / share"),
+                "svgf_reproject must divide the reflectance out of the current sample");
         assertTrue(atrous.contains("pc.modulate != 0"),
                 "svgf_atrous must re-modulate on the final pass only");
-        // The floor is shared by both halves of the round trip; a mismatch tints the image.
-        assertTrue(reproject.contains("const float ALBEDO_FLOOR = 0.10;"),
-                "svgf_reproject ALBEDO_FLOOR changed");
-        assertTrue(atrous.contains("const float ALBEDO_FLOOR = 0.10;"),
-                "svgf_atrous ALBEDO_FLOOR must match svgf_reproject");
-        assertTrue(reproject.contains("const float SPECULAR_SHARE = 0.04;"),
-                "svgf_reproject SPECULAR_SHARE changed");
-        assertTrue(atrous.contains("const float SPECULAR_SHARE = 0.04;"),
-                "svgf_atrous SPECULAR_SHARE must match svgf_reproject");
+        // What is divided out in one stage is multiplied back in the other; a mismatch tints the image.
+        for (String source : new String[] {reproject, atrous}) {
+            assertTrue(source.contains("return clamp(a, vec3(REFLECTANCE_FLOOR), vec3(1.0));"),
+                    "both stages must tell light and colour apart in the same way");
+            assertTrue(source.contains("const float REFLECTANCE_FLOOR = 0.01;"),
+                    "a high floor turns everything darker than itself grey");
+        }
+    }
+
+    /**
+     * A black texel's light is its radiance over next to nothing, so a reflection on it comes out enormous, and one
+     * such texel would light up all its neighbours. Metal, which sends back nearly everything, must not outweigh the
+     * grass beside it either. So every average counts a neighbour by the smaller reflectance of the two.
+     */
+    @Test
+    void svgfCountsNeighboursByTheSmallerReflectance() throws Exception {
+        String reproject = Files.readString(SVGF_REPROJECT);
+        assertTrue(reproject.contains("float w = bilinear[i] * max(min(hm.w, reflected), REFLECTANCE_FLOOR);"),
+                "the history gather must weigh each tap by the reflectance it was stored with");
+        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, frames, reflected));"),
+                "the reflectance must be kept for the next frame's gather");
+        assertTrue(Files.readString(SVGF_ATROUS).contains("vec3 counted = w * min(reflectance(q), centerShare);"),
+                "the wavelet must weigh each tap by its reflectance");
     }
 
     /**

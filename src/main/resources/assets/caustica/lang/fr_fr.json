@@ -137,6 +137,8 @@
 	"caustica.options.rt.upscaler.tooltip": "Méthode de mise à l'échelle. DLSS débruite aussi (NVIDIA RTX). FSR 3 et XeSS sont expérimentaux. Désactivé : pleine résolution.",
 	"caustica.options.rt.upscaler.none": "Désactivé",
 	"caustica.options.rt.upscaler.dlss": "DLSS",
+	"caustica.options.rt.dlssCannotRun.title": "Caustica : DLSS ne fonctionne pas ici",
+	"caustica.options.rt.dlssCannotRun.message": "Le débruiteur intégré prend le relais. Voir « Mise à l'échelle » dans les paramètres vidéo.",
 	"caustica.options.rt.upscaler.fsr3": "FSR 3 (Expérimental)",
 	"caustica.options.rt.fsrQuality": "Qualité FSR 3",
 	"caustica.options.rt.fsrQuality.tooltip": "Les modes Performance sont plus rapides ; les modes Qualité, plus nets.",

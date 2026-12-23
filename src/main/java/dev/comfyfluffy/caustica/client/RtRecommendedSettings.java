@@ -421,7 +421,7 @@ public final class RtRecommendedSettings {
         return 0L;
     }
 
-    private static void toast(Minecraft minecraft, Component title, Component message) {
+    static void toast(Minecraft minecraft, Component title, Component message) {
         SystemToast.add(minecraft.gui.toastManager(), new SystemToast.SystemToastId(TOAST_MILLIS), title, message);
     }
 }
