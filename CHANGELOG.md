@@ -68,6 +68,8 @@
 - **Lava shows through glass.** Under a glass floor, behind a window, and next to leaves, doors, trapdoors or copper grates, lava
   was invisible and gave no light. Water now has its surface behind such blocks too, and under frogspawn, and slabs, stairs and
   cauldrons at the edge of a pool no longer turn into mirrors below the waterline.
+- **Redstone dust is drawn as dust.** Each block of a redstone line was a dark, shiny pane of glass with next to no dust on it;
+  tripwire was one too.
 - **Lamps glow where their textures glow.**
   - A lit redstone torch shows its head with a glow around it instead of a plain red cube, also on repeaters and
     comparators, and no longer throws red specks on the walls.
