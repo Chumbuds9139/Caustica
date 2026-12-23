@@ -660,7 +660,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                             ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
                             : worldPush.risCandidates;
                     Reservoir r = risInitial(hitPos, n, v, rd, albedo,
-                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, freshCandidates,
+                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, freshCandidates,
                             seed, proposalSeed);
                     if (shadeWithRestir) {
                         r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
@@ -668,7 +668,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                                 1.0, true, 0.0, seed);
                     }
                     LampShot shot = aimLamp(r, hitPos, n, v, rd, albedo,
-                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, false);
+                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, false);
                     // twoSided shading has no specular term — the whole estimate is diffuse.
                     light.add(throughput * traceLamp(shot, hitPos, n)
                             * (shadeWithRestir ? float(samplesPerPixel()) : 1.0), path.lobe);
@@ -905,15 +905,16 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 uint freshCandidates = shadeWithRestir
                         ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
                         : worldPush.risCandidates;
+                float spread = path.scatteredRough ? lampSpread(payload.hitT) : 0.0;
                 Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
-                        activeSss, freshCandidates, seed, proposalSeed);
+                        activeSss, spread, freshCandidates, seed, proposalSeed);
                 if (shadeWithRestir) {
                     r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy, hitPos, payload.motionPrev,
                             n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss, seed);
                 }
                 float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;
                 LampShot shot = aimLamp(r, hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss,
-                        path.lobe == LOBE_OPEN && nrdEnabled());
+                        spread, path.lobe == LOBE_OPEN && nrdEnabled());
                 // Fog in-scatter from the very light the reservoir is about to shade the surface with —
                 // same sample, same estimator scale, no second light selection anywhere, which is
                 // the whole trick that keeps cost flat at five hundred torches. The term fires its
