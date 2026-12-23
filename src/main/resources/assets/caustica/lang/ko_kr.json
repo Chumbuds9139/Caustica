@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "채도. 1.00은 변화 없음, 0.00은 흑백.",
 	"caustica.options.rt.tonemapContrast": "톤 매핑 대비",
 	"caustica.options.rt.tonemapContrast.tooltip": "대비. 1.00은 변화 없음.",
+	"caustica.options.rt.tonemapHighlightColor": "밝은 빛의 색",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "용암, 불꽃처럼 매우 밝은 것이 원래 색을 얼마나 유지하는지 정합니다. 0%면 하얗게 됩니다. AgX 전용.",
 	"caustica.options.rt.parallax": "POM / 시차",
 	"caustica.options.rt.parallax.tooltip": "지원하는 리소스 팩 텍스처에 입체적인 요철을 더합니다.",
 	"caustica.options.rt.parallaxStrength": "POM 깊이",

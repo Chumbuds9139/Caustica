@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "色彩飽和度。1.00 為不變；0.00 為黑白。",
 	"caustica.options.rt.tonemapContrast": "色調映射對比度",
 	"caustica.options.rt.tonemapContrast.tooltip": "對比度。1.00 為不變。",
+	"caustica.options.rt.tonemapHighlightColor": "亮光的顏色",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "熔岩、火焰等非常亮的東西保留多少原本的顏色。0% 時會變成白色。僅對 AgX 有效。",
 	"caustica.options.rt.parallax": "POM / 視差",
 	"caustica.options.rt.parallax.tooltip": "為支援的資源包材質加上立體凹凸感。",
 	"caustica.options.rt.parallaxStrength": "POM 深度",

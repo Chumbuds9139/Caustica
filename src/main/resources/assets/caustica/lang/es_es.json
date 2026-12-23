@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "Saturación del color. 1.00 es neutro; 0.00 es escala de grises.",
 	"caustica.options.rt.tonemapContrast": "Contraste del mapeado tonal",
 	"caustica.options.rt.tonemapContrast.tooltip": "Contraste. 1.00 es neutro.",
+	"caustica.options.rt.tonemapHighlightColor": "Color de las luces intensas",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "Cuánto color conservan la lava, las llamas y otras cosas muy brillantes. Con 0 % se vuelven blancas. Solo para AgX.",
 	"caustica.options.rt.parallax": "POM / Paralaje",
 	"caustica.options.rt.parallax.tooltip": "Añade profundidad 3D a las texturas de paquetes de recursos compatibles.",
 	"caustica.options.rt.parallaxStrength": "Profundidad del POM",

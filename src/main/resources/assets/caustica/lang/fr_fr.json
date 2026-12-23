@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "Saturation des couleurs. 1.00 est neutre ; 0.00 donne du noir et blanc.",
 	"caustica.options.rt.tonemapContrast": "Contraste du mappage tonal",
 	"caustica.options.rt.tonemapContrast.tooltip": "Contraste. 1.00 est neutre.",
+	"caustica.options.rt.tonemapHighlightColor": "Couleur des lumières vives",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "Part de leur couleur que gardent la lave, les flammes et tout ce qui est très lumineux. À 0 %, elles deviennent blanches. AgX uniquement.",
 	"caustica.options.rt.parallax": "POM / Parallaxe",
 	"caustica.options.rt.parallax.tooltip": "Ajoute du relief 3D aux textures des packs de ressources compatibles.",
 	"caustica.options.rt.parallaxStrength": "Profondeur du POM",

@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "Насыщенность цвета. 1.00 — без изменений; 0.00 — чёрно-белое.",
 	"caustica.options.rt.tonemapContrast": "Контраст тональной компрессии",
 	"caustica.options.rt.tonemapContrast.tooltip": "Контраст. 1.00 — без изменений.",
+	"caustica.options.rt.tonemapHighlightColor": "Цвет ярких источников",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "Сколько своего цвета сохраняют лава, пламя и другие очень яркие вещи. При 0 % они становятся белыми. Только для AgX.",
 	"caustica.options.rt.parallax": "POM / Параллакс",
 	"caustica.options.rt.parallax.tooltip": "Добавляет 3D-объём текстурам из поддерживающих наборов ресурсов.",
 	"caustica.options.rt.parallaxStrength": "Глубина POM",
