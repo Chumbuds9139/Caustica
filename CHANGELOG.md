@@ -45,7 +45,8 @@
 - **Torches, lanterns, redstone lamps and other weak lamps light their surroundings properly.** Their light came only from
   the size and brightness of their glowing pixels: a placed torch gave a tenth of what the same torch gives in the hand.
   They now cast at least the light their light level stands for, not counting what their own block keeps in: campfires,
-  candles and sea pickles too. The flame itself looks the same. New option: Boost Weak Lamps (on by default). If you raised Block Emissive Intensity to make up for it, try 1x.
+  candles and sea pickles too. The flame itself looks the same. New option: Boost Weak Lamps (on by default). If lamps are too
+  bright for you outdoors at night, lower Block Emissive Intensity.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a
@@ -109,8 +110,9 @@
   pattern, colour and speed, and follows Glint Speed and Glint Strength in the accessibility options.
 - **Hurt mobs flash red in the shade and at night too**, and creepers flash white. The flash only tinted the light a mob got, so
   there was next to nothing of it in the dark.
-- **Glowing signs can be read.** Indoors and at night, text with glow ink was a white blur. It has the colour of its dye now, as in
-  vanilla.
+- **Glowing signs can be read.** The outline of text with glow ink covered the letters, and indoors and at night all of it was
+  a white blur. Letters now stand in front of their outline and have the colour of their dye, as in vanilla.
+- **Text displays have their background.** The plate behind floating text was missing, coloured panels too.
 - **Flames on burning mobs and beacon beams cast no shadows**, and the flames are as big as vanilla's.
 - **Switching ray tracing off no longer freezes the game.**
 - **Iron looks like metal**, and so do copper grates and bulbs. Rails, bells, turtle and sniffer eggs and end portal frames are
