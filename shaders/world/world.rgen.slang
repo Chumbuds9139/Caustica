@@ -706,6 +706,12 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // 0.04 F0, sourced from the chit (LabPBR custom/metal F0, or the dielectric default it applies).
         float metal = clamp(payloadMetalness(), 0.0, 1.0);
         float rough = metallicShininessRoughness(clamp(payloadRoughness(), 0.0, 1.0), metal);
+        // A path that has scattered already is too coarse for a sharp reflection: polished metal throws the sun at it
+        // from one direction in a thousand, and what gets there is a bright spark now and then. Taken for a duller
+        // surface, it sends the same light to many more paths.
+        if (path.scatteredRough) {
+            rough = max(rough, SCATTERED_MIN_ALPHA);
+        }
         // Unresolvably tight lobes become exact delta mirrors; everything else keeps its authored value.
         // Snapping to 0 also propagates into the guide buffers, which is what tells RR to hold the
         // reflection sharp instead of accumulating it as a glossy lobe.
@@ -953,7 +959,11 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // vision's fill, and a listed emitter's own emission, which RIS at the querying path's previous
         // vertex has already sampled. The earlier vertices do get that emission: it was only added at all
         // when no RIS had covered it.
-        if (path.updatesSharc && !exactSpecular) {
+        //
+        // What polished metal shows the eye is a mirror image, another one from every angle, and no light to store:
+        // the glint of the sun on a gold block would light the room. Scattered paths take it for a dull one.
+        bool mirrorImage = exactSpecular || (metal > 0.5 && !path.scatteredRough);
+        if (path.updatesSharc && !mirrorImage) {
             float3 outgoing = ownLight;
             if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
                 outgoing += payloadEmittedLight();

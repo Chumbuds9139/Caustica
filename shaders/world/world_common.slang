@@ -345,6 +345,7 @@ public static const uint SER_BOUNCES_MASK = 0xFu; // 15 = every bounce
 // scattered off a diffuse or rough lobe, its later specular rays take the cheap tier diffuse rays use.
 public static const uint FEATURE_SIMPLE_ROUGH_REFLECTION_SKY = 65536u;
 public static const float MIRROR_MEDIA_MAX_ALPHA = 0.2; // GGX alpha above which a specular lobe counts as rough
+public static const float SCATTERED_MIN_ALPHA = 0.4; // the smoothest a surface looks to a path that has scattered already
 // Russian roulette from the first bounce instead of the second at four or more bounces.
 public static const uint FEATURE_EARLY_ROULETTE = 131072u;
 // Full-tier volumetric cloud march with fewer samples: march cap 44 -> 24, light march 5 -> 3.
