@@ -30,7 +30,9 @@ import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkLayerProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceFaultFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceDiagnosticsConfigFeaturesNV;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
@@ -522,6 +524,37 @@ public final class VulkanDiagnostics {
                         formatBytes(usage), formatBytes(limit),
                         limit > 0L && usage > limit ? "  <-- over budget: video memory is oversubscribed" : "");
             }
+        }
+    }
+
+    /**
+     * How much video memory the game uses and how much the system lets it have, e.g. "4.1 GiB of 5.2 GiB": beyond that,
+     * Windows moves some of it to the computer's memory and back. DLSS counts here, unlike in what our allocator knows.
+     */
+    static String videoMemory() {
+        RtContext context = RtContext.currentOrNull();
+        if (context == null) {
+            return "unknown";
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT budget =
+                    VkPhysicalDeviceMemoryBudgetPropertiesEXT.calloc(stack).sType$Default();
+            VkPhysicalDeviceMemoryProperties2 properties =
+                    VkPhysicalDeviceMemoryProperties2.calloc(stack).sType$Default().pNext(budget.address());
+            VK11.vkGetPhysicalDeviceMemoryProperties2(context.vk().getPhysicalDevice(), properties);
+            VkPhysicalDeviceMemoryProperties memory = properties.memoryProperties();
+            int card = -1;
+            for (int i = 0; i < memory.memoryHeapCount(); i++) {
+                if ((memory.memoryHeaps(i).flags() & VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0
+                        && (card < 0 || memory.memoryHeaps(i).size() > memory.memoryHeaps(card).size())) {
+                    card = i;
+                }
+            }
+            // A driver without VK_EXT_memory_budget leaves the struct as it is.
+            return card < 0 || budget.heapBudget(card) == 0L ? "unknown"
+                    : formatBytes(budget.heapUsage(card)) + " of " + formatBytes(budget.heapBudget(card));
+        } catch (Throwable t) {
+            return "unknown";
         }
     }
 

@@ -256,7 +256,15 @@ public final class RtPresentThread {
      * presenting the very picture that is waited for.
      */
     public int acquire(long timeoutNanos, LongToIntFunction acquire) {
-        long end = System.nanoTime() + timeoutNanos;
+        long started = System.nanoTime();
+        try {
+            return acquireUntil(started + timeoutNanos, acquire);
+        } finally {
+            RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.SCREEN, System.nanoTime() - started);
+        }
+    }
+
+    private int acquireUntil(long end, LongToIntFunction acquire) {
         while (!idle()) {
             int[] r = new int[1];
             exclusively(() -> r[0] = acquire.applyAsInt(0L));

@@ -2,12 +2,12 @@ package dev.comfyfluffy.caustica.rt;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
-import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,9 +19,11 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.sdl.SDL_DisplayMode;
 
 /**
- * One-key GPU cost breakdown of the ray tracing passes.
+ * One-key GPU cost breakdown of the ray tracing passes, with a list of the last stutters ({@link RtSlowFrames}).
  *
  * <p>GPU timestamps can time a whole dispatch but not the pieces of one shader. This measures the pieces
  * by subtraction instead: it runs the scene with the player's own settings, then with one change at a
@@ -69,6 +71,8 @@ public final class RtPerfSweep {
     private Runnable restore;
     /** The settings the test started from, printed at the top of the report. */
     private String context;
+    /** When the game stuttered before the test, and why. */
+    private String slowMoments;
     private int variantIndex = -1;
     private int frameInVariant;
     private long lastFrameNanos;
@@ -114,6 +118,7 @@ public final class RtPerfSweep {
             say(Component.translatable("caustica.options.perfTest.needWorld"), false);
             return;
         }
+        slowMoments = RtSlowFrames.INSTANCE.report(System.currentTimeMillis(), ZoneId.systemDefault());
         buildVariants();
         results.clear();
         stageTotals.clear();
@@ -159,7 +164,8 @@ public final class RtPerfSweep {
         context = String.format(Locale.ROOT, "Caustica " + modVersion + ", bounces %d, samples per pixel %d, RIS candidates %d, "
                 + "clouds %s, fog %s, SHaRC %s, ReSTIR %s, SER %s, weather %s, time %d, tables: %s", bounces, spp, ris,
                 cloudText, fog ? "on" : "off", sharc ? "on from bounce " + sharcStart : "off", restir ? "on" : "off",
-                ser ? "on" : "off", weather, time, gpu != null ? gpu.tablePlacement() : "unknown");
+                ser ? "on" : "off", weather, time, gpu != null ? gpu.tablePlacement() : "unknown")
+                + "\npicture: " + picture();
         restore = () -> {
             CausticaConfig.Rt.Composite.MAX_BOUNCES.set(bounces);
             CausticaConfig.Rt.Composite.SPP.set(spp);
@@ -176,8 +182,6 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             RtComposite.perfProbes = 0;
             RtComposite.probeInlineRays = false;
-            RtAccel.probeTerrainOnly = false;
-            RtAccel.probeSolidCutouts = false;
         };
         List<Variant> tests = new ArrayList<>();
         // Rows answered on 2026-11-15 and left out to keep the test short: the sky cache, the simplified
@@ -194,16 +198,14 @@ public final class RtPerfSweep {
         // Answered on 2026-12-23: the sun map saves the fog 4.2 ms against a shadow ray per path, and tracing the
         // camera ray in both passes instead of handing its surface over makes no difference. Shadow rays followed inside
         // the main shader instead of through the shader table save 4.5 ms.
-        // This round: the 20 ms that are neither fog nor clouds. A probe that lets a ray through can make the
-        // light it reaches cost more, so these rows are a lower limit.
-        tests.add(new Variant("probe: terrain only (no mobs, items, particles)", false,
-                () -> RtAccel.probeTerrainOnly = true));
-        tests.add(new Variant("probe: leaves and plants solid (no alpha test)", false,
-                () -> RtAccel.probeSolidCutouts = true));
-        tests.add(new Variant("probe: surfaces without sun shadow rays", false,
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_SUN_RAY));
+        // Of the 18 ms of the indirect pass then, mobs, items and particles took 2.6 ms, the alpha test of leaves and plants
+        // 1.9, the surfaces' shadow rays toward the sun 4.1 and the clouds 1.4 to 1.6; the fog took nothing.
+        // A probe that lets a ray through can make the light it reaches cost more, so these rows are a lower limit.
         tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
+        // Rays that light has scattered could do with one roughness and reflectance per material.
+        tests.add(new Variant("probe: bounced light without PBR maps", false,
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_BOUNCE_WITHOUT_MAPS));
         // Not a probe: the same rays and the same picture, traced another way.
         if (!ser) {
             tests.add(new Variant("all rays inside the main shaders", false,
@@ -214,11 +216,6 @@ public final class RtPerfSweep {
             // still went through the shader table; the rays it saves have become much cheaper since.
             tests.add(new Variant("bounced sunlight with shadow rays, as before", false,
                     () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_BOUNCE_SUN_RAYS));
-            tests.add(new Variant("fog off", false, () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
-        }
-        // The most anything further could win: the clouds switched off outright.
-        if (clouds) {
-            tests.add(new Variant("clouds off", false, () -> CausticaConfig.Rt.Composite.CLOUDS.set(false)));
         }
         if (spp > 1) {
             tests.add(new Variant("samples per pixel " + spp + " -> 1", false,
@@ -230,6 +227,19 @@ public final class RtPerfSweep {
             variants.add(test);
             variants.add(baselineVariant());
         }
+    }
+
+    /** What decides how a stutter comes about and is seen, beside the scene: sizes, frame generation, screen and memory. */
+    private static String picture() {
+        Minecraft mc = Minecraft.getInstance();
+        SDL_DisplayMode mode = SDLVideo.SDL_GetCurrentDisplayMode(SDLVideo.SDL_GetDisplayForWindow(mc.getWindow().handle()));
+        String screen = mode == null ? "unknown"
+                : String.format(Locale.ROOT, "%dx%d at %.0f Hz", mode.w(), mode.h(), mode.refresh_rate());
+        return RtComposite.INSTANCE.pictureSizes() + ", frame generation " + RtFramePresenter.INSTANCE.describe()
+                + ", Reflex " + (RtReflex.enabled() ? "on" : "off") + ", screen " + screen
+                + ", VSync " + (mc.options.enableVsync().get() ? "on" : "off")
+                + ", view distance " + mc.options.getEffectiveRenderDistance()
+                + ", video memory " + VulkanDiagnostics.videoMemory() + ", " + RtDeviceBringup.gpuName();
     }
 
     private static Variant baselineVariant() {
@@ -351,7 +361,7 @@ public final class RtPerfSweep {
     }
 
     String report() {
-        return report(results, moved, context, stageMeans(stageTotals, stageFrames));
+        return report(results, moved, context, stageMeans(stageTotals, stageFrames), slowMoments);
     }
 
     /**
@@ -385,10 +395,10 @@ public final class RtPerfSweep {
      * more than its own difference is flagged, because that difference is then within the noise.
      */
     static String report(List<Result> results, boolean moved) {
-        return report(results, moved, null, null);
+        return report(results, moved, null, null, null);
     }
 
-    static String report(List<Result> results, boolean moved, String context, String otherStages) {
+    static String report(List<Result> results, boolean moved, String context, String otherStages, String slowMoments) {
         StringBuilder sb = new StringBuilder("Caustica performance test (GPU medians, ms)\n");
         if (context != null) {
             sb.append("settings: ").append(context).append('\n');
@@ -430,6 +440,9 @@ public final class RtPerfSweep {
         }
         if (otherStages != null) {
             sb.append("rest of the RT frame with your settings (means): ").append(otherStages).append('\n');
+        }
+        if (slowMoments != null) {
+            sb.append(slowMoments);
         }
         if (anySerHeld) {
             sb.append("WARNING: rows marked 'SER held back' ran while thread reordering was paused (it pauses "

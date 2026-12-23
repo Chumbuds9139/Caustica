@@ -81,6 +81,7 @@ public final class RtFramePresenter {
     private int interpFallbackInWindow;
     private int acquireSkippedInWindow;
     private int loggedImageCount = -1;
+    private String lastGaps;
 
     private RtFramePresenter() {
     }
@@ -109,6 +110,18 @@ public final class RtFramePresenter {
                     && dev.comfyfluffy.caustica.fsr.FsrRuntime.platformSupported();
         }
         return RtDlssFg.enabled() && RtDlssFg.INSTANCE.isAvailable();
+    }
+
+    /** What frame generation does right now, for the F8 report: "DLSS 2x, generated/rendered shown for 15.1/15.4 ms". */
+    String describe() {
+        if (!isActive()) {
+            return "off";
+        }
+        String engine = dev.comfyfluffy.caustica.rt.pipeline.RtNativeFrameGen.enabled() ? "Caustica"
+                : RtFsrFrameGen.enabled() ? "FSR" : "DLSS";
+        return engine + " " + (RtComposite.fgGeneratedCount() + 1) + "x, "
+                + (!RtPresentThread.INSTANCE.usable() ? "shown back to back"
+                : lastGaps == null ? "shown evenly" : "generated/rendered shown for " + lastGaps);
     }
 
     /**
@@ -290,6 +303,7 @@ public final class RtFramePresenter {
         double realFps = realFramesInWindow / seconds;
         double totalFps = (realFramesInWindow + generatedFramesInWindow) / seconds;
         String gaps = RtPresentThread.INSTANCE.takeGaps();
+        lastGaps = gaps;
         CausticaMod.LOGGER.info(
                 "[FG present-rate] real={} gen={} realFps={} totalPresentFps={} configuredMultiFrameCount={} "
                         + "interpOk={} interpFallbackDuplicate={} acquireSkipped={} shown generated/real={} {}",

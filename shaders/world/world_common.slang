@@ -377,10 +377,10 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 //                         asking the sun map.
 public static const uint FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864u;
 // These leave the work out, so the test shows what a cheaper scheme for it could save at most. The image is
-// wrong while one is set. The shadow rays of lit surfaces, at every bounce:
-//   NO_SURFACE_SUN_RAY:   toward the sun or moon.
-//   NO_SURFACE_LAMP_RAY:  toward the lamp RIS chose.
-public static const uint FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912u;
+// wrong while one is set.
+//   BOUNCE_WITHOUT_MAPS:  surfaces that only bounced light shows are not looked up in the pack's PBR maps.
+//   NO_SURFACE_LAMP_RAY:  no shadow ray of a lit surface toward the lamp RIS chose, at every bounce.
+public static const uint FEATURE_PROBE_BOUNCE_WITHOUT_MAPS = 536870912u;
 public static const uint FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared

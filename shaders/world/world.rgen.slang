@@ -99,7 +99,7 @@ float3 sunOnSurface(float3 hitPos, float3 side, float3 lightDir, bool blurred, b
         return light;
     }
     float3 origin = hitPos + side * SURF_BIAS;
-    VisibilityResult shadow = surfaceVisibility(origin, lightDir, 10000.0, FEATURE_PROBE_NO_SURFACE_SUN_RAY);
+    VisibilityResult shadow = frequentVisibility(origin, lightDir, 10000.0);
     light = shadow.transmittance;
     if (max(light.r, max(light.g, light.b)) > 0.0) {
         light *= cloudSunShadow(worldPush, hitPos - worldPush.camOffset, lightDir);

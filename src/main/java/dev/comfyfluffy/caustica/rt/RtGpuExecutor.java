@@ -605,7 +605,9 @@ public final class RtGpuExecutor {
                 return false;
             }
             checkExecutorFailure();
+            long started = System.nanoTime();
             waitTimeline(graphicsTimeline, requiredValue);
+            RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.GRAPHICS_CARD, System.nanoTime() - started);
             completedValue = requiredValue;
             return true;
         }

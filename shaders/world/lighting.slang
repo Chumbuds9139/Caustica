@@ -50,7 +50,7 @@ public static const float EMITTER_NEE_MIN_ALPHA = 0.08;
 public static const float RESTIR_MAX_SAMPLE_LUMINANCE = 16.0;
 // How far lamps seem to stand off a surface in scattered light, in blocks: see lampStandingOff. In a room with
 // four torches and in a tunnel one block wide, this took nine in ten of the pixels that stood out more than thirty
-// times from their surroundings, at two to three percent less light.
+// times from their surroundings, at two to four percent less light.
 public static const float LAMP_SPREAD_PER_BLOCK = 0.3;
 public static const float LAMP_SPREAD_MIN = 0.5;
 public static const float LAMP_SPREAD_MAX = 1.0;
@@ -793,8 +793,7 @@ public float3 traceLamp(LampShot shot, float3 hitPos, float3 n) {
     float3 toL = shot.target - origin;
     float dist = length(toL);
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
-    float3 shaded = shot.light * surfaceVisibility(origin, toL / dist, dist * 0.999,
-            FEATURE_PROBE_NO_SURFACE_LAMP_RAY).transmittance;
+    float3 shaded = shot.light * lampVisibility(origin, toL / dist, dist * 0.999).transmittance;
     if ((shot.info & LAMP_SHOT_REUSED) != 0u) {
         // Last-line firefly suppression after visibility and target re-evaluation. This catches the case
         // where a capped p-hat was selected but the full RGB contribution at the final receiver is much

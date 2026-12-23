@@ -97,7 +97,7 @@ final class RtFogShaderRegressionTest {
         assertInOrder(slice(Files.readString(WORLD_RGEN), "float3 sunOnSurface(", "void tracePath("),
                 "if (blurred && !underwater && sunMapActive(worldPush)",
                 "&& sunMapOnSurface(worldPush, hitPos, side,",
-                "VisibilityResult shadow = surfaceVisibility(");
+                "VisibilityResult shadow = frequentVisibility(");
         assertTrue(Files.readString(WORLD_RGEN).contains(
                         "sunOnSurface(hitPos, fromBehind ? -n : n, lightDir, path.scatteredRough,"),
                 "only a path that has scattered off a diffuse or rough surface counts as blurred");

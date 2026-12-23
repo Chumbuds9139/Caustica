@@ -14,6 +14,7 @@ import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtHdr;
 import dev.comfyfluffy.caustica.rt.RtPresentThread;
 import dev.comfyfluffy.caustica.rt.RtReflex;
+import dev.comfyfluffy.caustica.rt.RtSlowFrames;
 import it.unimi.dsi.fastutil.longs.LongList;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.KHRSwapchain;
@@ -333,7 +334,9 @@ public abstract class VulkanGpuSurfaceMixin {
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkQueuePresentKHR(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkPresentInfoKHR;)I"))
 	private int caustica$present(VkQueue queue, VkPresentInfoKHR presentInfo) {
+		long started = System.nanoTime();
 		int result = caustica$presentFrame(queue, presentInfo);
+		RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.SCREEN, System.nanoTime() - started);
 		int images = caustica$imagesForFrameGeneration();
 		if (result == VK10.VK_SUCCESS && images > this.swapchainImages.size() && images > this.caustica$sizedForFrameGeneration) {
 			// More pictures per frame were asked for than this swapchain has images for: Minecraft makes a new one.
@@ -468,6 +471,8 @@ public abstract class VulkanGpuSurfaceMixin {
 	// present below takes them along instead.
 	@Inject(method = "present", at = @At("HEAD"))
 	private void caustica$flushGeneratedPresents(CallbackInfo ci) {
+		long started = System.nanoTime();
 		RtFramePresenter.INSTANCE.flushPendingPresents(this.swapchain, this.presentQueue);
+		RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.SCREEN, System.nanoTime() - started);
 	}
 }

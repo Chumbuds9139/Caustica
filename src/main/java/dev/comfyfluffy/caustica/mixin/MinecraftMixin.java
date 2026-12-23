@@ -7,6 +7,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.client.RtBackgroundPause;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtReflex;
+import dev.comfyfluffy.caustica.rt.RtSlowFrames;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 
 import net.minecraft.client.Minecraft;
@@ -38,6 +39,7 @@ public abstract class MinecraftMixin {
 
 	@Inject(method = "runTick", at = @At("HEAD"))
 	private void caustica$reflexSleepAndSimStart(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.loopStarts((Minecraft) (Object) this);
 		// Decided first, so the Reflex sleep and markers below are skipped together with the frame: a
 		// latency sleep waits on present pacing, and no frame is presented while paused.
 		RtBackgroundPause.update((Minecraft) (Object) this);
@@ -55,6 +57,7 @@ public abstract class MinecraftMixin {
 	@Inject(method = "runTick",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;renderFrame(Z)V"))
 	private void caustica$reflexSimEnd(boolean advanceGameTime, CallbackInfo ci) {
+		RtSlowFrames.INSTANCE.pictureStarts();
 		if (RtBackgroundPause.paused()) {
 			return;
 		}

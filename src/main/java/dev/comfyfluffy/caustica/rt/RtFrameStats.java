@@ -133,11 +133,15 @@ public final class RtFrameStats {
         return total;
     }
 
-    private static long gcMillis() {
+    /**
+     * How long garbage collections have stopped the game so far. ZGC and Shenandoah list their pauses and the cycles
+     * around them, which run beside the game, as collectors of their own.
+     */
+    static long gcPauseMillis() {
         long total = 0;
         for (GarbageCollectorMXBean bean : GC_BEANS) {
             long time = bean.getCollectionTime();
-            if (time > 0) {
+            if (time > 0 && !bean.getName().endsWith("Cycles")) {
                 total += time;
             }
         }
@@ -157,6 +161,13 @@ public final class RtFrameStats {
     private static final java.util.Set<String> UNKNOWN_NAMES = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private RtFrameStats() {
+    }
+
+    /** What of a slow frame a stage on the render thread is counted as; null for the graphics card's own times. */
+    static RtSlowFrames.Part partOf(String stageName) {
+        return stageName.startsWith("terrain.") ? RtSlowFrames.Part.TERRAIN
+                : stageName.startsWith("entity.") || stageName.startsWith("viewmodel.") ? RtSlowFrames.Part.ENTITIES
+                : stageName.startsWith("frame.") ? RtSlowFrames.Part.TRACING : null;
     }
 
     /** Every stage name registered in {@link #FRAME}, for the instrumentation consistency test. */
@@ -185,6 +196,7 @@ public final class RtFrameStats {
         private final String name;
         private final String[] stageNames;
         private final String[] counterNames;
+        private final RtSlowFrames.Part[] parts;
         private final Map<String, Integer> stageIndices;
         private final Map<String, Integer> counterIndices;
         private final boolean trackGc;
@@ -211,6 +223,7 @@ public final class RtFrameStats {
             this.counterNames = counterNames;
             this.trackGc = trackGc;
             this.stageNanos = new long[stageNames.length];
+            this.parts = Arrays.stream(stageNames).map(RtFrameStats::partOf).toArray(RtSlowFrames.Part[]::new);
             this.counters = new long[counterNames.length];
             this.stageIndices = index(stageNames);
             this.counterIndices = index(counterNames);
@@ -242,7 +255,7 @@ public final class RtFrameStats {
             frameStart = now;
             if (trackGc) {
                 gcCountStart = gcCollections();
-                gcMsStart = gcMillis();
+                gcMsStart = gcPauseMillis();
             }
         }
 
@@ -253,17 +266,28 @@ public final class RtFrameStats {
             }
         }
 
-        /** Time one named stage of the current frame; close the returned scope when the stage completes. */
+        /**
+         * Time one named stage of the current frame; close the returned scope when the stage completes. No stage
+         * timed this way may lie inside another: {@link RtSlowFrames} adds them up, whether or not anything is recorded here.
+         */
         public Scope stage(String stageName) {
-            if (!enabled() || !active) {
-                return Scope.NOOP;
-            }
             int idx = indexOf(stageIndices, stageName);
             if (idx < 0) {
                 return Scope.NOOP;
             }
+            RtSlowFrames slow = RtSlowFrames.INSTANCE;
+            RtSlowFrames.Part part = parts[idx];
+            long waitedBefore = slow.waited();
             long start = System.nanoTime();
-            return () -> stageNanos[idx] += System.nanoTime() - start;
+            return () -> {
+                long nanos = System.nanoTime() - start;
+                if (enabled() && active) {
+                    stageNanos[idx] += nanos;
+                }
+                if (part != null) {
+                    slow.worked(part, nanos - (slow.waited() - waitedBefore));
+                }
+            };
         }
 
         /**
@@ -318,7 +342,7 @@ public final class RtFrameStats {
             }
             long total = System.nanoTime() - frameStart;
             long gcCount = trackGc ? gcCollections() - gcCountStart : 0;
-            long gcMs = trackGc ? gcMillis() - gcMsStart : 0;
+            long gcMs = trackGc ? gcPauseMillis() - gcMsStart : 0;
             long median = median();
             history[historyPos] = total;
             historyPos = (historyPos + 1) % MEDIAN_WINDOW;
