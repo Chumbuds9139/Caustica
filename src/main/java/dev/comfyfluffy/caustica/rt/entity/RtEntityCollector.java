@@ -944,23 +944,34 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             textGlyphVisitor.displayMode = displayMode;
             font.prepareText(string, x, y, color, dropShadow, false, backgroundColor).visit(textGlyphVisitor);
         } else {
-            // Same two-pass outline technique as vanilla: an 8-directional expanded copy first (flat,
-            // NORMAL), then the real text on top with a polygon-offset display mode so it doesn't z-fight
-            // the outline it's sitting on.
+            // Same two-pass outline technique as vanilla: eight copies around the text, then the text. Both lie in
+            // one plane. Vanilla's polygon offset puts the text in front; here it has to stand there, or the
+            // outline covers it.
             Font.PreparedText outline = font.prepare8xTextOutline(string, x, y, outlineColor);
             Font.PreparedText text = font.prepareText(string, x, y, color, false, false, 0);
             textGlyphVisitor.displayMode = Font.DisplayMode.NORMAL;
             outline.visit(textGlyphVisitor);
             textGlyphVisitor.displayMode = Font.DisplayMode.POLYGON_OFFSET;
-            text.visit(textGlyphVisitor);
+            textGlyphVisitor.order = 1;
+            try {
+                text.visit(textGlyphVisitor);
+            } finally {
+                textGlyphVisitor.order = 0;
+            }
         }
     }
 
     @Override
     public void submitTextBackground(PoseStack poseStack, float x0, float y0, float x1, float y1, int color,
                                      Font.DisplayMode displayMode, int lightCoords) {
-        // 26.3 submits the text background quad separately; the RT text path bakes the background
-        // color into the glyph quads via prepareText, so there is nothing to capture here.
+        if (capture == null) {
+            return;
+        }
+        // The plate behind a text display. It is a glyph like the others, a little behind the text.
+        textGlyphVisitor.pose = poseStack.last().pose();
+        textGlyphVisitor.lightCoords = lightCoords;
+        textGlyphVisitor.displayMode = displayMode;
+        textGlyphVisitor.acceptRenderable(Minecraft.getInstance().font.prepareBackground(x0, y0, x1, y1, color));
     }
 
     /** Resolves each glyph's render type to a bindless slot and renders it into {@link #textVertexConsumer}. */
@@ -968,6 +979,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         Matrix4f pose;
         int lightCoords;
         Font.DisplayMode displayMode;
+        /** How many layers the text stands in front of its own plane, see {@link RtEntityCapture#currentOrder}. */
+        int order;
 
         @Override
         public void acceptRenderable(TextRenderable renderable) {
@@ -982,7 +995,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForTextureView(renderable.textureView());
             capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(stochasticAlpha);
             capture.currentOpacity = 1.0f;
-            capture.currentOrder = 0;
+            capture.currentOrder = order;
             capture.currentPortalFlags = 0;
             // Glow ink is drawn at full light, plain ink at the light of its place.
             capture.currentPrimFlags = lightCoords == LightCoordsUtil.FULL_BRIGHT ? RtEntityCapture.PRIM_FLAG_FULL_BRIGHT : 0;
