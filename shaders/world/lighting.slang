@@ -48,6 +48,12 @@ public static const float RESTIR_MIN_PHAT = 1.0e-6; // far below what the exposu
 public static const float EMITTER_NEE_MIN_ALPHA = 0.08;
 // Brightest reflected light one sample may bring, at an emitter scale of 1.
 public static const float RESTIR_MAX_SAMPLE_LUMINANCE = 16.0;
+// How far lamps seem to stand off a surface in scattered light, in blocks: see lampStandingOff. In a room with
+// four torches and in a tunnel one block wide, this took nine in ten of the pixels that stood out more than thirty
+// times from their surroundings, at two to three percent less light.
+public static const float LAMP_SPREAD_PER_BLOCK = 0.3;
+public static const float LAMP_SPREAD_MIN = 0.5;
+public static const float LAMP_SPREAD_MAX = 1.0;
 public static const float RESTIR_JACOBIAN_MIN = 0.2;
 public static const float RESTIR_JACOBIAN_MAX = 5.0;
 // Default reservoir history age; the LIVE limit is the player's restir-max-age slider below, and
@@ -329,10 +335,35 @@ public void selectLightGridLight(LightGridCell cell, bool useLocal, inout uint p
 // would attack the same 5.9ms structurally, but see the note on
 // proposalSeed in tracePath for why it should share the pool rather than the seed.
 
+// Where a surface that only a scattered ray has reached takes a lamp to be: a little further off than it is.
+//
+// A torch on a wall throws a good part of its light on the small spot right behind it. The camera sees that spot as it
+// is. Of the rays that scatter from the rest of the room one in some hundred finds it, and brings back dozens of times
+// the light of its neighbours: DLSS drew each as a white dot that hung on the wall while one walked past.
+//
+// Moving the lamp away from the surface, along its normal, spreads the same light over a wider spot: a lamp at height
+// h lights a plane with a total that does not depend on h. So the room stays as bright as it was. `spread` is the
+// height a lamp that touches the surface seems to have, 0 leaves everything where it is; the shadow ray goes to the
+// real lamp either way.
+public float3 lampStandingOff(float3 lamp, float3 hitPos, float3 n, float spread) {
+    if (spread <= 0.0) {
+        return lamp;
+    }
+    float height = dot(n, lamp - hitPos);
+    float further = sqrt(height * height + spread * spread);
+    return lamp + n * ((height >= 0.0 ? further : -further) - height);
+}
+
+// That height for a surface a scattered ray of this length has reached: from afar a wider spot looks the same.
+public float lampSpread(float rayLength) {
+    return clamp(LAMP_SPREAD_PER_BLOCK * rayLength, LAMP_SPREAD_MIN, LAMP_SPREAD_MAX);
+}
+
 // Initial RIS over M power-weighted candidates -> one resampled sample, no shadow ray yet. The chosen
-// sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones.
+// sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones. For `spread` see
+// lampStandingOff.
 public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
-                     float rough, bool twoSided, float sss, uint requestedCandidateCount,
+                     float rough, bool twoSided, float sss, float spread, uint requestedCandidateCount,
                      inout uint seed, inout uint proposalSeed) {
     Reservoir r = resEmpty();
     r.sourcePos = hitPos;
@@ -374,7 +405,7 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         float3 lightNormal = lightGeometricNormal(lg);
         float area = lightArea(lg);
         float phat;
-        evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd,
+        evalSampleContrib(lampStandingOff(sp, hitPos, n, spread), lightNormal, le, area, hitPos, n, v, rd,
                 diffAlb, F0, rough, twoSided, sss, phat);
         if (phat <= 0.0) {
             continue;
@@ -718,7 +749,7 @@ public static const uint LAMP_SHOT_REUSED = 0x80000000u;
 
 // `splitLobes` also works out how much of the light is specular, for a surface whose light NRD filters per lobe.
 public LampShot aimLamp(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                 float3 F0, float rough, bool twoSided, float sss, bool splitLobes) {
+                 float3 F0, float rough, bool twoSided, float sss, float spread, bool splitLobes) {
     LampShot shot;
     shot.light = float3(0.0, 0.0, 0.0);
     shot.target = s.pos;
@@ -729,7 +760,8 @@ public LampShot aimLamp(Reservoir s, float3 hitPos, float3 n, float3 v, float3 r
     float phat;
     float3 diffPart;
     float3 specPart;
-    float3 contrib = evalSampleContribSplit(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
+    float3 contrib = evalSampleContribSplit(lampStandingOff(s.pos, hitPos, n, spread), s.lnrm, s.le, s.area,
+            hitPos, n, v, rd,
             diffAlb, F0, rough, twoSided, sss, phat, diffPart, specPart);
     if (phat <= 0.0) {
         return shot;
