@@ -5,11 +5,8 @@
 
 import world_common;
 import world_core;
-#if defined(CAUSTICA_INLINE_SHADOWS) || defined(CAUSTICA_INLINE_RADIANCE)
+#if defined(CAUSTICA_INLINE_SHADOWS)
 import alpha;
-#endif
-#if defined(CAUSTICA_INLINE_RADIANCE)
-import surface;
 #endif
 
 public static const uint CULL_SECONDARY = 0x01u;
@@ -118,101 +115,9 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
                     bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
     payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia),
             packHalf2(float2(rayConeWidth, rayConeSpread)));
-    RayDesc ray = makeRay(ro, tmin, rd, tmax);
-#if defined(CAUSTICA_INLINE_RADIANCE)
-    if (cullMask != 0u && answeredInline(ray, cullMask, true)) {
-        return;
-    }
-#endif
     TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
-            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE, ray, payload);
+            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE, makeRay(ro, tmin, rd, tmax), payload);
 }
-
-#if defined(CAUSTICA_INLINE_RADIANCE)
-// Follows a radiance ray in this shader itself. What this invocation holds then need not be written to memory for the ray
-// and read back after it, and no shader is called for what it meets: alpha.slang answers for each triangle, as it does
-// for the any-hit shaders. False if nothing stops the ray; else `hit` is where it stopped and `vertices` the triangle there
-// (not for rays that stand for light, which need no more than the place).
-bool followInline(RayDesc ray, uint cullMask, bool light, out RayCandidate hit, out float3 vertices[3]) {
-    RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
-    hit.origin = ray.Origin;
-    hit.dir = ray.Direction;
-    hit.shadow = false;
-    hit.light = light;
-    while (query.Proceed()) {
-        hit.instance = query.CandidateInstanceID();
-        hit.geometry = query.CandidateGeometryIndex();
-        hit.primitive = query.CandidatePrimitiveIndex();
-        hit.barycentrics = query.CandidateTriangleBarycentrics();
-        hit.t = query.CandidateTriangleRayT();
-        hit.tag = hitFaultTag(hit.instance, hit.geometry, 0u);
-        if (atTriangle(pc, hit).stops) {
-            query.CommitNonOpaqueTriangleHit();
-        }
-    }
-    vertices = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
-    bool stopped = query.CommittedStatus() != COMMITTED_NOTHING;
-    if (stopped) {
-        hit.instance = query.CommittedInstanceID();
-        hit.geometry = query.CommittedGeometryIndex();
-        hit.primitive = query.CommittedPrimitiveIndex();
-        hit.barycentrics = query.CommittedTriangleBarycentrics();
-        hit.t = query.CommittedRayT();
-        if (!light) {
-            vertices = query.CommittedGetIntersectionTriangleVertexPositions();
-        }
-    } else {
-        hit.instance = 0u;
-        hit.geometry = 0u;
-        hit.primitive = 0u;
-        hit.barycentrics = float2(0.0, 0.0);
-        hit.t = -1.0;
-    }
-    hit.tag = hitFaultTag(hit.instance, hit.geometry, 0u);
-    return stopped;
-}
-
-// Follows a radiance ray and shades the terrain it meets, or the sky pass A put in the sky cache; without `sky` a miss is
-// all the caller wants to know. False where the answer is up to a shader of its own: a mob, an item, the full sky. The
-// ray and its mask are then cut down to that.
-bool answeredInline(inout RayDesc ray, inout uint cullMask, bool sky) {
-    RayCandidate hit;
-    float3 vertices[3];
-    if (!followInline(ray, cullMask, false, hit, vertices)) {
-        cullMask = 0u; // nothing stops it on its way to the sky
-        if (sky) {
-            return cachedSkyInline(ray.Direction);
-        }
-        payload.flags = 0u; // as world_guide.rmiss does
-        return true;
-    }
-    uint kind = hit.instance & DH_INSTANCE_KIND;
-    if (kind == DH_INSTANCE_KIND) {
-        shadeDistantTerrain(pc, hit, payload);
-        return true;
-    }
-    if (kind == 0u && shadeTerrain(pc, hit, vertices[0], vertices[1], vertices[2], payload)) {
-        return true;
-    }
-    float margin = 1.0e-4 + hit.t * 1.0e-5;
-    ray.TMin = max(ray.TMin, hit.t - margin);
-    ray.TMax = min(ray.TMax, hit.t + margin);
-    return false;
-}
-
-// The part of world.rmiss that nearly all bounced light which misses comes to. Same conditions, same result.
-bool cachedSkyInline(float3 dir) {
-    if ((payload.flags & (PAYLOAD_SHOW_CELESTIAL | PAYLOAD_RAY_IN_WATER)) != 0u || worldPush.lightning.w > 1.0e-4
-            || !skyCacheActive(worldPush)) {
-        return false;
-    }
-    payload.albedo = half3(clamp(skyCacheSample(worldPush.skyCacheAddr, normalize(dir)).rgb,
-            float3(0.0, 0.0, 0.0), float3(HALF_MAX, HALF_MAX, HALF_MAX)));
-    payload.flags = 0u;
-    return true;
-}
-#endif
 
 // Pass A's trace: the hit shaders run exactly as in traceRadiance, but a miss takes the guide miss
 // record. Pass A reads only hit-vs-miss from a miss and hands the segment to Pass B, which shades the sky
@@ -225,14 +130,8 @@ public void tracePrimarySurface(uint cullMask, float3 ro, float tmin, float3 rd,
     payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia)
             | (skipTerrainBackFaces ? PAYLOAD_SKIP_TERRAIN_BACK_FACES : 0u),
             packHalf2(float2(rayConeWidth, rayConeSpread)));
-    RayDesc ray = makeRay(ro, tmin, rd, tmax);
-#if defined(CAUSTICA_INLINE_RADIANCE)
-    if (!answeredInline(ray, cullMask, false))
-#endif
-    {
-        TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
-                SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE, ray, payload);
-    }
+    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
     traceBeyondTerrainBackFaces(ro, rd, tmax, rayInWater);
 }
 
@@ -313,18 +212,8 @@ public void traceSunRay(float3 ro, float tmin, float3 rd, float tmax, float widt
     if (!rayTraceable(ro, rd)) {
         return;
     }
-    RayDesc ray = makeRay(ro, tmin, rd, tmax);
-#if defined(CAUSTICA_INLINE_RADIANCE)
-    RayCandidate hit;
-    float3 vertices[3];
-    if (followInline(ray, CULL_SECONDARY, true, hit, vertices)) {
-        payload.hitT = hit.t;
-        payload.flags = unshadedMaterial(pc, hit);
-    }
-#else
     TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_SECONDARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
-            MISS_GUIDE, ray, payload);
-#endif
+            MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
 // Above-blocks layer for the ray-traced first-person viewmodel, called on primary rays only.
@@ -437,24 +326,14 @@ public VisibilityResult frequentVisibilityCulled(float3 origin, float3 dir, floa
 #endif
 }
 
-// A lit surface's shadow ray toward the lamp it chose, which the F8 test can leave out.
-public VisibilityResult lampVisibility(float3 origin, float3 dir, float tmax) {
-    if (worldFeature(worldPush, FEATURE_PROBE_NO_SURFACE_LAMP_RAY)) {
-        VisibilityResult lit;
-        lit.transmittance = float3(1.0, 1.0, 1.0);
-        lit.waterHitT = -1.0;
-        return lit;
-    }
-    return frequentVisibility(origin, dir, tmax);
-}
-
 #if defined(CAUSTICA_INLINE_SHADOWS)
 // The shadow ray of visibilityCulled() followed in this shader itself: what this invocation holds need not be written to
 // memory for the ray and read back after it, and no shader is called for what it meets. alpha.slang answers for
 // each triangle, as it does for the any-hit shaders.
 VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
+    query.TraceRayInline(topLevelAS, worldFeature(worldPush, FEATURE_PROBE_SOLID_SHADOWS)
+            ? RAY_FLAG_CULL_NON_OPAQUE : RAY_FLAG_NONE, cullMask, ray);
     VisibilityResult result;
     result.transmittance = float3(1.0, 1.0, 1.0);
     result.waterHitT = -1.0;

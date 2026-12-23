@@ -215,14 +215,15 @@ void main() {
     // Fill the sky cache pass B's bounced-light misses read (FEATURE_SKY_CACHE): the first
     // SKY_CACHE_W * SKY_CACHE_H threads each take one texel (looping if the dispatch is smaller). The
     // barrier between the passes publishes it.
-    if (skyCacheActive(worldPush)) {
+    bool keepSkyMaps = worldFeature(worldPush, FEATURE_PROBE_KEEP_SKY_MAPS);
+    if (skyCacheActive(worldPush) && !keepSkyMaps) {
         DevicePtr<float4> skyCache = DevicePtr<float4>(worldPush.skyCacheAddr);
         for (uint texel = pixelIndex; texel < SKY_CACHE_W * SKY_CACHE_H; texel += baseRecordCount) {
             skyCache[texel] = traceSkyCacheTexel(worldPush.camOffset, skyCacheTexelDir(texel));
         }
     }
     // And the sun map, for the fog and for surfaces only bounced light shows.
-    if (sunMapActive(worldPush)) {
+    if (sunMapActive(worldPush) && !keepSkyMaps) {
         for (uint texel = pixelIndex; texel < SUN_MAP_TEXELS; texel += baseRecordCount) {
             traceSunMapTexel(texel);
         }

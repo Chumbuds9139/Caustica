@@ -2,8 +2,7 @@
 // alpha, partly covered layers by chance, and glass and water tint a shadow ray and let it go on.
 //
 // Everything that traces against the world asks here, so all rays agree about what they pass: the any-hit shaders
-// (world.rahit.slang) and the rays a raygen shader follows by itself (CAUSTICA_INLINE_SHADOWS and
-// CAUSTICA_INLINE_RADIANCE in trace.slang).
+// (world.rahit.slang) and the shadow rays a raygen shader follows by itself (CAUSTICA_INLINE_SHADOWS in trace.slang).
 //  * terrain (per section): the custom index names the section table entry -> uv buffer, interpolate the atlas UV,
 //    pass below the cutoff (leaves, grass and glass are see-through).
 //  * entity (ENTITY_BIT) and particle (PARTICLE_BIT): the low bits name the entity geometry table entry ->

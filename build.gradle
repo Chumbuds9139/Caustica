@@ -193,9 +193,6 @@ abstract class CompileShaders extends DefaultTask {
 					// The one normally run. The shadow rays nearly every pixel fires are followed in the
 					// raygen itself.
 					compileOneSlang(src, spv, ["-DCAUSTICA_INLINE_SHADOWS"])
-					// And all other rays as well: the F8 performance test compares it with the one above.
-					compileOneSlang(src, new File(scratchDir, "world_inline.rgen.spv"),
-							["-DCAUSTICA_INLINE_SHADOWS", "-DCAUSTICA_INLINE_RADIANCE"])
 					// The reordered variants, for devices that have the extension.
 					compileOneSlang(src, new File(scratchDir, "world_ser.rgen.spv"),
 							["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
@@ -212,12 +209,6 @@ abstract class CompileShaders extends DefaultTask {
 					compileOneSlang(src, spv, [])
 					compileOneSlang(src, new File(scratchDir, "world_entity.rchit.spv"),
 							["-DCAUSTICA_CHIT_ENTITY"])
-				} else if (base == "world_primary.rgen") {
-					// Pass A intentionally uses ordinary TraceRay, never the reordered one. The second is for
-					// the F8 performance test, like world_inline above.
-					compileOneSlang(src, spv, [])
-					compileOneSlang(src, new File(scratchDir, "world_primary_inline.rgen.spv"),
-							["-DCAUSTICA_INLINE_SHADOWS", "-DCAUSTICA_INLINE_RADIANCE"])
 				} else {
 					compileOneSlang(src, spv, [])
 				}
@@ -697,7 +688,7 @@ tasks.register("verifyModJar") {
 					zip.getEntry("META-INF/LICENSE.md") == null) {
 				throw new GradleException("Missing compiled entrypoint or license")
 			}
-			["world.rgen.spv", "world_inline.rgen.spv", "world_primary_inline.rgen.spv", "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv",
+			["world.rgen.spv", "world.rchit.spv", "world_entity.rchit.spv", "world.rahit.spv",
 			 "world_entity.rahit.spv", "world.rmiss.spv",
 			 "world_primary.rgen.spv", "shadow.rmiss.spv", "sharc_resolve.comp.spv", "display.comp.spv", "svgf_reproject.comp.spv",
 			 "exposure_hist.comp.spv", "sdr_present.comp.spv", "hdr_ui_composite.comp.spv",

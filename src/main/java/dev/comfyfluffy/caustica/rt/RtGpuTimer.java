@@ -10,11 +10,11 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
  * GPU time per ray tracing pass, for frame statistics.
  *
  * <p>The stage timings in {@link RtFrameStats} measure the render thread; when the GPU is the bottleneck
- * they say nothing about where its time goes. While frame statistics are on, every {@link RtDebugLabels}
- * scope recorded into the composite command buffer also writes a timestamp pair, and the durations are
- * added to the frame profile as {@code gpu.*} stages. The results of a frame are read back
- * {@value #RING} frames later, when Minecraft has already waited for that submission, so reading never
- * stalls. Off, this class costs one branch per scope.
+ * they say nothing about where its time goes. So every {@link RtDebugLabels} scope recorded into the
+ * composite command buffer also writes a timestamp pair, and the durations are added to the frame
+ * profile as {@code gpu.*} stages, to the F8 test and to its list of slow moments ({@link RtSlowFrames}),
+ * for which this is always on. The results of a frame are read back {@value #RING} frames later, when
+ * Minecraft has already waited for that submission, so reading never stalls.
  */
 public final class RtGpuTimer {
     private static final int RING = 4;
@@ -28,6 +28,10 @@ public final class RtGpuTimer {
     private static final String[][] STAGES = new String[RING][MAX_QUERIES / 2];
     private static final int[] STAGE_COUNT = new int[RING];
     private static final boolean[] RECORDED = new boolean[RING];
+    /** The number {@link RtSlowFrames} gave each frame, and when the graphics card was done with the latest one read. */
+    private static final int[] NUMBER = new int[RING];
+    private static int lastNumber = -1;
+    private static long lastEnd;
 
     private RtGpuTimer() {
     }
@@ -35,10 +39,7 @@ public final class RtGpuTimer {
     /** Start timing a composite frame recorded into {@code cmd}; harvests the slot's previous frame first. */
     public static void beginFrame(RtContext ctx, VkCommandBuffer cmd) {
         frameCmd = null;
-        boolean sweep = RtPerfSweep.INSTANCE.running();
-        // The recommended-settings measurement needs them for its minute too, and only for that minute.
-        boolean calibration = RtCalibration.INSTANCE.wantsTiming();
-        if (!(RtFrameStats.enabled() || sweep || calibration) || ctx == null || ctx.timestampPeriodNanos() <= 0.0f) {
+        if (ctx == null || ctx.timestampPeriodNanos() <= 0.0f) {
             return;
         }
         if (pool == 0L && !create(ctx)) {
@@ -51,6 +52,7 @@ public final class RtGpuTimer {
         VK10.vkCmdResetQueryPool(cmd, pool, frame * MAX_QUERIES, MAX_QUERIES);
         STAGE_COUNT[frame] = 0;
         RECORDED[frame] = true;
+        NUMBER[frame] = RtSlowFrames.INSTANCE.frame();
         nextQuery = 0;
         frameCmd = cmd;
     }
@@ -62,8 +64,8 @@ public final class RtGpuTimer {
 
     /**
      * Open a timed region named after an {@link RtDebugLabels} label. Returns the query index to pass to
-     * {@link #close}, or -1 when the region is not timed (statistics off, another command buffer, an
-     * unprofiled label, or the frame's query budget is spent).
+     * {@link #close}, or -1 when the region is not timed (another command buffer, an unprofiled label, or
+     * the frame's query budget is spent).
      */
     static int open(VkCommandBuffer cmd, String label) {
         if (cmd != frameCmd || frameCmd == null) {
@@ -155,7 +157,18 @@ public final class RtGpuTimer {
                 RtFrameStats.FRAME.addStageNanos(STAGES[slot][i], nanos);
                 RtPerfSweep.INSTANCE.onGpuStage(STAGES[slot][i], nanos);
                 RtCalibration.INSTANCE.onGpuStage(STAGES[slot][i], nanos);
+                if (!STAGES[slot][i].equals("gpu.frame")) {
+                    RtSlowFrames.INSTANCE.cardDid(STAGES[slot][i].substring("gpu.".length()), nanos);
+                    continue;
+                }
+                if (lastNumber == NUMBER[slot] - 1 && begin > lastEnd) {
+                    // Vanilla's own drawing, a generated picture, or nothing to do.
+                    RtSlowFrames.INSTANCE.cardDid("between two RT frames", (long) ((begin - lastEnd) * (double) periodNanos));
+                }
+                lastNumber = NUMBER[slot];
+                lastEnd = end;
             }
+            RtSlowFrames.INSTANCE.cardDone(NUMBER[slot]);
         }
     }
 
@@ -165,6 +178,7 @@ public final class RtGpuTimer {
             VK10.vkDestroyQueryPool(ctx.vk(), pool, null);
         }
         pool = 0L;
+        lastNumber = -1;
         frameCmd = null;
         java.util.Arrays.fill(RECORDED, false);
     }

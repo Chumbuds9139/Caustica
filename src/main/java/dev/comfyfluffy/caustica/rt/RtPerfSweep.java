@@ -2,6 +2,9 @@ package dev.comfyfluffy.caustica.rt;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.rt.accel.RtAccel;
+import dev.comfyfluffy.caustica.rt.entity.RtEntities;
+import dev.comfyfluffy.caustica.rt.terrain.RtDistantHorizonsTerrain;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -56,14 +59,23 @@ public final class RtPerfSweep {
     /** Key in the stage totals for the whole RT frame without its two trace passes. */
     static final String REST = "rest";
 
-    private record Variant(String name, boolean baseline, Runnable apply) {
+    /** Sections the graphics card builds again in every frame of the row about that; walking needs two to six a frame. */
+    private static final int SECTIONS_BUILT_AGAIN = 5;
+    /** What a row's frames must have cost the graphics card beside them to be worth a note, as a share of their time. */
+    private static final double WORTH_A_NOTE = 0.01;
+
+    private record Variant(String name, boolean baseline, Runnable apply, Runnable everyFrame) {
+        Variant(String name, Runnable apply) {
+            this(name, false, apply, () -> { });
+        }
     }
 
+    /** @param meanwhile what the graphics card prepared beside the frames of the row, or empty */
     record Result(String name, boolean baseline, double indirectMs, double primaryMs, double gpuFrameMs,
-                  double frameMs, int samples, int serHeldSamples) {
+                  double frameMs, int samples, int serHeldSamples, String meanwhile) {
         Result(String name, boolean baseline, double indirectMs, double primaryMs, double gpuFrameMs,
                double frameMs, int samples) {
-            this(name, baseline, indirectMs, primaryMs, gpuFrameMs, frameMs, samples, 0);
+            this(name, baseline, indirectMs, primaryMs, gpuFrameMs, frameMs, samples, 0, "");
         }
     }
 
@@ -72,6 +84,8 @@ public final class RtPerfSweep {
     private Runnable restore;
     /** The settings the test started from, printed at the top of the report. */
     private String context;
+    /** What there was to trace in the first baseline. */
+    private String scene;
     /** When the game stuttered before the test, and why. */
     private String slowMoments;
     private int variantIndex = -1;
@@ -83,6 +97,7 @@ public final class RtPerfSweep {
     private final double[] interval = new double[MEASURE_FRAMES];
     private int samples;
     private int serHeldSamples;
+    private RtSlowFrames.Prepared preparedBefore = RtSlowFrames.Prepared.NOTHING;
     private double pendingIndirect;
     private double pendingPrimary;
     private double pendingGpuFrame;
@@ -124,6 +139,7 @@ public final class RtPerfSweep {
                 + RtSlowFrames.INSTANCE.places(wallMillis) + RtTerrain.damageReport();
         buildVariants();
         results.clear();
+        scene = null;
         stageTotals.clear();
         stageFrames = 0;
         startX = mc.player.getX();
@@ -183,8 +199,9 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(restir);
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
+            CausticaConfig.Rt.Sharc.START_BOUNCE.set(sharcStart);
             RtComposite.perfProbes = 0;
-            RtComposite.probeInlineRays = false;
+            RtAccel.probeLeftOut = 0;
         };
         List<Variant> tests = new ArrayList<>();
         // Rows answered on 2026-11-15 and left out to keep the test short: the sky cache, the simplified
@@ -203,26 +220,32 @@ public final class RtPerfSweep {
         // the main shader instead of through the shader table save 4.5 ms.
         // Of the 18 ms of the indirect pass then, mobs, items and particles took 2.6 ms, the alpha test of leaves and plants
         // 1.9, the surfaces' shadow rays toward the sun 4.1 and the clouds 1.4 to 1.6; the fog took nothing.
-        // A probe that lets a ray through can make the light it reaches cost more, so these rows are a lower limit.
-        tests.add(new Variant("probe: surfaces without lamp shadow rays", false,
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_NO_SURFACE_LAMP_RAY));
-        // Rays that light has scattered could do with one roughness and reflectance per material.
-        tests.add(new Variant("probe: bounced light without PBR maps", false,
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_BOUNCE_WITHOUT_MAPS));
-        // Not a probe: the same rays and the same picture, traced another way.
-        if (!ser) {
-            tests.add(new Variant("all rays inside the main shaders", false,
-                    () -> RtComposite.probeInlineRays = true));
+        // Answered on 2026-12-24: the surfaces' shadow rays toward lamps cost 1.3 ms in the Nether and 4.3 in a room full of
+        // lanterns. Following all rays inside the main shaders is 2 to 8 ms slower than calling a shader for each. The pack's
+        // PBR maps cost bounced light nothing. The sun map saves bounced light 0.8 ms, now that shadow rays are cheap.
+        // Among large panes of glass in the Nether the lamps' shadow rays cost 5.5 ms.
+        if (sharc && sharcStart > 1) {
+            // An option, and less light is worked out ray by ray with it.
+            tests.add(new Variant("light cache from the first bounce on", () -> CausticaConfig.Rt.Sharc.START_BOUNCE.set(1)));
         }
-        if (fog) {
-            // What the sun map saves for bounced light (shown as time added). 2.8 ms on 2026-12-23, when shadow rays
-            // still went through the shader table; the rays it saves have become much cheaper since.
-            tests.add(new Variant("bounced sunlight with shadow rays, as before", false,
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_BOUNCE_SUN_RAYS));
+        // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
+        tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));
+        // Rooms full of signs, frames and heads.
+        tests.add(new Variant("probe: terrain only (no mobs, items, signs)",
+                () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_ENTITY | 1 << RtAccel.KIND_PARTICLES));
+        if (RtDistantHorizonsTerrain.INSTANCE.tableLimit() > 0) {
+            tests.add(new Variant("probe: without distant terrain", () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_DISTANT));
         }
+        if (skyCache || fog) {
+            tests.add(new Variant("probe: sky cache and sun map not filled anew",
+                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_KEEP_SKY_MAPS));
+        }
+        // New terrain keeps the graphics card busy beside the frames. Same picture.
+        tests.add(new Variant("probe: " + SECTIONS_BUILT_AGAIN + " pieces of terrain built in every frame", false, () -> { },
+                () -> RtTerrain.buildSomeAgain(SECTIONS_BUILT_AGAIN)));
         if (spp > 1) {
-            tests.add(new Variant("samples per pixel " + spp + " -> 1", false,
-                    () -> CausticaConfig.Rt.Composite.SPP.set(1)));
+            tests.add(new Variant("samples per pixel " + spp + " -> 1", () -> CausticaConfig.Rt.Composite.SPP.set(1)));
         }
         // Baseline, test, baseline, test, ..., baseline: every test sits between two baselines.
         variants.add(baselineVariant());
@@ -252,7 +275,7 @@ public final class RtPerfSweep {
     }
 
     private static Variant baselineVariant() {
-        return new Variant("your settings (baseline)", true, () -> { });
+        return new Variant("your settings (baseline)", true, () -> { }, () -> { });
     }
 
     private void beginVariant(int index) {
@@ -268,6 +291,20 @@ public final class RtPerfSweep {
         say(Component.translatable("caustica.options.perfTest.progress", index + 1, variants.size(),
                 v.baseline ? Component.translatable("caustica.options.perfTest.baseline")
                         : Component.literal(v.name)), true);
+    }
+
+    /** The scene about to be traced: how much there is in it decides what a ray costs. */
+    void onScene(RtEntities.FrameEntities frame, int lamps) {
+        if (!running() || scene != null || samples == 0) {
+            return;
+        }
+        int[] kinds = new int[4];
+        frame.baseInstances().forEach(instance -> kinds[RtAccel.kind(instance.customIndex())]++);
+        frame.dynamicInstances().forEach(instance -> kinds[RtAccel.kind(instance.customIndex())]++);
+        scene = String.format(Locale.ROOT, "%d pieces of terrain, %d of distant terrain, %d mobs, signs, items and the like, "
+                        + "%d of particles, together with %d triangles (%d with an alpha test; built anew in a frame: %d), %d lamps",
+                kinds[RtAccel.KIND_TERRAIN], kinds[RtAccel.KIND_DISTANT], kinds[RtAccel.KIND_ENTITY], kinds[RtAccel.KIND_PARTICLES],
+                RtEntities.INSTANCE.triangles(), RtEntities.INSTANCE.testedTriangles(), frame.blas().size(), lamps);
     }
 
     /** One GPU-timed frame's pass durations, as harvested by {@link RtGpuTimer}. */
@@ -307,7 +344,11 @@ public final class RtPerfSweep {
             }
         }
         frameInVariant++;
+        variants.get(variantIndex).everyFrame.run();
         int warmup = variantIndex == 0 ? FIRST_WARMUP_FRAMES : WARMUP_FRAMES;
+        if (samples == 0) {
+            preparedBefore = RtSlowFrames.Prepared.now();
+        }
         if (frameInVariant > warmup && pendingValid && frameMs > 0.0 && samples < MEASURE_FRAMES) {
             indirect[samples] = pendingIndirect;
             primary[samples] = pendingPrimary;
@@ -331,13 +372,19 @@ public final class RtPerfSweep {
         if (samples >= MEASURE_FRAMES || frameInVariant > warmup + MEASURE_FRAMES * 3) {
             Variant v = variants.get(variantIndex);
             results.add(new Result(v.name, v.baseline, median(indirect, samples), median(primary, samples),
-                    median(gpuFrame, samples), median(interval, samples), samples, serHeldSamples));
+                    median(gpuFrame, samples), median(interval, samples), samples, serHeldSamples, meanwhile()));
             if (variantIndex + 1 < variants.size()) {
                 beginVariant(variantIndex + 1);
             } else {
                 finish(false);
             }
         }
+    }
+
+    /** What the graphics card prepared beside the frames of this row, if it was more than a trifle. */
+    private String meanwhile() {
+        RtSlowFrames.Prepared prepared = RtSlowFrames.Prepared.NOTHING.plus(preparedBefore, RtSlowFrames.Prepared.now());
+        return prepared.millis() > WORTH_A_NOTE * Arrays.stream(interval, 0, samples).sum() ? prepared.toString() : "";
     }
 
     /** Client tick: cancel if the world went away, so no setting stays changed. */
@@ -370,7 +417,8 @@ public final class RtPerfSweep {
     }
 
     String report() {
-        return report(results, moved, context, stageMeans(stageTotals, stageFrames), slowMoments);
+        return report(results, moved, scene == null ? context : context + "\nscene: " + scene,
+                stageMeans(stageTotals, stageFrames), slowMoments);
     }
 
     /**
@@ -423,6 +471,9 @@ public final class RtPerfSweep {
             if (r.serHeldSamples > 0) {
                 anySerHeld = true;
                 note += "  (SER held back)";
+            }
+            if (!r.meanwhile.isEmpty()) {
+                note += "  (meanwhile: " + r.meanwhile + ")";
             }
             if (r.baseline) {
                 minBase = Math.min(minBase, r.indirectMs);

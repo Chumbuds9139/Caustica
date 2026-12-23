@@ -107,7 +107,7 @@ final class RtFogShaderRegressionTest {
     @Test
     void sunMapIsTracedAnewEveryFrameAndOnlySoftensLightNobodyLooksAt() throws IOException {
         assertInOrder(Files.readString(PRIMARY_RGEN),
-                "if (sunMapActive(worldPush)) {",
+                "if (sunMapActive(worldPush) && !keepSkyMaps) {",
                 "for (uint texel = pixelIndex; texel < SUN_MAP_TEXELS; texel += baseRecordCount) {",
                 "traceSunMapTexel(texel);");
         String writer = slice(Files.readString(SUN_MAP), "public void traceSunMapTexel(", "public struct SunMapPath");

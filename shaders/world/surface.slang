@@ -1,8 +1,7 @@
 // What a surface is like where a ray stops at it: its colour, its normal and its material, from the tables the mesher
 // and the resource pack left behind. Lighting is worked out in raygen.
 //
-// The closest-hit shaders ask here (world.rchit.slang), and so does a raygen shader that follows its rays by itself
-// (CAUSTICA_INLINE_RADIANCE in trace.slang), so both see the same world.
+// The closest-hit shaders ask here (world.rchit.slang).
 //
 // The addresses of the hit tables come with the push constants, not through the WorldPush struct: they are read at every
 // single hit, and going through worldPushAddr first would cost a load just to find the address of the one that counts.
@@ -29,14 +28,6 @@ public void payloadSetPacked(inout Payload payload, uint material, float roughne
 public void payloadSetDielectric(inout Payload payload, uint material, bool entering) {
     if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) return;
     if (entering) payload.flags |= PAYLOAD_DIELECTRIC_ENTERING;
-}
-
-// For the F8 test: a surface that only bounced light shows, as if the pack had no PBR maps for it.
-public void leaveOutMaps(WorldPushConstants pc, bool cameraOrMirrorRay, inout MaterialHeader header) {
-    if (!cameraOrMirrorRay
-            && (ConstPtr<WorldPush>(pc.worldPushAddr)[0].featureFlags & FEATURE_PROBE_BOUNCE_WITHOUT_MAPS) != 0u) {
-        header.features &= ~(MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_NORMAL);
-    }
 }
 
 public uint materialEmissionSource(MaterialHeader header, float emission) {
@@ -607,26 +598,6 @@ public uint unshadedTerrain(RayCandidate hit) {
             ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
 }
 
-// The same for whatever it may be.
-public uint unshadedMaterial(WorldPushConstants pc, RayCandidate hit) {
-    if ((hit.instance & DH_INSTANCE_KIND) != ENTITY_BIT) {
-        return unshadedTerrain(hit);
-    }
-    uint idx = hit.instance & IDX_MASK;
-    uint4 hitLimits = ConstPtr<WorldPush>(pc.worldPushAddr)[0].hitTableLimits;
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_ENTITY_INSTANCE, idx, hitLimits.z, hit.tag)) {
-        return MATERIAL_OPAQUE;
-    }
-    EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[idx];
-    uint pid = hit.primitive + g.triBase[hit.geometry & 1u];
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_ENTITY_PRIM, pid, g.triCount, hit.tag)) {
-        return MATERIAL_OPAQUE;
-    }
-    Prim pr = ConstPtr<Prim>(g.primAddr)[pid];
-    return (pr.flags & (TERRAIN_PRIM_PORTAL_NETHER | TERRAIN_PRIM_PORTAL_END)) != 0u ? MATERIAL_OPAQUE
-            : ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)].model;
-}
-
 // Distant Horizons / Voxy terrain. It carries no sprite: shading comes from vertex colour + the mini-material class.
 // Where a table refuses the index the payload stays as it was, which raygen reads as a miss; so it does below.
 public void shadeDistantTerrain(WorldPushConstants pc, RayCandidate hit, inout Payload payload) {
@@ -736,7 +707,6 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     }
     TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[pid];
     MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
-    leaveOutMaps(pc, cameraOrMirrorRay, materialHeader);
     float3 n = normalize(pr.normal.xyz);
     float3 tint = pr.tint.rgb;
     float3 across = cross(tp1 - tp0, tp2 - tp0);
@@ -879,9 +849,6 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
         return true;
     }
     if ((terrainFlags & TERRAIN_PRIM_PORTAL_END) != 0u) {
-#if defined(CAUSTICA_INLINE_RADIANCE)
-        return false; // a night sky is a lot of code for the few rays that meet one
-#else
         WorldPush worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
         float portalTime = worldPush.waterParams.w;
         // The portal's starfield wheels with the world's celestial axis (same rotation world.rmiss
@@ -904,7 +871,6 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
             payload.flags |= PAYLOAD_EMITTER_IN_LIST;
         }
         return true;
-#endif
     }
 
     float3 blockRgb = srgbToLinear(blockAlbedoAtlas.SampleLevel(uv, blockLod).rgb);

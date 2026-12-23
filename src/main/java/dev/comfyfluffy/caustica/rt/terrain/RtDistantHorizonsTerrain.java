@@ -924,7 +924,7 @@ public final class RtDistantHorizonsTerrain {
                 activeTasks++;
                 taskRegistered = true;
             }
-            ctx.gpuExecutor().submit(
+            ctx.gpuExecutor().submit(RtGpuExecutor.Work.DISTANT_TERRAIN,
                     () -> taskEpoch != epoch,
                     cmd -> {
                         RtSectionBuilder.recordUpload(cmd, owned);
@@ -973,7 +973,7 @@ public final class RtDistantHorizonsTerrain {
             return;
         }
         try {
-            ctx.gpuExecutor().submit(
+            ctx.gpuExecutor().submit(RtGpuExecutor.Work.DISTANT_TERRAIN,
                     () -> taskEpoch != epoch,
                     cmd -> RtAccel.recordTerrainCompaction(ctx, cmd, compaction),
                     () -> {

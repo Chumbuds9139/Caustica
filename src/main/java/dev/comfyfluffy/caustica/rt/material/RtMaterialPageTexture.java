@@ -49,6 +49,7 @@ final class RtMaterialPageTexture {
                     .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
             LongBuffer imageOut = stack.mallocLong(1);
             PointerBuffer allocationOut = stack.mallocPointer(1);
+            RtContext.memoryWantedFor(label);
             check(Vma.vmaCreateImage(vma, imageInfo, allocationInfo, imageOut, allocationOut, null),
                     "vmaCreateImage(material page)");
             createdImage = imageOut.get(0);

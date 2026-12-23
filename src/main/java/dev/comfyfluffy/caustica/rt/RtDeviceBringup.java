@@ -264,16 +264,6 @@ public final class RtDeviceBringup {
         return serBackend.worldRaygenShader;
     }
 
-    /** The indirect raygen that follows all its rays itself, not only its shadow rays: for the F8 test. */
-    public static String worldInlineRaygenShader() {
-        return "world_inline.rgen.spv";
-    }
-
-    /** The primary raygen that does the same. */
-    public static String worldPrimaryInlineRaygenShader() {
-        return "world_primary_inline.rgen.spv";
-    }
-
     /** The indirect raygen built without Shader Execution Reordering, whatever the backend. */
     public static String worldPlainRaygenShader() {
         return SerBackend.NONE.worldRaygenShader;

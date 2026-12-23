@@ -94,7 +94,6 @@ float3 payloadEmittedLight() {
 float3 sunOnSurface(float3 hitPos, float3 side, float3 lightDir, bool blurred, bool underwater, inout uint seed) {
     float3 light = float3(0.0, 0.0, 0.0); // left unset, it would be kept across every ray of the path
     if (blurred && !underwater && sunMapActive(worldPush)
-            && !worldFeature(worldPush, FEATURE_PROBE_BOUNCE_SUN_RAYS)
             && sunMapOnSurface(worldPush, hitPos, side, float2(rndf(seed), rndf(seed)), light)) {
         return light;
     }
@@ -756,7 +755,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // matter how the path began. Close to the surface before, they are too coarse for a first blurring bounce as
         // well. In a room or a tunnel nearly every ray is that short, and behind a second one the difference is gone.
         if (sharcEnabled() && sharcReady(worldPush)
-                && bounce >= int(worldPush.sharcParams2.x)
+                // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else
+                // live on what it once was.
+                && bounce >= max(int(worldPush.sharcParams2.x), path.updatesSharc ? 2 : 1)
                 && path.scatteredRough
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0

@@ -17,6 +17,7 @@ final class RtSlowFramesTest {
     private double x;
     private long gc;
     private long blocks;
+    private RtSlowFrames.Prepared prepared = RtSlowFrames.Prepared.NOTHING;
 
     @Test
     void aStutterIsListedWithWhatTheFramesSpentMoreTimeOn() {
@@ -136,8 +137,85 @@ final class RtSlowFramesTest {
                 + "Minecraft's own drawing +15, packets and ticks +10, waiting for the screen +5"), report);
     }
 
+    /** The test is mostly started from a menu, and what was usual before the menu is still worth knowing. */
+    @Test
+    void theUsualTimeSurvivesAMenu() {
+        play(64, 25, 1);
+        now += 3_000 * MS;
+        frames.frame(now, now / MS, false, x, 0.0, machine());
+        assertTrue(frames.report(now / MS, ZoneOffset.UTC).contains("a frame took 25.0 ms before the test"));
+    }
+
+    /** The graphics card's times come some frames late, and the frame that waits for them is not the one that caused them. */
+    @Test
+    void whatTheGraphicsCardTookLongerForIsNamed() {
+        for (int i = 0; i < 40; i++) {
+            cardFrame(20, 12.0, 3.0);
+        }
+        cardFrame(20, 80.0, 3.0); // the next frame has to wait for this one
+        prepared = prepared.plus(RtSlowFrames.Prepared.NOTHING, work(0, 96, 310));
+        cardFrame(90, 12.0, 3.2);
+        for (int i = 0; i < 10; i++) {
+            cardFrame(20, 12.0, 3.0);
+        }
+        String report = frames.report(now / MS, ZoneOffset.UTC);
+        assertTrue(report.contains("; the graphics card longer in traceIndirect +68; walked"), report);
+        assertTrue(report.contains("prepared on the graphics card meanwhile: terrain 96 jobs in 310 ms"), report);
+    }
+
+    /** What the card always needs is no cause, whatever else held the frame up. */
+    @Test
+    void aGraphicsCardThatDidAsAlwaysIsNotNamed() {
+        for (int i = 0; i < 40; i++) {
+            cardFrame(20, 12.0, 3.0);
+        }
+        cardFrame(120, 12.1, 3.0);
+        for (int i = 0; i < 10; i++) {
+            cardFrame(20, 12.0, 3.0);
+        }
+        String report = frames.report(now / MS, ZoneOffset.UTC);
+        assertTrue(report.contains("1 slow frame") && !report.contains("the graphics card longer in"), report);
+    }
+
+    /** It makes a difference whether terrain or something else keeps asking the driver. */
+    @Test
+    void whatGraphicsMemoryWasTakenForIsNamed() {
+        blocks = RtSlowFrames.Machine.now().memoryBlocks();
+        play(40, 20, 1);
+        RtSlowFrames.memoryTaken(64L << 20, "terrain upload 17 of 32");
+        RtSlowFrames.memoryTaken(64L << 20, "trace color 960x540");
+        RtSlowFrames.memoryTaken(64L << 20, "terrain upload (3, -4, 5)");
+        RtSlowFrames.memoryTaken(64L << 20, null);
+        blocks += 4;
+        frame(60, 1, 45);
+        String report = frames.report(now / MS, ZoneOffset.UTC);
+        assertTrue(report.contains("256 MB of graphics memory in 4 blocks taken in 0 ms "
+                + "(2 for terrain upload, 1 for something unnamed, 1 for trace color)"), report);
+    }
+
+    private final java.util.ArrayDeque<double[]> onTheWay = new java.util.ArrayDeque<>();
+
+    /** A frame, with the times of the one four frames before it arriving from the graphics card. */
+    private void cardFrame(long millis, double indirect, double primary) {
+        onTheWay.add(new double[] {frames.frame(), indirect, primary});
+        if (onTheWay.size() > 4) {
+            double[] arrived = onTheWay.remove();
+            frames.cardDid("traceIndirect", (long) (arrived[1] * MS));
+            frames.cardDid("tracePrimary", (long) (arrived[2] * MS));
+            frames.cardDone((int) arrived[0]);
+        }
+        frame(millis, 1, millis - 5);
+    }
+
+    private static RtSlowFrames.Prepared work(int kind, long jobs, long millis) {
+        RtSlowFrames.Prepared work = RtSlowFrames.Prepared.now();
+        work.jobs()[kind] = jobs;
+        work.nanos()[kind] = millis * MS;
+        return work;
+    }
+
     private RtSlowFrames.Machine machine() {
-        return new RtSlowFrames.Machine(gc, 0L, 0L, blocks, blocks << 26, 0L);
+        return new RtSlowFrames.Machine(gc, 0L, 0L, blocks, blocks << 26, 0L, prepared);
     }
 
     private void play(int count, long millis, long terrain) {

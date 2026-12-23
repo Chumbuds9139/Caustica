@@ -10,9 +10,16 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.stream.Collectors;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -24,7 +31,7 @@ import net.minecraft.client.Minecraft;
  * moment, and its line says what they spent more time on than an ordinary frame does. {@link RtLateFrameWatch} looks at the
  * methods the render thread is in once a frame is late.
  *
- * <p>Render thread only, but for {@link #memoryAllocated}.
+ * <p>Render thread only, but for {@link #memoryTaken}, {@link #memoryTook} and {@link #prepared}.
  */
 public final class RtSlowFrames {
     /** What the render thread's time goes to. Its waits are taken out of the work they happen in. */
@@ -65,6 +72,10 @@ public final class RtSlowFrames {
     private static final int MOST_KEPT = 150;
     static final int LISTED = 10;
     private static final int WATCH_LINES = 45;
+    /** The graphics card's times of a frame arrive some frames after it ({@link RtGpuTimer}); so many are kept in mind. */
+    private static final int REMEMBERED = 16;
+    /** How many frames a frame that kept the graphics card busy for long can hold up after itself. */
+    private static final int HOLDS_UP = 2;
     /** The world fills up for a while after joining. */
     private static final long JOINING_NANOS = 10_000_000_000L;
 
@@ -83,24 +94,75 @@ public final class RtSlowFrames {
         int sections;
         double moved;
         final RtLateFrameWatch.Place seen = new RtLateFrameWatch.Place();
+        /** What the graphics card spent more time on than usual, by {@link RtGpuTimer}'s stages. */
+        final Map<String, Double> cardMore = new TreeMap<>();
+        /** What the blocks of graphics memory taken meanwhile were for. */
+        final Map<String, Integer> memoryFor = new TreeMap<>();
     }
 
     /**
      * What else the computer was busy with, all of it counted from the start of the game: pauses for garbage collection,
-     * translating Java code that runs for the first time, loading its classes, and graphics memory taken from the driver.
+     * translating Java code that runs for the first time, loading its classes, graphics memory taken from the driver, and
+     * what the graphics card prepared beside its frames.
      */
-    record Machine(long gcMillis, long compileMillis, long classes, long memoryBlocks, long memoryBytes, long memoryNanos) {
-        static final Machine NOTHING = new Machine(0L, 0L, 0L, 0L, 0L, 0L);
+    record Machine(long gcMillis, long compileMillis, long classes, long memoryBlocks, long memoryBytes, long memoryNanos,
+                   Prepared prepared) {
+        static final Machine NOTHING = new Machine(0L, 0L, 0L, 0L, 0L, 0L, Prepared.NOTHING);
 
         static Machine now() {
             return new Machine(RtFrameStats.gcPauseMillis(), COMPILER == null ? 0L : COMPILER.getTotalCompilationTime(),
-                    CLASSES.getTotalLoadedClassCount(), MEMORY_BLOCKS.get(), MEMORY_BYTES.get(), MEMORY_NANOS.get());
+                    CLASSES.getTotalLoadedClassCount(), MEMORY_BLOCKS.get(), MEMORY_BYTES.get(), MEMORY_NANOS.get(),
+                    Prepared.now());
         }
 
         Machine plus(Machine from, Machine to) {
             return new Machine(gcMillis + to.gcMillis - from.gcMillis, compileMillis + to.compileMillis - from.compileMillis,
                     classes + to.classes - from.classes, memoryBlocks + to.memoryBlocks - from.memoryBlocks,
-                    memoryBytes + to.memoryBytes - from.memoryBytes, memoryNanos + to.memoryNanos - from.memoryNanos);
+                    memoryBytes + to.memoryBytes - from.memoryBytes, memoryNanos + to.memoryNanos - from.memoryNanos,
+                    prepared.plus(from.prepared, to.prepared));
+        }
+    }
+
+    /** What the graphics card prepared beside its frames ({@link RtGpuExecutor}): jobs and time for every kind of work. */
+    record Prepared(long[] jobs, long[] nanos) {
+        private static final RtGpuExecutor.Work[] WORK = RtGpuExecutor.Work.values();
+        private static final AtomicLongArray JOBS = new AtomicLongArray(WORK.length);
+        private static final AtomicLongArray NANOS = new AtomicLongArray(WORK.length);
+        static final Prepared NOTHING = new Prepared(new long[WORK.length], new long[WORK.length]);
+
+        static Prepared now() {
+            Prepared now = new Prepared(new long[WORK.length], new long[WORK.length]);
+            for (int i = 0; i < WORK.length; i++) {
+                now.jobs[i] = JOBS.get(i);
+                now.nanos[i] = NANOS.get(i);
+            }
+            return now;
+        }
+
+        Prepared plus(Prepared from, Prepared to) {
+            Prepared sum = new Prepared(jobs.clone(), nanos.clone());
+            for (int i = 0; i < WORK.length; i++) {
+                sum.jobs[i] += to.jobs[i] - from.jobs[i];
+                sum.nanos[i] += to.nanos[i] - from.nanos[i];
+            }
+            return sum;
+        }
+
+        double millis() {
+            return Arrays.stream(nanos).sum() / 1.0e6;
+        }
+
+        /** "terrain 96 jobs in 310 ms, lamp tables 2 jobs in 1 ms"; empty without any. */
+        @Override
+        public String toString() {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < WORK.length; i++) {
+                if (jobs[i] > 0L) {
+                    sb.append(sb.isEmpty() ? "" : ", ").append(String.format(Locale.ROOT, "%s %d job%s in %.0f ms", WORK[i].text,
+                            jobs[i], jobs[i] == 1L ? "" : "s", nanos[i] / 1.0e6));
+                }
+            }
+            return sb.toString();
         }
     }
 
@@ -109,17 +171,37 @@ public final class RtSlowFrames {
     private static final AtomicLong MEMORY_BLOCKS = new AtomicLong();
     private static final AtomicLong MEMORY_BYTES = new AtomicLong();
     private static final AtomicLong MEMORY_NANOS = new AtomicLong();
+    /** What the last blocks were for, by their number. */
+    private static final String[] MEMORY_FOR = new String[256];
 
     private static CompilationMXBean compiler() {
         CompilationMXBean bean = ManagementFactory.getCompilationMXBean();
         return bean != null && bean.isCompilationTimeMonitoringSupported() ? bean : null;
     }
 
-    /** Any thread: the driver was asked for {@code blocks} blocks of graphics memory, which took {@code nanos}. */
-    static void memoryAllocated(int blocks, long bytes, long nanos) {
-        MEMORY_BLOCKS.addAndGet(blocks);
+    /** Any thread: the driver gave a block of graphics memory, and {@code label} is the first thing that goes into it. */
+    static void memoryTaken(long bytes, String label) {
+        synchronized (MEMORY_FOR) {
+            MEMORY_FOR[(int) (MEMORY_BLOCKS.getAndIncrement() % MEMORY_FOR.length)] = kindOf(label);
+        }
         MEMORY_BYTES.addAndGet(bytes);
+    }
+
+    /** Any thread: finding room in graphics memory took long, mostly because the driver had to give more. */
+    static void memoryTook(long nanos) {
         MEMORY_NANOS.addAndGet(nanos);
+    }
+
+    /** A label without what tells things of one kind apart, which begins with the first number in it. */
+    private static String kindOf(String label) {
+        String kind = label == null ? "" : label.replaceFirst("[-(]?\\d.*", "").strip();
+        return kind.isEmpty() ? "something unnamed" : kind;
+    }
+
+    /** Any thread: the graphics card did {@code jobs} jobs of one kind beside its frames, in {@code nanos}. */
+    static void prepared(RtGpuExecutor.Work work, int jobs, long nanos) {
+        Prepared.JOBS.addAndGet(work.ordinal(), jobs);
+        Prepared.NANOS.addAndGet(work.ordinal(), nanos);
     }
 
     private final long[] took = new long[WINDOW];
@@ -140,6 +222,16 @@ public final class RtSlowFrames {
     private Object level;
     private long joined;
     private final ArrayDeque<Moment> moments = new ArrayDeque<>();
+    /** What a frame took before the last menu. */
+    private long usualBefore;
+    /** The number of the frame under way, and of the last ones whether they counted and which moment they belong to. */
+    private int frame;
+    private final boolean[] countedThen = new boolean[REMEMBERED];
+    private final Moment[] momentThen = new Moment[REMEMBERED];
+    /** The graphics card's times of one frame, as they arrive, and of the ordinary frames before it. */
+    private final Map<String, Double> cardSpent = new HashMap<>();
+    private final Map<String, Double> cardUsually = new HashMap<>();
+    private int cardFrames;
 
     RtSlowFrames() {
     }
@@ -204,8 +296,48 @@ public final class RtSlowFrames {
 
     /** The settings changed or the world did: what was usual is not any more. */
     void forget() {
+        if (count >= ENOUGH) {
+            usualBefore = usual();
+        }
         count = next = 0;
+        cardFrames = 0;
         counted = false;
+    }
+
+    /** The number of the frame under way, for {@link #cardDone}. */
+    int frame() {
+        return frame;
+    }
+
+    /** The graphics card spent {@code nanos} of the frame whose times are arriving on {@code stage}. */
+    void cardDid(String stage, long nanos) {
+        cardSpent.merge(stage, nanos / 1.0e6, Double::sum);
+    }
+
+    /** All its times of frame {@code number} have arrived. */
+    void cardDone(int number) {
+        Moment moment = null;
+        boolean ordinary = frame - number > HOLDS_UP && frame - number < REMEMBERED;
+        for (int i = number; ordinary && i <= number + HOLDS_UP; i++) {
+            Moment then = momentThen[i % REMEMBERED];
+            moment = moment == null ? then : moment;
+            ordinary = countedThen[i % REMEMBERED];
+        }
+        if (ordinary && (moment == null || cardFrames >= ENOUGH)) {
+            cardFrames = moment == null ? Math.min(cardFrames + 1, 32) : cardFrames;
+            Set<String> stages = new HashSet<>(cardUsually.keySet());
+            stages.addAll(cardSpent.keySet());
+            for (String stage : stages) {
+                double usually = cardFrames > 1 ? cardUsually.getOrDefault(stage, 0.0) : 0.0;
+                double more = cardSpent.getOrDefault(stage, 0.0) - usually;
+                if (moment == null) {
+                    cardUsually.put(stage, usually + more / cardFrames);
+                } else {
+                    moment.cardMore.merge(stage, more, Double::sum);
+                }
+            }
+        }
+        cardSpent.clear();
     }
 
     void frame(long now, long wallMillis, boolean playing, double atX, double atZ, Machine total) {
@@ -218,6 +350,9 @@ public final class RtSlowFrames {
             spent[Part.OTHER.ordinal()] += Math.max(0L, nanos - known());
             slow = judge(now, wallMillis, nanos, Math.hypot(atX - x, atZ - z), total);
         }
+        countedThen[frame % REMEMBERED] = playing && counted;
+        momentThen[frame % REMEMBERED] = slow;
+        frame = (frame + 1) & Integer.MAX_VALUE;
         RtLateFrameWatch.Place seen = watch.next(playing && count >= ENOUGH ? now + tolerated(usual()) : 0L);
         if (slow != null && seen != null) {
             slow.seen.add(seen);
@@ -268,6 +403,12 @@ public final class RtSlowFrames {
             moment.more[i] += Math.round(spent[i] - usually[i]);
         }
         moment.during = moment.during.plus(machine, total);
+        synchronized (MEMORY_FOR) {
+            for (long block = Math.max(machine.memoryBlocks, total.memoryBlocks - MEMORY_FOR.length); block < total.memoryBlocks; block++) {
+                String kind = MEMORY_FOR[(int) (block % MEMORY_FOR.length)];
+                moment.memoryFor.merge(kind == null ? kindOf(null) : kind, 1, Integer::sum);
+            }
+        }
         moment.sections += sections;
         moment.moved += moved;
         return moment;
@@ -292,7 +433,8 @@ public final class RtSlowFrames {
             }
         }
         StringBuilder sb = new StringBuilder(String.format(Locale.ROOT,
-                "slow moments of the last %d minutes (a frame took %.1f ms before the test): ", KEPT_MINUTES, usual() / 1.0e6));
+                "slow moments of the last %d minutes (a frame took %.1f ms before the test): ", KEPT_MINUTES,
+                (count >= ENOUGH ? usual() : usualBefore) / 1.0e6));
         if (recent.isEmpty()) {
             return sb.append("none\n").toString();
         }
@@ -309,7 +451,7 @@ public final class RtSlowFrames {
             sb.append("  ").append(clock.format(Instant.ofEpochMilli(moment.startMillis)));
             sb.append(String.format(Locale.ROOT, "  %d slow frame%s, the longest %.0f ms, %.0f ms lost: ", moment.frames,
                     moment.frames == 1 ? "" : "s", moment.longest / 1.0e6, moment.lost / 1.0e6));
-            sb.append(causes(moment));
+            sb.append(causes(moment)).append(onTheCard(moment));
             sb.append(String.format(Locale.ROOT, "; walked %.1f blocks", moment.moved));
             if (moment.sections > 0) {
                 sb.append(", ").append(moment.sections).append(" sections copied");
@@ -323,8 +465,14 @@ public final class RtSlowFrames {
                         during.compileMillis));
             }
             if (during.memoryBlocks > 0L) {
-                sb.append(String.format(Locale.ROOT, ", %d MB of graphics memory in %d blocks taken in %.0f ms",
+                sb.append(String.format(Locale.ROOT, ", %d MB of graphics memory in %d blocks taken in %.0f ms (",
                         during.memoryBytes >> 20, during.memoryBlocks, during.memoryNanos / 1.0e6));
+                sb.append(moment.memoryFor.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                        .limit(3).map(kind -> kind.getValue() + " for " + kind.getKey()).collect(Collectors.joining(", "))).append(')');
+            }
+            String prepared = during.prepared().toString();
+            if (!prepared.isEmpty()) {
+                sb.append(", prepared on the graphics card meanwhile: ").append(prepared);
             }
             String hotSpot = moment.seen.hotSpot();
             if (hotSpot != null) {
@@ -361,5 +509,21 @@ public final class RtSlowFrames {
             }
         }
         return sb.isEmpty() ? "nothing in particular" : sb.toString();
+    }
+
+    /** What the graphics card took longer for, the most expensive first, if that is what the frames were late for. */
+    private static String onTheCard(Moment moment) {
+        long waited = moment.more[Part.GRAPHICS_CARD.ordinal()] + moment.more[Part.REFLEX.ordinal()]
+                + moment.more[Part.SCREEN.ordinal()];
+        if (waited < moment.lost / 4) {
+            return ""; // it had to wait for the game
+        }
+        double trifle = Math.max(1.0, moment.lost / 1.0e6 / 20.0);
+        StringBuilder sb = new StringBuilder();
+        moment.cardMore.entrySet().stream().filter(stage -> stage.getValue() >= trifle)
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .forEach(stage -> sb.append(sb.isEmpty() ? "; the graphics card longer in " : ", ").append(stage.getKey())
+                        .append(String.format(Locale.ROOT, " +%.0f", stage.getValue())));
+        return sb.toString();
     }
 }
