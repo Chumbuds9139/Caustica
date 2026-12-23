@@ -233,6 +233,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2]);
         float entityLod = textureLod(entityScale);
         MaterialHeader header = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
+        leaveOutMaps(pc, cameraOrMirrorRay, header);
         uint material = header.model;
         // The ray-traced first-person viewmodel (RtViewmodel) is tagged per geometry, not per instance kind,
         // so it inherits every entity material path above. Two things differ: a held glass/ice block or water

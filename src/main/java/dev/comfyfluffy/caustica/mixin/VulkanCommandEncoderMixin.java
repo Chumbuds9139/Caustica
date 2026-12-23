@@ -7,6 +7,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.rt.RtGpuWatchdog;
 import dev.comfyfluffy.caustica.rt.RtLoadGovernor;
 import dev.comfyfluffy.caustica.rt.RtReflex;
+import dev.comfyfluffy.caustica.rt.RtSlowFrames;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -46,6 +47,7 @@ public abstract class VulkanCommandEncoderMixin {
             long waited = System.nanoTime() - started;
             RtLoadGovernor.INSTANCE.noteGpuWait(waited);
             dev.comfyfluffy.caustica.rt.RtFrameStats.noteGpuWait(waited);
+            RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.GRAPHICS_CARD, waited);
         }
     }
 }

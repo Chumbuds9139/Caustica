@@ -14,6 +14,7 @@ import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor.GraphicsUse;
 import dev.comfyfluffy.caustica.rt.RtSharc;
+import dev.comfyfluffy.caustica.rt.RtSlowFrames;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
@@ -1223,6 +1224,7 @@ public final class RtTerrain {
     /** Snapshot one section and dispatch its complete worker → GPU build lifecycle. */
     private void dispatchSectionBuild(DispatchContext dispatch, long key, int sx, int sy, int sz) {
         RtFrameStats.FRAME.count("sectionsSnapshotted", 1);
+        RtSlowFrames.INSTANCE.sectionCopied();
         RtSectionSnapshots.Region region = snapshots.createRegion(dispatch.level(), sx, sy, sz);
         long token = ++buildToken;
         long dirtyGroup = queuedDirtyGroup.remove(key);

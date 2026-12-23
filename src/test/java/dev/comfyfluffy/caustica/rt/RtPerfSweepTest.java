@@ -44,7 +44,7 @@ class RtPerfSweepTest {
         String stages = RtPerfSweep.stageMeans(
                 Map.of("gpu.bloom", 1.0, "gpu.dlssRr", 6.5, RtPerfSweep.REST, 10.0), 2);
         assertEquals("dlssRr 3.25, bloom 0.50, not timed on its own 1.25", stages);
-        assertTrue(RtPerfSweep.report(List.of(), false, null, stages).contains(stages));
+        assertTrue(RtPerfSweep.report(List.of(), false, null, stages, null).contains(stages));
         assertEquals(null, RtPerfSweep.stageMeans(Map.of(), 0), "no frame measured");
     }
 

@@ -323,7 +323,7 @@ public final class RtComposite {
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets one per row through perfProbes, never a setting.
     static final int FEATURE_PROBE_BOUNCE_SUN_RAYS = 67108864;
-    static final int FEATURE_PROBE_NO_SURFACE_SUN_RAY = 536870912;
+    static final int FEATURE_PROBE_BOUNCE_WITHOUT_MAPS = 536870912;
     static final int FEATURE_PROBE_NO_SURFACE_LAMP_RAY = 1073741824;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
@@ -4014,6 +4014,12 @@ public final class RtComposite {
         VK10.vkCmdCopyImage(cmd, src.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                 fgHdrHudlessImage.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, src.width, src.height));
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
+    }
+
+    /** What is traced and what becomes of it, for the F8 report: "960x540 traced, 1920x1080 shown (dlss)". */
+    String pictureSizes() {
+        return renderW + "x" + renderH + " traced, " + displayW + "x" + displayH + " shown ("
+                + dev.comfyfluffy.caustica.client.RtUpscalerSupport.currentUpscalerMode() + ")";
     }
 
     /**

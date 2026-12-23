@@ -437,9 +437,9 @@ public VisibilityResult frequentVisibilityCulled(float3 origin, float3 dir, floa
 #endif
 }
 
-// visibility() for a lit surface's own shadow ray, which the F8 test can leave out (`probe`).
-public VisibilityResult surfaceVisibility(float3 origin, float3 dir, float tmax, uint probe) {
-    if (worldFeature(worldPush, probe)) {
+// A lit surface's shadow ray toward the lamp it chose, which the F8 test can leave out.
+public VisibilityResult lampVisibility(float3 origin, float3 dir, float tmax) {
+    if (worldFeature(worldPush, FEATURE_PROBE_NO_SURFACE_LAMP_RAY)) {
         VisibilityResult lit;
         lit.transmittance = float3(1.0, 1.0, 1.0);
         lit.waterHitT = -1.0;

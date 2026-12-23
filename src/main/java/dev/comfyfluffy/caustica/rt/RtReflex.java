@@ -183,7 +183,9 @@ public final class RtReflex {
             }
             // The driver holds the frame back until the graphics card has nearly caught up, so this is time spent
             // waiting for it like the wait after a submit, which it makes shorter.
-            RtLoadGovernor.INSTANCE.noteGpuWait(System.nanoTime() - started);
+            long waited = System.nanoTime() - started;
+            RtLoadGovernor.INSTANCE.noteGpuWait(waited);
+            RtSlowFrames.INSTANCE.waited(RtSlowFrames.Part.REFLEX, waited);
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("Reflex: sleep failed; Reflex disabled for session", t);

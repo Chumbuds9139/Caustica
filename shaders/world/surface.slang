@@ -31,6 +31,14 @@ public void payloadSetDielectric(inout Payload payload, uint material, bool ente
     if (entering) payload.flags |= PAYLOAD_DIELECTRIC_ENTERING;
 }
 
+// For the F8 test: a surface that only bounced light shows, as if the pack had no PBR maps for it.
+public void leaveOutMaps(WorldPushConstants pc, bool cameraOrMirrorRay, inout MaterialHeader header) {
+    if (!cameraOrMirrorRay
+            && (ConstPtr<WorldPush>(pc.worldPushAddr)[0].featureFlags & FEATURE_PROBE_BOUNCE_WITHOUT_MAPS) != 0u) {
+        header.features &= ~(MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_NORMAL);
+    }
+}
+
 public uint materialEmissionSource(MaterialHeader header, float emission) {
     if (emission <= 0.0) return EMISSION_SOURCE_NONE;
     if ((header.features & MATERIAL_FEATURE_SPEC_EMISSION) != 0u) return EMISSION_SOURCE_LAB_PBR;
@@ -700,6 +708,7 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     }
     TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[pid];
     MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
+    leaveOutMaps(pc, cameraOrMirrorRay, materialHeader);
     float3 n = normalize(pr.normal.xyz);
     float3 tint = pr.tint.rgb;
 
