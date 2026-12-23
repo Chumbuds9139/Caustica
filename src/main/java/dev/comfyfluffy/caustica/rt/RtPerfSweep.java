@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -119,7 +120,8 @@ public final class RtPerfSweep {
             return;
         }
         long wallMillis = System.currentTimeMillis();
-        slowMoments = RtSlowFrames.INSTANCE.report(wallMillis, ZoneId.systemDefault()) + RtSlowFrames.INSTANCE.places(wallMillis);
+        slowMoments = RtSlowFrames.INSTANCE.report(wallMillis, ZoneId.systemDefault())
+                + RtSlowFrames.INSTANCE.places(wallMillis) + RtTerrain.damageReport();
         buildVariants();
         results.clear();
         stageTotals.clear();

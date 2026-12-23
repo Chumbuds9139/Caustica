@@ -312,6 +312,9 @@ final class RtSectionTable {
         final float[] lights;
         int slot = -1;
         int instanceIndex = -1;
+        final long builtNanos = System.nanoTime();
+        /** {@link RtTerrainDamage} knows about it. */
+        boolean damaged;
 
         /** Bytes of one TerrainPrim record (12 float lanes), as world_common.slang lays it out. */
         static final int TERRAIN_PRIM_BYTES = 48;

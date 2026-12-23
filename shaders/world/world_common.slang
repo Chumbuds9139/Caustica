@@ -264,10 +264,11 @@ public struct WorldPush {
     // Entry counts of the three tables the hit shaders index with the instance custom index: x = terrain
     // section table, y = DH/Voxy LOD table, z = entity geometry table, w reserved.
     public uint4    hitTableLimits;
-    // One uint4 written BY the hit shaders, read back by RtComposite when this ring slot comes round again:
+    // One record written BY the hit shaders, read back by RtComposite when this ring slot comes round again:
     // the last index they refused. x = HIT_FAULT_* kind (0 = none this frame), y = the refused index,
-    // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). It has a buffer of
-    // its own because this record is in video memory, which the CPU is slow to read and loses with the device.
+    // z = the limit it was checked against, w = hitFaultTag (instance, geometry, reordered). Three more uint4 hold the
+    // corners of a damaged triangle (recordDamagedTriangle). It has a buffer of its own because this structure is in
+    // video memory, which the CPU is slow to read and loses with the device.
     public uint64_t hitFaultAddr;
     // Light that is meant for the display and not for the scene (RtComposite.glintPush). w = the light that shows as
     // full brightness on the display, so that an enchantment glint, the red flash of a hurt mob and glow ink are as
@@ -291,6 +292,10 @@ public static const uint HIT_FAULT_ENTITY_PRIM = 6u;
 // Not an index: the indirect raygen's hit object described a different hit after the thread reorder than
 // it did before it (y = fingerprint after, z = fingerprint before). The hit was dropped uninvoked.
 public static const uint HIT_FAULT_HIT_OBJECT_CHANGED = 7u;
+// Not an index either: the corners that the acceleration structure has of a terrain triangle do not fit the normal
+// that the mesher gave it. What the graphics card has stored of that section is damaged, and RtTerrainDamage has it
+// built again.
+public static const uint HIT_FAULT_TERRAIN_DAMAGED = 8u;
 
 // Every address a hit shader dereferences is reached through an index the TRAVERSAL hands it (instance
 // custom index, geometry index, primitive index). Nothing in Vulkan bounds those against our buffers, and
@@ -315,6 +320,23 @@ public void recordHitFault(uint64_t worldPushAddr, uint kind, uint value, uint l
         return;
     }
     record[0] = uint4(kind, value, limit, instanceId);
+}
+
+// A damaged triangle, unless this frame has something to tell already. The low half of the address of the section's
+// records tells it from one that had the same slot before.
+public void recordDamagedTriangle(uint64_t worldPushAddr, uint triangle, uint64_t primAddr, float3 a, float3 b, float3 c,
+                                  float3 n, uint tag) {
+    uint64_t at = ConstPtr<WorldPush>(worldPushAddr)[0].hitFaultAddr;
+    uint before;
+    InterlockedCompareExchange(DevicePtr<uint>(at)[0], 0u, HIT_FAULT_TERRAIN_DAMAGED, before);
+    if (before != 0u) {
+        return;
+    }
+    DevicePtr<uint4> record = DevicePtr<uint4>(at);
+    record[0] = uint4(HIT_FAULT_TERRAIN_DAMAGED, triangle, uint(primAddr), tag);
+    record[1] = asuint(float4(a, n.x));
+    record[2] = asuint(float4(b, n.y));
+    record[3] = asuint(float4(c, n.z));
 }
 
 // worldPush.dimension: the sky/lighting model this frame renders with. The Overworld runs the full
@@ -673,6 +695,9 @@ public static const uint TERRAIN_PRIM_GOES_ON_LEFT = 1024u;
 public static const uint TERRAIN_PRIM_GOES_ON_UP = 2048u;
 public static const uint TERRAIN_PRIM_GOES_ON_RIGHT = 4096u;
 public static const uint TERRAIN_PRIM_GOES_ON_DOWN = 8192u;
+// Bit 14: the corners do not fit the normal, and are not meant to. Both halves of a face have the normal of the first,
+// but the surface of lava can be bent.
+public static const uint TERRAIN_PRIM_BENT = 16384u;
 // Prim.flags (entity prims): a vanilla rain/snow sheet captured by RtWeatherCapture, or one of
 // vanilla's little rain-impact/splash billboards. Shares the flags lane the portal tags use on terrain —
 // particles never carry portal tags, so the bit is unambiguous. It selects the weather COVERAGE rules:
