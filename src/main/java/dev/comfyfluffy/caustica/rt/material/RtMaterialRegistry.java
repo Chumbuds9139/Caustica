@@ -44,6 +44,8 @@ public final class RtMaterialRegistry {
     public static final int FEATURE_SPEC = 1;
     public static final int FEATURE_NORMAL = 2;
     public static final int FEATURE_HEURISTIC_EMISSION = 4;
+    /** The resource pack's own maps say what of the block or the mob glows. */
+    public static final int FEATURE_SPEC_EMISSION = 8;
     public static final int FEATURE_STOCHASTIC_ALPHA = 16;
     // HDR radiance baseline of a full (level-15-equivalent) emitter, modulated by albedo. Baked into
     // every emissive RtMaterialDesc.emissionStrength at compile time (compileDesc/compileEntityDesc),
@@ -159,7 +161,7 @@ public final class RtMaterialRegistry {
         for (TextureAtlasSprite sprite : sprites) {
             RtBlockMaterials.Entry entry = entriesBySprite.get(sprite);
             int baseFeatures = entry.features()
-                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION);
+                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION | FEATURE_SPEC_EMISSION);
             SpriteStats stats = spriteStats.getOrDefault(sprite, SpriteStats.NEUTRAL);
 
             // The first sprite-wide (block == null) rule owns this sprite for every state, so its variants
@@ -223,7 +225,7 @@ public final class RtMaterialRegistry {
         Set<RtMaterialOverrides.Rule> entityMatchedOverrides = new HashSet<>();
         for (Identifier name : entityResources) {
             RtBlockMaterials.Entry entry = entriesByResource.get(name);
-            int features = entry.features() & (FEATURE_SPEC | FEATURE_NORMAL);
+            int features = entry.features() & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_SPEC_EMISSION);
             RtMaterialDesc desc = compileEntityDesc(features, false, entry.emissionSummary());
             for (RtMaterialOverrides.Rule rule : overrides.rules()) {
                 if (!rule.matchesEntity(name)) continue;
@@ -434,11 +436,11 @@ public final class RtMaterialRegistry {
                 * EMISSION_VARIANTS + (emitting ? 1 : 0);
     }
 
-    /** LabPBR/heuristic masks own the summary; otherwise an emitting state falls back to whole-sprite. */
+    /** A mask, the pack's or our own, owns the summary; otherwise an emitting state falls back to whole-sprite. */
     private static RtMaterialDesc.EmissionSummary variantSummary(int features, boolean emitting,
                                                                  RtBlockMaterials.Entry entry,
                                                                  RtMaterialDesc.EmissionSummary uniformSummary) {
-        if ((features & (FEATURE_SPEC | FEATURE_HEURISTIC_EMISSION)) != 0) return entry.emissionSummary();
+        if ((features & (FEATURE_SPEC_EMISSION | FEATURE_HEURISTIC_EMISSION)) != 0) return entry.emissionSummary();
         return emitting ? uniformSummary : RtMaterialDesc.EmissionSummary.NONE;
     }
 
@@ -466,19 +468,20 @@ public final class RtMaterialRegistry {
         boolean labPbr = (features & (FEATURE_SPEC | FEATURE_NORMAL)) != 0;
         RtMaterialDesc.Source source = neutral ? RtMaterialDesc.Source.NEUTRAL
                 : (labPbr ? RtMaterialDesc.Source.LAB_PBR : RtMaterialDesc.Source.HEURISTIC);
-        RtMaterialDesc.EmissionSource emissionSource;
-        if ((features & FEATURE_SPEC) != 0) {
-            emissionSource = RtMaterialDesc.EmissionSource.LAB_PBR;
-        } else if ((features & FEATURE_HEURISTIC_EMISSION) != 0) {
-            emissionSource = RtMaterialDesc.EmissionSource.HEURISTIC_MASK;
-        } else if (emitting) {
-            emissionSource = RtMaterialDesc.EmissionSource.STATE_UNIFORM;
-        } else {
-            emissionSource = RtMaterialDesc.EmissionSource.NONE;
-        }
+        RtMaterialDesc.EmissionSource emissionSource = emissionSource(features, emitting);
         float emissionStrength = emissionSource == RtMaterialDesc.EmissionSource.NONE ? 0.0f : EMISSIVE_STRENGTH;
         return new RtMaterialDesc(model, source, features, roughness, metalness, ior, transmission,
                 emissionSource, emissionStrength, emissionSummary);
+    }
+
+    /**
+     * Where a material's glow comes from. A pack whose maps say nothing about it leaves the block's light level, or
+     * the entity's own light, in charge, as if there were no maps.
+     */
+    static RtMaterialDesc.EmissionSource emissionSource(int features, boolean emitting) {
+        if ((features & FEATURE_SPEC_EMISSION) != 0) return RtMaterialDesc.EmissionSource.LAB_PBR;
+        if ((features & FEATURE_HEURISTIC_EMISSION) != 0) return RtMaterialDesc.EmissionSource.HEURISTIC_MASK;
+        return emitting ? RtMaterialDesc.EmissionSource.STATE_UNIFORM : RtMaterialDesc.EmissionSource.NONE;
     }
 
     private static RtMaterialDesc compileEntityDesc(int features, boolean neutral,
@@ -486,8 +489,7 @@ public final class RtMaterialRegistry {
         boolean authored = (features & (FEATURE_SPEC | FEATURE_NORMAL)) != 0;
         RtMaterialDesc.Source source = neutral ? RtMaterialDesc.Source.NEUTRAL
                 : (authored ? RtMaterialDesc.Source.LAB_PBR : RtMaterialDesc.Source.HEURISTIC);
-        RtMaterialDesc.EmissionSource emissionSource = (features & FEATURE_SPEC) != 0
-                ? RtMaterialDesc.EmissionSource.LAB_PBR : RtMaterialDesc.EmissionSource.NONE;
+        RtMaterialDesc.EmissionSource emissionSource = emissionSource(features, false);
         float emissionStrength = emissionSource == RtMaterialDesc.EmissionSource.NONE ? 0.0f : EMISSIVE_STRENGTH;
         return new RtMaterialDesc(MODEL_OPAQUE, source, features, RtMaterials.ENTITY_ROUGH, 0.0f,
                 1.0f, 0.0f, emissionSource, emissionStrength, emissionSummary);

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Compiles block and entity LabPBR inputs into canonical pages with explicit semantic mip chains. */
 public final class RtBlockMaterials {
@@ -79,7 +80,7 @@ public final class RtBlockMaterials {
         final TextureAtlasSprite sprite;
         final Identifier name;
         final Identifier albedoLocation;
-        final int features;
+        int features;
         final Identifier specLocation;
         final Identifier normalLocation;
         final int width;
@@ -150,6 +151,7 @@ public final class RtBlockMaterials {
     public void prepareAll(RtContext ctx, int materialPageCapacity, RtEmissionSemantics emissionSemantics,
                            RtMaterialOverrides overrides) {
         List<TextureAtlasSprite> sprites = blockSprites();
+        Set<TextureAtlasSprite> glowingMaps = lampsWithGlowingMap(sprites, emissionSemantics);
         List<Candidate> authored = new ArrayList<>();
         int specCount = 0;
         int normalCount = 0;
@@ -169,13 +171,19 @@ public final class RtBlockMaterials {
                 features |= RtMaterialRegistry.FEATURE_NORMAL;
                 normalCount++;
             }
-            // Authored LabPBR owns emission whenever _s exists. Albedo inference is only compiled for
+            // A pack that says what glows of a lamp has the last word about all of its sprites. Many packs only
+            // describe how smooth a lamp is, and it still has to give light. Albedo inference is only compiled for
             // sprites proven to occur on an emitting block state. A resource-pack emission.strength
             // override only scales this once resolved (RtMaterialOverrides.Rule.apply) — it never
             // changes which sprites get a mask compiled here.
-            if ((features & RtMaterialRegistry.FEATURE_SPEC) == 0 && emissionSemantics.permits(sprite)) {
-                features |= RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION;
-                heuristicCount++;
+            if (emissionSemantics.permits(sprite)) {
+                if ((features & RtMaterialRegistry.FEATURE_SPEC) != 0
+                        && emissionSemantics.onLampWithAny(sprite, glowingMaps)) {
+                    features |= RtMaterialRegistry.FEATURE_SPEC_EMISSION;
+                } else {
+                    features |= RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION;
+                    heuristicCount++;
+                }
             }
             if (features != 0) {
                 int width = sprite.contents().width();
@@ -343,6 +351,31 @@ public final class RtBlockMaterials {
                            RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid) {
     }
 
+    /** The lamp sprites with a map that says that something of them glows. */
+    private Set<TextureAtlasSprite> lampsWithGlowingMap(List<TextureAtlasSprite> sprites,
+                                                        RtEmissionSemantics emissionSemantics) {
+        Set<TextureAtlasSprite> found = ConcurrentHashMap.newKeySet();
+        sprites.parallelStream().forEach(sprite -> {
+            if (sprite == null || !emissionSemantics.permits(sprite) && !emissionSemantics.darkPart(sprite)) return;
+            Identifier location = sibling(sprite.contents().name(), "_s.png");
+            try (NativeImage spec = load(location)) {
+                if (spec != null && anyGlow(spec)) found.add(sprite);
+            } catch (Throwable t) {
+                warnOnce("RT material map load failed for " + location, t);
+            }
+        });
+        return found;
+    }
+
+    private static boolean anyGlow(NativeImage spec) {
+        for (int y = 0; y < spec.getHeight(); y++) {
+            for (int x = 0; x < spec.getWidth(); x++) {
+                if (RtLabPbr.emission(ARGB.alpha(spec.getPixel(x, y)) / 255.0f) > RtLabPbr.FAINTEST_GLOW) return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether the glow of this sprite is read from its own bright spots. */
     private static boolean glows(Candidate candidate) {
         return (candidate.features & RtMaterialRegistry.FEATURE_HEURISTIC_EMISSION) != 0;
@@ -463,7 +496,8 @@ public final class RtBlockMaterials {
             }
             RtMaterialDesc.EmissionSummary emissionSummary = RtMaterialDesc.EmissionSummary.NONE;
             RtEmissionGrid grid = null;
-            if (spec != null) {
+            if (spec != null && !glows(candidate) && anyGlow(spec)) {
+                candidate.features |= RtMaterialRegistry.FEATURE_SPEC_EMISSION;
                 emissionSummary = RtEmissionHeuristic.summarize(linearAlbedo, authoredEmission);
                 grid = emissionGrid(linearAlbedo, authoredEmission, width, height);
             }

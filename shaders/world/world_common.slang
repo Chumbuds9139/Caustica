@@ -908,6 +908,7 @@ public struct MaterialHeader {
 public static const uint MATERIAL_FEATURE_SPEC = 1u;
 public static const uint MATERIAL_FEATURE_NORMAL = 2u;
 public static const uint MATERIAL_FEATURE_HEURISTIC_EMISSION = 4u;
+public static const uint MATERIAL_FEATURE_SPEC_EMISSION = 8u; // the pack's own maps say what of it glows
 public static const uint MATERIAL_FEATURE_STOCHASTIC_ALPHA = 16u;
 // Final HDR emission strength baseline (EMISSIVE_STRENGTH * any JSON override multiplier), baked in
 // Java at material-compile time (RtMaterialRegistry) and packed here as a 16-bit fraction of the max.

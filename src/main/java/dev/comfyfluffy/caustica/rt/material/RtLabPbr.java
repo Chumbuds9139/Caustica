@@ -7,6 +7,9 @@ package dev.comfyfluffy.caustica.rt.material;
  * upload.
  */
 public final class RtLabPbr {
+    /** A map with nothing brighter than this does not mean to say that anything glows: it is noise in the channel. */
+    static final float FAINTEST_GLOW = 0.03f;
+
     private RtLabPbr() {
     }
 
@@ -61,11 +64,15 @@ public final class RtLabPbr {
             f0b = clamp01(albedoB);
         }
 
-        float a = clamp01(alpha) * 255.0f;
-        float emission = a < 254.5f ? a / 254.0f : 0.0f;
         float b = clamp01(blue) * 255.0f;
         float sss = b > 64.5f ? (b - 65.0f) / 190.0f : 0.0f;
-        return new Specular(roughness, metalness, f0r, f0g, f0b, emission, sss);
+        return new Specular(roughness, metalness, f0r, f0g, f0b, emission(alpha), sss);
+    }
+
+    /** Emission from the alpha channel, where 255 stands for none. */
+    static float emission(float alpha) {
+        float a = clamp01(alpha) * 255.0f;
+        return a < 254.5f ? a / 254.0f : 0.0f;
     }
 
     private static float metalF0(int metal, int channel) {

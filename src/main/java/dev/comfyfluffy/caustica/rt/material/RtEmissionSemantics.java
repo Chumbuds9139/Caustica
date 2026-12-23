@@ -42,14 +42,19 @@ public final class RtEmissionSemantics {
     private final Map<TextureAtlasSprite, Integer> maxStateLight;
     private final Set<TextureAtlasSprite> darkParts;
     private final Map<TextureAtlasSprite, Float> references;
+    /** For a sprite that may glow, every sprite of the lamps it is on. */
+    private final Map<TextureAtlasSprite, Set<TextureAtlasSprite>> lampSprites;
     private final int emittingStates;
     private final int failedStates;
 
     private RtEmissionSemantics(Map<TextureAtlasSprite, Integer> maxStateLight, Set<TextureAtlasSprite> darkParts,
-                                Map<TextureAtlasSprite, Float> references, int emittingStates, int failedStates) {
+                                Map<TextureAtlasSprite, Float> references,
+                                Map<TextureAtlasSprite, Set<TextureAtlasSprite>> lampSprites,
+                                int emittingStates, int failedStates) {
         this.maxStateLight = maxStateLight;
         this.darkParts = darkParts;
         this.references = references;
+        this.lampSprites = lampSprites;
         this.emittingStates = emittingStates;
         this.failedStates = failedStates;
     }
@@ -60,6 +65,7 @@ public final class RtEmissionSemantics {
         Set<TextureAtlasSprite> onDarkBlocks = spritesOfDarkBlocks();
         Map<TextureAtlasSprite, Float> peaks = new IdentityHashMap<>();
         Map<TextureAtlasSprite, Float> references = new IdentityHashMap<>();
+        Map<TextureAtlasSprite, Set<TextureAtlasSprite>> lampSprites = new IdentityHashMap<>();
         int states = 0;
         int failures = 0;
         for (Block block : BuiltInRegistries.BLOCK) {
@@ -79,6 +85,8 @@ public final class RtEmissionSemantics {
                     }
                     for (TextureAtlasSprite sprite : glowing) {
                         references.merge(sprite, RtEmissionHeuristic.reference(peak), Math::max);
+                        lampSprites.computeIfAbsent(sprite, s -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                                .addAll(own);
                     }
                 } catch (Throwable throwable) {
                     failures++;
@@ -92,7 +100,7 @@ public final class RtEmissionSemantics {
         Map<TextureAtlasSprite, Integer> frozen = Collections.unmodifiableMap(new IdentityHashMap<>(sprites));
         CausticaMod.LOGGER.info("RT emission semantics: emittingStates={}, sprites={}, darkParts={}, failedStates={}",
                 states, frozen.size(), onLamps.size(), failures);
-        return new RtEmissionSemantics(frozen, onLamps, references, states, failures);
+        return new RtEmissionSemantics(frozen, onLamps, references, lampSprites, states, failures);
     }
 
     /** The sprites of one lamp that glow: those no dark block shows, or all of them when there are none. */
@@ -108,6 +116,11 @@ public final class RtEmissionSemantics {
 
     public boolean permits(TextureAtlasSprite sprite) {
         return maxStateLight.containsKey(sprite);
+    }
+
+    /** Whether one of the sprites on this sprite's lamps is among the given ones. */
+    boolean onLampWithAny(TextureAtlasSprite sprite, Set<TextureAtlasSprite> sprites) {
+        return !Collections.disjoint(lampSprites.getOrDefault(sprite, Set.of()), sprites);
     }
 
     /** On a lamp, but not what glows of it. A sprite met on no lamp is neither this nor {@link #permits}. */

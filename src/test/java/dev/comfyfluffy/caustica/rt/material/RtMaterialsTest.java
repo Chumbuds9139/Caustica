@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.material;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Block;
@@ -42,6 +44,21 @@ final class RtMaterialsTest {
                 Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME)) {
             assertEquals(RtMaterials.Profile.DEFAULT, RtMaterials.profile(block.defaultBlockState()),
                     block.getDescriptionId());
+        }
+    }
+
+    @Test
+    void gemsAndGreenCopperKeepTheirColour() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        for (Block block : List.of(Blocks.DIAMOND_BLOCK, Blocks.EMERALD_BLOCK, Blocks.REDSTONE_BLOCK)) {
+            assertEquals(RtMaterials.Profile.SMOOTH, RtMaterials.profile(block.defaultBlockState()),
+                    block.getDescriptionId());
+        }
+        for (String copper : List.of("weathered_copper", "oxidized_cut_copper", "oxidized_copper_grate",
+                "waxed_weathered_copper_bulb")) {
+            Block block = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(copper));
+            assertEquals(RtMaterials.Profile.DEFAULT, RtMaterials.profile(block.defaultBlockState()), copper);
         }
     }
 

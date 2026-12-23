@@ -7,6 +7,7 @@
 		"BlockModelRenderStateMixin",
 		"BlockModelResolverMixin",
 		"ClientLevelMixin",
+		"DirectoryListerMixin",
 		"FirstPersonHandsAndItemsRendererMixin",
 		"GameRendererMixin",
 		"GpuDeviceAccessor",

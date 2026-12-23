@@ -68,10 +68,10 @@ final class RtParallaxShaderRegressionTest {
     void blockSpritesTileWhileEntityAtlasesStopAtTheirIsland() throws IOException {
         String source = Files.readString(WORLD_RCHIT);
 
-        assertTrue(source.contains("terrainParallax = parallaxTrace(materialHeader, uv, blockLod, n, tp0, tp1, tp2,\n"
+        assertTrue(source.contains("terrainParallax = parallaxTrace(materialHeader, uv, blockScale, n, tp0, tp1, tp2,\n"
                         + "                uv0, uv1, uv2, vdir, true);"),
                 "block sprites tile, so the walk wraps and the relief runs into the block border");
-        assertTrue(source.contains("entityParallax = parallaxTrace(header, euvCoord, entityLod, n, ep0, ep1, ep2,\n"
+        assertTrue(source.contains("entityParallax = parallaxTrace(header, euvCoord, entityScale, n, ep0, ep1, ep2,\n"
                         + "                    euv[e0], euv[e1], euv[e2], vdir, false);"),
                 "entity textures are model atlases: the walk must stop rather than tile across islands");
 
@@ -96,6 +96,16 @@ final class RtParallaxShaderRegressionTest {
         assertTrue(source.contains("normalize(wall + geometricNormal * PARALLAX_WALL_TILT)"),
                 "wall normals must lean toward the face they stand on");
         assertTrue(slangFloat("PARALLAX_WALL_TILT") > 0.0f, "PARALLAX_WALL_TILT must tilt the wall");
+    }
+
+    /** A column's side is narrower than its texel: from afar it was a black dot that came and went with the jitter. */
+    @Test
+    void reliefTooSmallToSeeIsNotTraced() throws IOException {
+        String source = Files.readString(WORLD_RCHIT);
+        String trace = slice(source, "ParallaxHit parallaxTrace(", "\n}\n");
+        assertInOrder(trace, "texelScale >= PARALLAX_FLAT_TEXEL_SCALE", "return flatHit;", "float2 g1");
+        assertTrue(trace.contains("smoothstep(PARALLAX_FULL_TEXEL_SCALE, PARALLAX_FLAT_TEXEL_SCALE, texelScale)"),
+                "it fades out before, or the edge of the relief would show");
     }
 
     @Test
@@ -126,7 +136,7 @@ final class RtParallaxShaderRegressionTest {
 
         String trace = slice(Files.readString(WORLD_RCHIT), "ParallaxHit parallaxTrace(", "\n}\n");
         assertInOrder(trace, "if (reliefDepth <= 1.0e-5)", "return flatHit;");
-        assertTrue(trace.contains("if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u)"),
+        assertTrue(trace.contains("if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u"),
                 "a material without an _n page has no height field and must keep its flat UV");
     }
 

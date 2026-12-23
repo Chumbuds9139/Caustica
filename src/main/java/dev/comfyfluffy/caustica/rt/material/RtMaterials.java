@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.material;
 
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.resources.ResourceKey;
@@ -8,6 +9,8 @@ import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Semantic profile classifier used only while resolving a compiled material ID. Physical values are
@@ -57,8 +60,10 @@ public final class RtMaterials {
 
     // Holder class, so classifying a sound set (and the unit test that does it) never initialises Blocks.
     // Slabs, stairs and walls share their full block's surface, so a polished floor and its steps match.
+    // Gems sound like metal: as metal, a block of diamond was as green as the grass it stood on.
     private static final class Smooth {
         static final Set<Block> BLOCKS = Set.of(
+                Blocks.DIAMOND_BLOCK, Blocks.EMERALD_BLOCK, Blocks.REDSTONE_BLOCK,
                 Blocks.QUARTZ_BLOCK, Blocks.QUARTZ_SLAB, Blocks.QUARTZ_STAIRS,
                 Blocks.SMOOTH_QUARTZ, Blocks.SMOOTH_QUARTZ_SLAB, Blocks.SMOOTH_QUARTZ_STAIRS,
                 Blocks.QUARTZ_BRICKS, Blocks.QUARTZ_PILLAR,
@@ -93,12 +98,19 @@ public final class RtMaterials {
 
     /**
      * Blocks that sound like metal or glass but do not look it. One profile covers a whole block, and of these the
-     * greater part is something else: wooden sleepers under the rails, the posts of a bell, eggs, end stone.
+     * greater part is something else: wooden sleepers under the rails, the posts of a bell, eggs, end stone, and
+     * verdigris on old copper.
      */
     private static final class Matt {
-        static final Set<Block> BLOCKS = Set.of(
-                Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL,
-                Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME);
+        static final Set<Block> BLOCKS = Stream.concat(
+                Stream.of(Blocks.RAIL, Blocks.POWERED_RAIL, Blocks.DETECTOR_RAIL, Blocks.ACTIVATOR_RAIL,
+                        Blocks.BELL, Blocks.TURTLE_EGG, Blocks.SNIFFER_EGG, Blocks.END_PORTAL_FRAME),
+                BuiltInRegistries.BLOCK.stream().filter(Matt::isGreenCopper)).collect(Collectors.toUnmodifiableSet());
+
+        private static boolean isGreenCopper(Block block) {
+            String name = BuiltInRegistries.BLOCK.getKey(block).getPath();
+            return name.contains("weathered_") || name.contains("oxidized_");
+        }
     }
 
     /** Linear roughness (GGX alpha) for this block's surface. */
@@ -109,11 +121,9 @@ public final class RtMaterials {
     /** Stable, finite heuristic profile used as part of a compiled material key. */
     public static Profile profile(BlockState state) {
         if (state == null || Matt.BLOCKS.contains(state.getBlock())) return Profile.DEFAULT;
-        // 26.4 made block sounds data-driven: a state names its sound set by key, which is enough here.
-        Profile bySound = profileForSound(state.getSounds().orElse(null));
-        if (bySound != Profile.DEFAULT) return bySound;
         if (Smooth.BLOCKS.contains(state.getBlock())) return Profile.SMOOTH;
-        return Profile.DEFAULT;
+        // 26.4 made block sounds data-driven: a state names its sound set by key, which is enough here.
+        return profileForSound(state.getSounds().orElse(null));
     }
 
     /** METAL or GLASS for the sound sets that imply them, DEFAULT otherwise (including null). */
