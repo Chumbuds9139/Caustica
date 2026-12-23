@@ -699,6 +699,8 @@ public static const uint TERRAIN_PRIM_GOES_ON_DOWN = 8192u;
 // Bit 14: the corners do not fit the normal, and are not meant to. Both halves of a face have the normal of the first,
 // but the surface of lava can be bent.
 public static const uint TERRAIN_PRIM_BENT = 16384u;
+// Bit 15: a large face of a glass pane, which is an eighth of a block thick.
+public static const uint TERRAIN_PRIM_PANE = 32768u;
 // Prim.flags (entity prims): a vanilla rain/snow sheet captured by RtWeatherCapture, or one of
 // vanilla's little rain-impact/splash billboards. Shares the flags lane the portal tags use on terrain —
 // particles never carry portal tags, so the bit is unambiguous. It selects the weather COVERAGE rules:

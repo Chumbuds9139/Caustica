@@ -5,6 +5,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -100,6 +101,26 @@ final class RtGlassJoinsTest {
         assertTrue(RtGlassJoins.isGlass(Blocks.GLASS_PANE));
         assertFalse(RtGlassJoins.isGlass(Blocks.ICE));
         assertFalse(RtGlassJoins.isGlass(Blocks.SLIME_BLOCK));
+    }
+
+    @Test
+    void theLargeFacesOfAPane() {
+        World world = new World().put(0, 0, 0, pane(Blocks.STAINED_GLASS_PANE.pick(DyeColor.RED), Direction.EAST, Direction.WEST));
+        world.look(0.8f, 0.5f, 0.5625f, Direction.SOUTH);
+        assertTrue(isSideOfPane(world));
+        world.look(0.8f, 0.5f, 0.4375f, Direction.NORTH);
+        assertTrue(isSideOfPane(world));
+        world.look(1, 0.5f, 0.5f, Direction.EAST);
+        assertFalse(isSideOfPane(world), "the end of the arm");
+        world.look(0.8f, 1, 0.5f, Direction.UP);
+        assertFalse(isSideOfPane(world), "the upper edge");
+        world.put(0, 0, 0, Blocks.GLASS);
+        world.look(0.5f, 0.5f, 1, Direction.SOUTH);
+        assertFalse(isSideOfPane(world), "a whole block");
+    }
+
+    private static boolean isSideOfPane(World world) {
+        return RtGlassJoins.isSideOfPane(world.getBlockState(BlockPos.ZERO), world.quad, 32, 64);
     }
 
     @Test

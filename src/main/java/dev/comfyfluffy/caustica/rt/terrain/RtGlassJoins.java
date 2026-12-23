@@ -29,6 +29,15 @@ final class RtGlassJoins implements RtConnectedGlass.Joins {
                 || block instanceof TransparentBlock && !(block instanceof WaterloggedTransparentBlock); // copper grates
     }
 
+    /** Whether the face is one of the two large ones of a pane, which is an eighth of a block thick, and not an edge. */
+    static boolean isSideOfPane(BlockState state, RtCoplanarQuads.Quad q, float originX, float originZ) {
+        if (!(state.getBlock() instanceof IronBarsBlock) || Math.abs(q.ny) > 0.5f) {
+            return false;
+        }
+        float fromMiddle = Math.abs(q.nx) > 0.5f ? q.x[0] - originX - 0.5f : q.z[0] - originZ - 0.5f;
+        return Math.abs(fromMiddle) < 0.1f;
+    }
+
     /** Look at a face of the glass at {@code pos}. The origin is that of the block in the quad's coordinates. */
     void look(BlockGetter view, BlockPos pos, BlockState state, RtCoplanarQuads.Quad q,
               float originX, float originZ) {
