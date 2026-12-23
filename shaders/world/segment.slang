@@ -252,6 +252,8 @@ public struct PathFlags {
     }
     // The eye has looked through nothing but water and glass so far, so it sees particles as it does without them.
     public property bool straight { get { return has(1u << 22u); } set { put(1u << 22u, newValue); } }
+    // Clouds between the eye and the start of the path have been added to it already.
+    public property bool cloudBefore { get { return has(1u << 23u); } set { put(1u << 23u, newValue); } }
 };
 
 // MediumStack in three words, exactly as PackedPathSegment stores it. An index of refraction is never negative,

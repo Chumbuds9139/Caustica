@@ -234,6 +234,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                                                prefixDist, cloudSkyAmbient(worldPush), seg.showCelestial);
                 light.add(branchWeight * pre.scatter, LOBE_SPECULAR);
                 throughput *= pre.transmittance;
+                path.cloudBefore = pre.transmittance < 1.0;
             }
         }
     }
@@ -270,8 +271,9 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
     for (int bounce = path.firstBounce; bounce <= bounceCap(); bounce++) {
         gv_cheapMedia = path.showCelestial && !fullMedia(path);
         gv_hideDiscs = path.sunSampled;
-        // The sky the eye looks straight at, through a window too: the clouds are there already (see world.rmiss).
-        gv_cameraRay = path.found == FOUND_SKY && dot(rd, cameraRay().dir) > 0.999999;
+        // The sky the eye looks straight at, through a window too: the clouds are there already (see world.rmiss). They
+        // are those from the eye on, so not where some of them hang before the window.
+        gv_cameraRay = path.found == FOUND_SKY && !path.cloudBefore && dot(rd, cameraRay().dir) > 0.999999;
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
         // Bounce rays are secondary (CULL_SECONDARY): they exclude particles and include the player, whom the eye
@@ -791,11 +793,15 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else live
         // on what it once was.
         //
-        // The fainter part of a split pixel may ask at every surface (see FAINT_SHARE).
+        // The fainter part of a split pixel may ask at every surface (see FAINT_SHARE), but the entry lacks what only the
+        // eye sees, the fill light of night vision, and has a small glow such as a mob's eyes only as an average.
         bool blurred = path.scatteredRough
                 && bounce >= max(int(worldPush.sharcParams2.x), path.updatesSharc ? 2 : 1)
                 && (path.scatteredTwice || payload.hitT > worldPush.sharcParams.x * SHARC_NEAR);
-        bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc
+        bool shines = payloadEmission() > 0.0 || (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u;
+        bool inEntry = !(path.showCelestial && worldPush.nightVision.w > 0.0)
+                && (!shines || (lampSamplingOn() && payloadEmitterInList()));
+        bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc && inEntry
                 && !worldFeature(worldPush, FEATURE_PROBE_NOTHING_FAINT);
         if (sharcEnabled() && sharcReady(worldPush)
                 && (blurred || fainterPart)
@@ -836,7 +842,6 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
         bool gateEmitter = lampSamplingOn() && payloadEmitterInList();
-        bool shines = payloadEmission() > 0.0 || (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u;
         if (shines && (!gateEmitter || !path.emittersSampled)) {
             float3 emissive = payloadEmittedLight();
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
