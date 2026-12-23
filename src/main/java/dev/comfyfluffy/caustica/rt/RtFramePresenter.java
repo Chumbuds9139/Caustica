@@ -174,6 +174,10 @@ public final class RtFramePresenter {
                             device.vkDevice(), swapchain, timeout, acquireSem, 0L, pIndex));
                     if (r != VK10.VK_SUCCESS && r != 1000001003 /* SUBOPTIMAL */) {
                         acquireSkippedInWindow++;
+                        for (int k = i + 1; k < want && RtComposite.fgNeedsEveryPicture(); k++) {
+                            RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage, srcW, srcH, swapW, swapH,
+                                    k + 1, generatedCount, hdrBackbuffer);
+                        }
                         break; // present what we already recorded this frame
                     }
                     imageIndex = pIndex.get(0);
