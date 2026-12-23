@@ -374,6 +374,7 @@ public final class RtVideoOptions {
             tonemapGamma(),
             tonemapSaturation(),
             tonemapContrast(),
+            tonemapHighlightColor(),
         };
     }
 
@@ -899,6 +900,10 @@ public final class RtVideoOptions {
     private static OptionInstance<Integer> tonemapContrast() {
         return hundredths("caustica.options.rt.tonemapContrast",
                 CausticaConfig.Rt.Tonemapping.CONTRAST, 0, 300);
+    }
+
+    private static OptionInstance<Integer> tonemapHighlightColor() {
+        return percent("caustica.options.rt.tonemapHighlightColor", CausticaConfig.Rt.Tonemapping.HIGHLIGHT_COLOR);
     }
 
     private static final List<String> BLOOM_QUALITIES =

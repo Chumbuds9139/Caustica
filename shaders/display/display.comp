@@ -18,6 +18,7 @@ layout(push_constant) uniform Push {
     float tonemapGamma;
     float tonemapSaturation;
     float tonemapContrast;
+    float highlightColor;  // AgX: how much of its colour light too bright for the screen keeps, 0..1
 } pc;
 
 // Tonemap seam: map HDR RT radiance to displayable LDR before copying back to the main target.
@@ -58,6 +59,20 @@ vec3 agx(vec3 color) {
     color = agxDefaultContrast(color);
     color = AGX_OUTSET * color;
     return clamp(color, 0.0, 1.0);
+}
+
+// AgX lets everything bright fade to white. A lamp has to be very bright here to light a room, so lava was the colour of
+// sand and a flame a white patch. A colour that is too bright for the screen therefore keeps the hue it has where it just
+// fits, at the brightness AgX gives it. White, and all that fits, stays as it is.
+vec3 agxInColor(vec3 color) {
+    vec3 mapped = agx(color);
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak <= 1.0 || pc.highlightColor <= 0.0) {
+        return mapped;
+    }
+    vec3 hue = agx(color / peak);
+    hue *= max(mapped.r, max(mapped.g, mapped.b)) / max(hue.r, max(hue.g, hue.b));
+    return mix(mapped, hue, min(pc.highlightColor, 1.0));
 }
 
 // Khronos glTF Sample Viewer / model-viewer "PBR Neutral" tonemapper. It preserves midtones and
@@ -198,7 +213,7 @@ vec3 tonemap(vec3 hdr, float exposure) {
     } else if (pc.tonemapOperator == 5) {
         mapped = linearToSrgb(psychov(c));
     } else {
-        mapped = agx(c);
+        mapped = agxInColor(c);
     }
     return applyLook(mapped);
 }

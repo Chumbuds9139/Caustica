@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "彩度。1.00 で変化なし、0.00 でモノクロ。",
 	"caustica.options.rt.tonemapContrast": "トーンマッピングのコントラスト",
 	"caustica.options.rt.tonemapContrast.tooltip": "コントラスト。1.00 で変化なし。",
+	"caustica.options.rt.tonemapHighlightColor": "明るい光の色",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "溶岩や炎など、とても明るいものが元の色をどれだけ保つか。0% では白くなります。AgX のみ。",
 	"caustica.options.rt.parallax": "POM / 視差",
 	"caustica.options.rt.parallax.tooltip": "対応したリソースパックのテクスチャに立体的な凹凸を付けます。",
 	"caustica.options.rt.parallaxStrength": "POM の深さ",

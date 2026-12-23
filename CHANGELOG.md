@@ -55,6 +55,9 @@
   valley, purple in a warped forest and grey in the basalt deltas, and with Volumetric Fog on distant terrain fades into it.
 - **The End's sky flashes.** The flashes of light that Minecraft shows there every half minute were missing. They also light
   the ground, unless the accessibility option Hide Sky Flashes is on.
+- **Lava is orange and flames have their colours.** Light that is too bright for the screen turned white with the AgX tone
+  mapper: a sea of lava looked like sand, a torch had a white patch for a flame. It now keeps most of its colour. New option:
+  Color of Bright Lights (80 % by default), under RT Tonemapping.
 - **More blocks give light.** Ender chests, conduits, end portals and end gateways cast light, and nether portals light the
   area around them. Crying obsidian, dark candles, glowing redstone ore and other lamps with dark textures now glow.
 - **Items glow like their block.** Torchflowers and unlit redstone lamps no longer glow in the hand or on the ground, a

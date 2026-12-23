@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "Colour saturation. 1.00 is neutral; 0.00 is grayscale.",
 	"caustica.options.rt.tonemapContrast": "Tonemap Contrast",
 	"caustica.options.rt.tonemapContrast.tooltip": "Contrast. 1.00 is neutral.",
+	"caustica.options.rt.tonemapHighlightColor": "Color of Bright Lights",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "How much of their color lava, flames and other very bright things keep. At 0% they turn white. Only for AgX.",
 	"caustica.options.rt.parallax": "POM / Parallax",
 	"caustica.options.rt.parallax.tooltip": "Adds 3D depth to textures from resource packs that support it.",
 	"caustica.options.rt.parallaxStrength": "POM Depth",

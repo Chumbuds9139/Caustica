@@ -216,7 +216,8 @@ public final class CausticaConfig {
         FILE.setComment("tonemap",
                 " Scene tonemapping after exposure and before writing the vanilla SDR target. operator selects\n"
                         + " the curve; exposure-ev is an extra post-exposure bias; gamma/saturation/contrast\n"
-                        + " are final look controls shared by all operators.");
+                        + " are final look controls shared by all operators. highlight-color (AgX only) is how much\n"
+                        + " of their colour lava, flames and other very bright things keep; at 0 they turn white.");
         FILE.setComment("bloom",
                 " Screen-space multi-scale HDR bloom applied in exposure-referenced linear space before\n"
                         + " display tone mapping. enabled toggles the pass; quality selects pyramid depth and\n"
@@ -1829,6 +1830,9 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.tonemap.saturation", "tonemap.saturation", 1.0f, 0.0f, 3.0f);
             public static final FloatSetting CONTRAST =
                     clampedFloat("caustica.rt.tonemap.contrast", "tonemap.contrast", 1.0f, 0.0f, 3.0f);
+            /** AgX only: how much of its colour light too bright for the screen keeps, where AgX alone shows white. */
+            public static final FloatSetting HIGHLIGHT_COLOR =
+                    clampedFloat("caustica.rt.tonemap.highlightColor", "tonemap.highlight-color", 0.8f, 0.0f, 1.0f);
 
             private Tonemapping() {
             }

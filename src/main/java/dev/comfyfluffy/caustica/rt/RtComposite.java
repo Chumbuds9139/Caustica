@@ -2666,7 +2666,8 @@ public final class RtComposite {
                         CausticaConfig.Rt.Tonemapping.EXPOSURE_EV.value(),
                         CausticaConfig.Rt.Tonemapping.GAMMA.value(),
                         CausticaConfig.Rt.Tonemapping.SATURATION.value(),
-                        CausticaConfig.Rt.Tonemapping.CONTRAST.value());
+                        CausticaConfig.Rt.Tonemapping.CONTRAST.value(),
+                        CausticaConfig.Rt.Tonemapping.HIGHLIGHT_COLOR.value());
             }
             hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();
             VulkanCommandEncoder.memoryBarrier(cmd, stack);

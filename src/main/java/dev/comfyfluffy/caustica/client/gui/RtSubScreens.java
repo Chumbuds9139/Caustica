@@ -434,7 +434,8 @@ public final class RtSubScreens {
                 CausticaConfig.Rt.Tonemapping.EXPOSURE_EV,
                 CausticaConfig.Rt.Tonemapping.GAMMA,
                 CausticaConfig.Rt.Tonemapping.SATURATION,
-                CausticaConfig.Rt.Tonemapping.CONTRAST);
+                CausticaConfig.Rt.Tonemapping.CONTRAST,
+                CausticaConfig.Rt.Tonemapping.HIGHLIGHT_COLOR);
     }
 
     private static List<CausticaConfig.RuntimeSetting<?>> bloomSettings() {

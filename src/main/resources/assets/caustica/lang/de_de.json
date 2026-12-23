@@ -197,6 +197,8 @@
 	"caustica.options.rt.tonemapSaturation.tooltip": "Farbsättigung. 1.00 ist neutral; 0.00 ist Graustufen.",
 	"caustica.options.rt.tonemapContrast": "Tonwert-Kontrast",
 	"caustica.options.rt.tonemapContrast.tooltip": "Kontrast. 1.00 ist neutral.",
+	"caustica.options.rt.tonemapHighlightColor": "Farbe heller Lichter",
+	"caustica.options.rt.tonemapHighlightColor.tooltip": "Wie viel ihrer Farbe Lava, Flammen und andere sehr helle Dinge behalten. Bei 0 % werden sie weiß. Nur für AgX.",
 	"caustica.options.rt.parallax": "POM / Parallaxe",
 	"caustica.options.rt.parallax.tooltip": "Gibt Texturen unterstützter Ressourcenpakete echte Tiefe.",
 	"caustica.options.rt.parallaxStrength": "POM-Tiefe",
