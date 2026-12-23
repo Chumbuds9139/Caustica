@@ -64,6 +64,20 @@ final class RtSlowFramesTest {
         assertTrue(frames.report(now / MS, ZoneOffset.UTC).endsWith("none\n"));
     }
 
+    /** Settings changed in a menu can make every frame longer, which is no stutter. */
+    @Test
+    void whatWasUsualBeforeAMenuIsForgotten() {
+        play(64, 25, 1);
+        now += 3_000 * MS;
+        frames.frame(now, now / MS, false, x, 0.0, gc);
+        now += 40 * MS;
+        frames.frame(now, now / MS, true, x, 0.0, gc);
+        play(64, 40, 1);
+        assertTrue(frames.report(now / MS, ZoneOffset.UTC).endsWith("(a frame took 40.0 ms before the test): none\n"));
+        frame(90, 1, 80);
+        assertTrue(frames.report(now / MS, ZoneOffset.UTC).contains("1 slow frame, the longest 90 ms, 50 ms lost"));
+    }
+
     @Test
     void onlyTheWorstOfTheLastMinutesAreListedInTheOrderTheyHappened() {
         play(40, 20, 1);

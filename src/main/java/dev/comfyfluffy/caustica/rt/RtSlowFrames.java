@@ -147,7 +147,9 @@ public final class RtSlowFrames {
     void frame(long now, long wallMillis, boolean playing, double atX, double atZ, long gcTotalMillis) {
         long nanos = now - frameStart;
         // A frame counts when the player was in the game at both ends of it.
-        if (counted && playing) {
+        if (!playing) {
+            forget(); // a menu can change the settings
+        } else if (counted) {
             long known = 0L;
             for (long part : spent) {
                 known += part;
