@@ -117,6 +117,7 @@ public final class RtAccel {
     private OpacityMicromap opacityMicromap;
     /** Asks how small this can be copied, until the answer is read; null without a compact copy. */
     private RtCompactionQueries.Query compactionQuery;
+    private boolean compactCopy;
     private final VkDevice vk;
     private boolean destroyed;
 
@@ -159,6 +160,11 @@ public final class RtAccel {
             backing.destroy();
         }
         destroyed = true;
+    }
+
+    /** How this structure came to be, for the log. */
+    public String made() {
+        return compactCopy ? "a compact copy" : opacityMicromap != null ? "built with an opacity micromap" : "as built";
     }
 
     private OpacityMicromap detachOpacityMicromap() {
@@ -490,6 +496,7 @@ public final class RtAccel {
                     source.label + " compacted");
             OpacityMicromap opacityMicromap = source.accel.detachOpacityMicromap();
             compactedAccel.opacityMicromap = opacityMicromap;
+            compactedAccel.compactCopy = true;
             PreparedBlas compacted = PreparedBlas.terrain(compactedAccel, source.scratch, null,
                     source.vertexAddr, source.indexAddr, source.maxVertex, source.terrainTris,
                     opacityMicromap, source.label);

@@ -686,12 +686,14 @@ public final class RtComposite {
     // pushed inline (the full generated structure exceeds NVIDIA's 256-byte push-constant ceiling).
     // Exact graphics completion guards host writes; ring depth only avoids routine waits.
     private static final int PUSH_RING = 6;
-    /** One record of what the hit shaders refused (WorldPush.hitFaultAddr): four 32-bit lanes. */
-    private static final int HIT_FAULT_BYTES = 4 * Integer.BYTES;
+    /** One record of what the hit shaders refused (WorldPush.hitFaultAddr): four times four 32-bit lanes. */
+    private static final int HIT_FAULT_BYTES = 16 * Integer.BYTES;
     private static final String[] HIT_FAULT_KINDS = {"none", "terrain section", "terrain triangle",
             "LOD batch", "LOD triangle", "entity geometry", "entity triangle"};
     /** world_common.slang HIT_FAULT_HIT_OBJECT_CHANGED: y/z hold fingerprints, not an index and a limit. */
     private static final int HIT_FAULT_HIT_OBJECT_CHANGED = 7;
+    /** world_common.slang HIT_FAULT_TERRAIN_DAMAGED: nothing was refused, see {@link RtTerrain#damaged}. */
+    private static final int HIT_FAULT_TERRAIN_DAMAGED = 8;
     private long hitFaultFrames;
     private long lastHitFaultLogNanos;
 
@@ -726,6 +728,9 @@ public final class RtComposite {
                         .append(Integer.toHexString(MemoryUtil.memGetInt(base + 8)))
                         .append(" after=0x").append(Integer.toHexString(MemoryUtil.memGetInt(base + 4)))
                         .append(' ').append(describeHitFaultTag(MemoryUtil.memGetInt(base + 12)));
+            } else if (kind == HIT_FAULT_TERRAIN_DAMAGED) {
+                out.append("damaged terrain triangle ").append(MemoryUtil.memGetInt(base + 4)).append(' ')
+                        .append(describeHitFaultTag(MemoryUtil.memGetInt(base + 12)));
             } else {
                 out.append(kind > 0 && kind < HIT_FAULT_KINDS.length ? HIT_FAULT_KINDS[kind] : "kind " + kind)
                         .append(" index=").append(Integer.toUnsignedString(MemoryUtil.memGetInt(base + 4)))
@@ -753,6 +758,14 @@ public final class RtComposite {
     private void reportHitFault(PushSlot slot) {
         int kind = MemoryUtil.memGetInt(slot.hitFault);
         if (kind == 0) {
+            return;
+        }
+        if (kind == HIT_FAULT_TERRAIN_DAMAGED) {
+            float[] corners = new float[12];
+            MemoryUtil.memFloatBuffer(slot.hitFault + 16, corners.length).get(corners);
+            RtTerrain.damaged(MemoryUtil.memGetInt(slot.hitFault + 12) & 0xFFFFFF,
+                    MemoryUtil.memGetInt(slot.hitFault + 8), MemoryUtil.memGetInt(slot.hitFault + 4), corners);
+            slot.clearHitFault();
             return;
         }
         hitFaultFrames++;

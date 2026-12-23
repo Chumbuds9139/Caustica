@@ -739,6 +739,10 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     leaveOutMaps(pc, cameraOrMirrorRay, materialHeader);
     float3 n = normalize(pr.normal.xyz);
     float3 tint = pr.tint.rgb;
+    float3 across = cross(tp1 - tp0, tp2 - tp0);
+    if (abs(dot(across, n)) < 0.9 * length(across) && (pr.flags & TERRAIN_PRIM_BENT) == 0u) {
+        recordDamagedTriangle(pc.worldPushAddr, pid, sec.primAddr, tp0, tp1, tp2, n, hit.tag);
+    }
 
     // Camera inside a solid block: a camera ray that reached the back of a terrain face reports only
     // where, so trace.slang can carry on beyond it the way vanilla's back-face culling would. Block faces

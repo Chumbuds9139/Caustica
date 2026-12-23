@@ -89,6 +89,10 @@
   upper border of the same texture. On the side of a grass block that is its green edge: a thin green line above whatever
   comes below, and bright green specks beside the hanging grass. The relief now goes on into the next block only where that
   is the same one.
+- **Damaged terrain repairs itself.** It has happened that the graphics card had a triangle of the terrain stored wrongly: a
+  slanted piece of a block with a hole beside it, until the resource packs were reloaded. When a ray meets such a triangle
+  now, its section is built again at once, and the log and the F8 report say what was wrong with it. What damages them is
+  not known yet.
 - **Reset to Defaults reaches the terrain.** Boost Weak Lamps and a few others kept showing the old value in the places
   already loaded.
 - **No white dots beside torches while you walk.** The spot of wall right behind a torch is so bright that the few rays which

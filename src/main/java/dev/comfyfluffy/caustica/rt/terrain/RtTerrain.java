@@ -168,6 +168,7 @@ public final class RtTerrain {
             cancelDirtyGroup(task.dirtyGroup);
         }
     });
+    private final RtTerrainDamage damage = new RtTerrainDamage();
     private final Long2ObjectOpenHashMap<DirtyGroup> dirtyGroups = new Long2ObjectOpenHashMap<>();
     /** Groups that broke up with finished members in hand; the next streaming pass publishes those. */
     private final ArrayList<DirtyGroup> brokenGroups = new ArrayList<>();
@@ -381,25 +382,55 @@ public final class RtTerrain {
      * Interior edits stay within one section (±1 doesn't cross a 16-block boundary).
      */
     public static void markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        RtTerrain terrain = INSTANCE;
-        synchronized (terrain.dirtyLock) {
-            LongArrayList keys = new LongArrayList();
-            for (int scx = (minX - 1) >> 4; scx <= (maxX + 1) >> 4; scx++) {
-                for (int scy = (minY - 1) >> 4; scy <= (maxY + 1) >> 4; scy++) {
-                    for (int scz = (minZ - 1) >> 4; scz <= (maxZ + 1) >> 4; scz++) {
-                        keys.add(sectionKey(scx, scy, scz));
-                    }
+        LongArrayList keys = new LongArrayList();
+        for (int scx = (minX - 1) >> 4; scx <= (maxX + 1) >> 4; scx++) {
+            for (int scy = (minY - 1) >> 4; scy <= (maxY + 1) >> 4; scy++) {
+                for (int scz = (minZ - 1) >> 4; scz <= (maxZ + 1) >> 4; scz++) {
+                    keys.add(sectionKey(scx, scy, scz));
                 }
-            }
-            if (!keys.isEmpty()) {
-                long groupId = ++terrain.dirtyGroupSeq;
-                if (groupId == NO_DIRTY_GROUP) {
-                    groupId = ++terrain.dirtyGroupSeq;
-                }
-                terrain.dirtyEvents.add(new DirtyEvent(groupId, keys));
-                terrain.dirtyPending = true;
             }
         }
+        if (!keys.isEmpty()) {
+            INSTANCE.buildAgain(keys);
+        }
+    }
+
+    private void buildAgain(LongArrayList keys) {
+        synchronized (dirtyLock) {
+            long groupId = ++dirtyGroupSeq;
+            if (groupId == NO_DIRTY_GROUP) {
+                groupId = ++dirtyGroupSeq;
+            }
+            dirtyEvents.add(new DirtyEvent(groupId, keys));
+            dirtyPending = true;
+        }
+    }
+
+    /**
+     * A ray met a triangle whose corners in the acceleration structure do not fit its normal ({@link RtTerrainDamage}).
+     * Render thread.
+     *
+     * @param slot     the section's place in the table
+     * @param records  low half of the address of the section's triangle records
+     * @param triangle its number in the section
+     * @param corners  its three corners, each with a component of the normal behind it
+     */
+    public static void damaged(int slot, int records, int triangle, float[] corners) {
+        RtTerrain terrain = INSTANCE;
+        SectionGeom g = slot < terrain.table.slots.size() ? terrain.table.slots.get(slot) : null;
+        if (g == null || g.damaged || (int) g.material.deviceAddress != records) {
+            return; // known, or built again in the meantime
+        }
+        g.damaged = true;
+        if (terrain.damage.found(g.key, new RtTerrainDamage.Seen(triangle, corners), g.blas.made(),
+                (System.nanoTime() - g.builtNanos) * 1.0e-9)) {
+            terrain.buildAgain(LongArrayList.of(g.key));
+        }
+    }
+
+    /** What the F8 report says about {@link #damaged} sections; empty without any. */
+    public static String damageReport() {
+        return INSTANCE.damage.report();
     }
 
     /**
@@ -1234,6 +1265,8 @@ public final class RtTerrain {
         RtMaterialRegistry.Snapshot materialSnapshot = RtMaterialRegistry.INSTANCE.requireSnapshot();
         SectionTask task = new SectionTask(key, token, sx << 4, sy << 4, sz << 4, dirtyGroup,
                 terrainEpoch, materialSnapshot.epoch());
+        boolean compact = CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value() && damage.mayCompact(key);
+        RtTerrainDamage.Seen damaged = damage.take(key);
         beginActiveTask();
         try {
             RtWorkerPool.INSTANCE.submit(() -> {
@@ -1255,9 +1288,11 @@ public final class RtTerrain {
                     if (packed == null) {
                         completeTask(task, null, null, null);
                     } else {
+                        if (damaged != null) {
+                            damage.compare(damaged, packed.positions(), packed.indices());
+                        }
                         PreparedSection prepared = RtSectionBuilder.prepare(dispatch.ctx(), packed,
-                                cpu.opacityMicromap(), CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value(),
-                                task.key, task.sox, task.soy, task.soz);
+                                cpu.opacityMicromap(), compact, task.key, task.sox, task.soy, task.soz);
                         if (!isTaskCurrent(task)) {
                             destroyPreparedSection(prepared);
                             completeTask(task, null, null, null);
@@ -1884,6 +1919,7 @@ public final class RtTerrain {
     private void clear(RtContext ctx, boolean shutdown) {
         distantReadyMaskWords = new int[0];
         distantReadyMaskDirty = true;
+        damage.clear();
         if (!shutdown) {
             clearAsync(ctx);
             return;
@@ -2075,15 +2111,15 @@ public final class RtTerrain {
         return (scx & 0x3FFFFFFL) | ((scz & 0x3FFFFFFL) << 26) | ((scy & 0xFFFL) << 52);
     }
 
-    private static int sectionX(long key) {
+    static int sectionX(long key) {
         return (int) (key << 38 >> 38);
     }
 
-    private static int sectionZ(long key) {
+    static int sectionZ(long key) {
         return (int) (key << 12 >> 38);
     }
 
-    private static int sectionY(long key) {
+    static int sectionY(long key) {
         return (int) (key >> 52);
     }
 

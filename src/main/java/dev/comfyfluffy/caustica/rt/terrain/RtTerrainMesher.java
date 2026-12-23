@@ -104,6 +104,8 @@ final class RtTerrainMesher {
     static final int TERRAIN_PRIM_GOES_ON_UP = 2048;
     static final int TERRAIN_PRIM_GOES_ON_RIGHT = 4096;
     static final int TERRAIN_PRIM_GOES_ON_DOWN = 8192;
+    /** The corners are not meant to fit the normal: {@link RtTerrainDamage#markBent}. */
+    static final int TERRAIN_PRIM_BENT = 16384;
 
     /** Whether some rays go through this triangle even where its texture is opaque, by its TerrainPrim flags. */
     static boolean someRaysPass(float[] prim, int triangle) {
@@ -244,6 +246,7 @@ final class RtTerrainMesher {
             vertBase += vertSize / 3;
             triAcc += bucketTris[b];
         }
+        RtTerrainDamage.markBent(positions, indices, material);
         return new PackedSection(positions, indices, uvs, material, bucketTris, triBase, lights);
     }
 
