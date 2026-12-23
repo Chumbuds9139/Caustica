@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
+import com.google.common.collect.MapMaker;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
 import dev.comfyfluffy.caustica.rt.RtInsideOutBoxes;
@@ -15,6 +16,7 @@ import org.joml.Vector3fc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A {@link VertexConsumer} that records the posed entity geometry vanilla emits — exactly the same bulk
@@ -116,6 +118,12 @@ public final class RtEntityCapture implements VertexConsumer {
     private final Vector3f scratch = new Vector3f(); // baked-quad position transform scratch
     private static final int RESOLVE_CAP = 128; // quads of one model resolveCoplanar still compares pair by pair
     private final List<RtCoplanarQuads.Quad> modelQuads = new ArrayList<>(); // its scratch, reused
+    /**
+     * Models without a box turned inside out, with their number of quads. The search for one follows every edge
+     * through the model, and the outline of a sword has many: it took a third of the time that a crowd of
+     * villagers with something in their hands needed, anew in every frame.
+     */
+    private static final Map<Object, Integer> WITHOUT_BOX = new MapMaker().weakKeys().makeMap();
 
     /** Clear all accumulators for a fresh entity capture. */
     public void reset() {
@@ -377,8 +385,10 @@ public final class RtEntityCapture implements VertexConsumer {
      * ({@link RtInsideOutBoxes}) is left out: only terrain faces can be seen from one side alone. The model is
      * everything captured since vertex {@code firstVertex}. ModelPart cubes do not come here: their flat parts
      * are painted on one side only.
+     *
+     * @param model an object that belongs to this model alone, or null when there is none
      */
-    void resolveCoplanar(int firstVertex) {
+    void resolveCoplanar(int firstVertex, Object model) {
         int count = verts.size() / 12 - firstVertex / 4;
         if (count < 2 || count > RESOLVE_CAP) {
             return;
@@ -408,10 +418,13 @@ public final class RtEntityCapture implements VertexConsumer {
             q.materialId = Float.floatToRawIntBits(record[p + 8]);
             q.kind = Float.floatToRawIntBits(record[p + 9]) ^ (int) record[p + 7] << 16; // flags, texture slot
             q.cutout = alphaBuckets.getInt(vertex / 2) != RtAccel.ENTITY_BUCKET_OPAQUE;
-            q.twoSided = q.lightOnly = false;
+            q.twoSided = q.lightOnly = q.insideOut = false;
         }
         RtCoplanarQuads.resolve(modelQuads, count);
-        RtInsideOutBoxes.mark(modelQuads, count);
+        Integer known = model != null ? WITHOUT_BOX.get(model) : null;
+        if ((known == null || known != count) && !RtInsideOutBoxes.mark(modelQuads, count) && model != null) {
+            WITHOUT_BOX.put(model, count);
+        }
 
         // Write them back without the ones another quad now stands for.
         int kept = 0;
