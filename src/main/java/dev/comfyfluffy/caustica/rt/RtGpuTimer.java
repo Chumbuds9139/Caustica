@@ -94,6 +94,7 @@ public final class RtGpuTimer {
         if (label.equals("composite frame")) return "gpu.frame";
         if (label.startsWith("BLAS builds")) return "gpu.blasBuild";
         if (label.startsWith("frame TLAS")) return "gpu.tlasBuild";
+        if (label.equals("light cache")) return "gpu.lightCache";
         if (label.equals("trace rays (raygen 0)")) return "gpu.tracePrimary";
         // Raygen 2 is the indirect pass built without reordering, run while the SER guard holds it back.
         if (label.equals("trace rays (raygen 1)") || label.equals("trace rays (raygen 2)")) {

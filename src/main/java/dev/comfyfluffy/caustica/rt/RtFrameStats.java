@@ -89,6 +89,7 @@ public final class RtFrameStats {
                     "gpu.frame",
                     "gpu.blasBuild",
                     "gpu.tlasBuild",
+                    "gpu.lightCache",
                     "gpu.tracePrimary",
                     "gpu.traceIndirect",
                     "gpu.dlssRr",

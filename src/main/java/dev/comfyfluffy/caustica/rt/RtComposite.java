@@ -479,7 +479,6 @@ public final class RtComposite {
                 + ", startBounce=" + CausticaConfig.Rt.Sharc.START_BOUNCE.value()
                 + ", strength=" + CausticaConfig.Rt.Sharc.STRENGTH.value()
                 + ", lifetime=" + CausticaConfig.Rt.Sharc.FRAME_LIFETIME.value()
-                + ", normal=" + CausticaConfig.Rt.Sharc.NORMAL_THRESHOLD.value()
                 + ", minSamples=" + CausticaConfig.Rt.Sharc.STABLE_FRAMES.value()
                 + ", cacheAddr=0x" + Long.toHexString(RtSharc.INSTANCE.address());
     }
@@ -488,29 +487,20 @@ public final class RtComposite {
         return RtSharc.INSTANCE.address();
     }
 
-    /**
-     * WorldPush.sharcParams: x cell size, y strength (scale on the cached radiance that replaces a
-     * vertex's path), z inverse temporal accumulation window (blend cap), w reserved (was max query
-     * distance — a query position is always inside its own cell, so the limit could never fire).
-     */
+    /** WorldPush.sharcParams: x cube size, y strength (scale on the cached light that ends a path), z/w reserved. */
     private static Float4 sharcParams() {
-        return new Float4(
-                CausticaConfig.Rt.Sharc.CELL_SIZE.value(),
-                CausticaConfig.Rt.Sharc.STRENGTH.value(),
-                CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.value(),
-                CausticaConfig.Rt.Sharc.MAX_DISTANCE.value());
+        return new Float4(CausticaConfig.Rt.Sharc.CELL_SIZE.value(), CausticaConfig.Rt.Sharc.STRENGTH.value(),
+                0.0f, 0.0f);
     }
 
-    /** WorldPush.sharcParams2: x start bounce, y update coverage, z frame lifetime, w normal threshold. */
+    /** WorldPush.sharcParams2: x start bounce, y update coverage, z/w reserved. */
     private static Float4 sharcParams2() {
         return new Float4(
                 CausticaConfig.Rt.Sharc.START_BOUNCE.value(),
-                CausticaConfig.Rt.Sharc.UPDATE_COVERAGE.value(),
-                CausticaConfig.Rt.Sharc.FRAME_LIFETIME.value(),
-                CausticaConfig.Rt.Sharc.NORMAL_THRESHOLD.value());
+                CausticaConfig.Rt.Sharc.UPDATE_COVERAGE.value(), 0.0f, 0.0f);
     }
 
-    /** WorldPush.sharcParams3: x = minimum sample count before an entry may be queried, y/z/w reserved. */
+    /** WorldPush.sharcParams3: x = the fewest samples an entry can be queried with, y/z/w reserved. */
     private static Float4 sharcParams3() {
         return new Float4(CausticaConfig.Rt.Sharc.STABLE_FRAMES.value(), 0.0f, 0.0f, 0.0f);
     }
@@ -2322,7 +2312,10 @@ public final class RtComposite {
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
                 RtAccel.recordTlasBuild(ctx, cmd, frameTlas);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build visible to the trace
+            if (sharc.enabled()) {
+                sharc.recordResolve(ctx, cmd, (int) frameCounter);
+            }
+            VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build and light cache visible to the trace
 
             // Push the BDA ring slot's address plus the small hot subset used directly by the shaders.
             // Every 64-bit device address the trace needs lives here, not behind worldPushAddr: the

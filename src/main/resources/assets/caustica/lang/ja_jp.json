@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "キャッシュした光をどれだけ使うか。下げると反射光が少し暗くなりますが、キャッシュの境目が柔らかくなります。",
 	"caustica.options.sharc.frameLifetime": "フレーム寿命",
 	"caustica.options.sharc.frameLifetime.tooltip": "キャッシュした光を保持する長さ。長いほど滑らかですが、光が大きく変わると古い光が残ることがあります。",
-	"caustica.options.sharc.normalThreshold": "法線しきい値",
-	"caustica.options.sharc.normalThreshold.tooltip": "光を共有するために面の向きがどれだけ揃っている必要があるか。低いほど共有が増えますが不正確になります。",
 	"caustica.options.sharc.stableFrames": "最小サンプル数",
 	"caustica.options.sharc.stableFrames.tooltip": "カメラを動かしたとき新しいキャッシュが一瞬光る場合は上げてください。",
 	"caustica.options.sharc.debug": "デバッグログ",

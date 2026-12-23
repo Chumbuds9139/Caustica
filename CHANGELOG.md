@@ -105,6 +105,10 @@
   block). Those highlights are now dimmer and less noisy.
 - **SHaRC light no longer depends on whether a lamp is on screen.** With SHaRC on, bounced light got
   brighter while you looked at the lamp that causes it, or while you had night vision.
+- **SHaRC's bounced light is as bright as it should be.** Tunnels and small rooms were too dark with SHaRC on, because it
+  left out the sky and all light from surfaces close by. Rays that came to the same spot in the same frame overwrote each
+  other's light, which made it flicker, and the shine of walls toward the camera counted as light for the whole room. It now
+  comes close to what many more bounces give without SHaRC, with less grain.
 - **No more sparks around gold, copper and diamond blocks.** Ground and walls next to polished metal flickered with bright
   spots in the sun and in lamp light.
 - **Light through glass and water is clean.** Ground under a glass roof, lamps behind a window and places beside a pool showed

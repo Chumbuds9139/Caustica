@@ -188,16 +188,11 @@ public struct WorldPush {
     // Material appearance controls: x is extra polish for authored metallic surfaces, 0..1.
     // It only changes the GGX roughness of metals; non-metals keep their authored response.
     public float4   materialParams;
-    // Experimental SHaRC (Spatially Hashed Radiance Cache). A single flat spatial-hash cache buffer
-    // is allocated by the host and published as a raw device address; every shaded vertex warms it
-    // (and back-propagates its light to earlier vertices' entries), and diffuse vertices from
-    // startBounce on query it to replace their remaining path — see sharc.slang for the contract.
-    // sharcParams: x = cell size (blocks), y = cache strength 0..1 (scale on the cached radiance),
-    //              z = inverse temporal accumulation window (blend cap), w = reserved.
-    // sharcParams2: x = first bounce that may query the cache, y = update coverage 0..1,
-    //               z = frame lifetime, w = normal agreement threshold (reject gate, not a scale).
-    // sharcParams3: x = minimum sample count before an entry may be queried, y/z/w reserved.
-    // sharcGridOrigin: xyz = terrain origin block in world coordinates, w = cache entry count.
+    // SHaRC, the cache of bounced light (see sharc.slang): the raw device address of its buffer, 0 while it is off.
+    // sharcParams: x = edge of its cubes (blocks), y = cache strength 0..1 (scale on the cached light), z/w reserved.
+    // sharcParams2: x = first bounce that may query the cache, y = the share of the paths that update it, z/w reserved.
+    // sharcParams3: x = the fewest samples an entry can be queried with, y/z/w reserved.
+    // sharcGridOrigin: xyz = terrain origin block in world coordinates, w = the cache's slots.
     public uint64_t sharcCacheAddr;
     public float4   sharcParams;
     public float4   sharcParams2;

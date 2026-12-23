@@ -23,8 +23,6 @@
 	"caustica.options.sharc.strength.tooltip": "Сколько света из кэша используется. Ниже — отражённый свет чуть темнее, но границы кэша мягче.",
 	"caustica.options.sharc.frameLifetime": "Время жизни (кадры)",
 	"caustica.options.sharc.frameLifetime.tooltip": "Как долго свет хранится в кэше. Дольше — плавнее, но после резкой смены освещения может оставаться старый свет.",
-	"caustica.options.sharc.normalThreshold": "Порог нормалей",
-	"caustica.options.sharc.normalThreshold.tooltip": "Насколько одинаково должны быть повёрнуты поверхности, чтобы делить свет. Ниже — делят больше, но менее точно.",
 	"caustica.options.sharc.stableFrames": "Мин. сэмплов",
 	"caustica.options.sharc.stableFrames.tooltip": "Увеличьте, если при движении камеры появляются вспышки.",
 	"caustica.options.sharc.debug": "Отладочный журнал",

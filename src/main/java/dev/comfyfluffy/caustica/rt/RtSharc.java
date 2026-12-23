@@ -4,38 +4,31 @@ import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
+import dev.comfyfluffy.caustica.rt.pipeline.RtSharcResolvePipeline;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
- * Host-side state for the experimental SHaRC (Spatially Hashed Radiance Cache) integration.
- *
- * <p>SHaRC is shader-only by design (NVIDIA distributes it as shader sources), so the host does not
- * need a native library or an extra descriptor binding. Caustica allocates one persistent storage
- * buffer, zeroes it, and publishes its raw device address through {@code WorldPush.sharcCacheAddr}
- * every frame; {@code shaders/world/sharc.slang} owns the hash, temporal blend and the actual cache
- * entry format.
- *
- * <p>The buffer is device-local (the GPU is the only consumer) and is cleared with a
- * {@code vkCmdFillBuffer} on the same queue, so a drop-in reset does not need a host-visible mapping
- * or a coherent-memory fallback. The entry count and the per-entry layout are pinned by
- * {@code sharc.slang} ({@value #ENTRY_BYTES} bytes per entry).
+ * Host side of the SHaRC light cache (see {@code shaders/world/sharc.slang}, which owns the layout and says how it
+ * works): one device-local buffer, whose raw address the path tracer gets through {@code WorldPush.sharcCacheAddr},
+ * and the compute pass that turns each frame's sums into the entries' light. NVIDIA distributes SHaRC as shader
+ * sources, so there is no native library.
  */
 public final class RtSharc {
     /** Single current instance, shared by the renderer and the options UI. */
     public static final RtSharc INSTANCE = new RtSharc();
 
-    /** Must match {@code SharcEntry} in {@code shaders/world/sharc.slang}. */
-    public static final int ENTRY_BYTES = 48;
+    /** What the four arrays in {@code sharc.slang} take per slot: key 4, last frame 4, light 16, sums 16. */
+    public static final int SLOT_BYTES = 40;
+    /** The shader looks for an entry in groups of this many slots ({@code SHARC_BUCKET}). */
+    public static final int BUCKET = 4;
     public static final int MIN_ENTRIES = 2048;
-    /**
-     * Upper capacity bound (1 Mi entries = 48 MiB). NVIDIA recommends power-of-two capacities of
-     * ~4M for their samples; single-slot hashing needs the headroom far more than their bucketed
-     * grid does, but 48 MiB is already generous next to everything else Caustica allocates.
-     */
+    /** Upper capacity bound (1 Mi entries = 40 MiB). */
     public static final int MAX_ENTRIES = 1 << 20;
 
     private RtBuffer cache;
+    private RtSharcResolvePipeline resolve;
     private int entryCount;
     private boolean clearRequested;
 
@@ -47,7 +40,7 @@ public final class RtSharc {
     }
 
     public int configuredEntryCount() {
-        return Math.clamp(CausticaConfig.Rt.Sharc.CACHE_ENTRIES.value(), MIN_ENTRIES, MAX_ENTRIES);
+        return Math.clamp(CausticaConfig.Rt.Sharc.CACHE_ENTRIES.value(), MIN_ENTRIES, MAX_ENTRIES) / BUCKET * BUCKET;
     }
 
     /** Create (or resize/clear) the cache buffer for the current config. Called on the render thread. */
@@ -62,6 +55,27 @@ public final class RtSharc {
         }
         // An explicit reset is handled by the caller after idling the device, so it is not raced
         // against a trace that may still point at the old contents.
+    }
+
+    /**
+     * Has the entries take up the light the last trace brought. To be recorded before the next trace, with a barrier
+     * between the two; it can share one with other work the trace waits for.
+     */
+    public synchronized void recordResolve(RtContext ctx, VkCommandBuffer cmd, int frame) {
+        if (cache == null) {
+            return;
+        }
+        if (resolve == null) {
+            resolve = RtSharcResolvePipeline.create(ctx);
+        }
+        resolve.dispatch(cmd, cache.deviceAddress, entryCount, frame,
+                kept(CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.value()), CausticaConfig.Rt.Sharc.FRAME_LIFETIME.value());
+    }
+
+    /** The share of an entry's history that is left after a frame, for a window of {@code 1 / blend} frames. */
+    static float kept(float blend) {
+        float window = Math.clamp(Math.round(1f / Math.max(blend, 1f / 1024f)), 2, 1024);
+        return (window - 1f) / window;
     }
 
     public synchronized void requestClear() {
@@ -98,10 +112,9 @@ public final class RtSharc {
             cache.destroy();
             logDebug("SHaRC cache buffer resized: new entries={}, total={} MiB", wanted, bytesMiB(wanted));
         } else {
-            logDebug("SHaRC cache buffer allocated: entries={}, total={} MiB, entryBytes={}",
-                    wanted, bytesMiB(wanted), ENTRY_BYTES);
+            logDebug("SHaRC cache buffer allocated: entries={}, total={} MiB", wanted, bytesMiB(wanted));
         }
-        long bytes = (long) wanted * ENTRY_BYTES;
+        long bytes = (long) wanted * SLOT_BYTES;
         int usage = VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         cache = ctx.createBuffer(bytes, usage, false, "rt sharc radiance cache");
         entryCount = wanted;
@@ -129,13 +142,17 @@ public final class RtSharc {
             cache.destroy();
             cache = null;
             entryCount = 0;
+            if (resolve != null) {
+                resolve.destroy();
+                resolve = null;
+            }
             logDebug("SHaRC cache buffer released");
         }
         clearRequested = false;
     }
 
     private static double bytesMiB(int entries) {
-        return (long) entries * ENTRY_BYTES / (1024.0 * 1024.0);
+        return (long) entries * SLOT_BYTES / (1024.0 * 1024.0);
     }
 
     private static void logDebug(String message, Object... args) {

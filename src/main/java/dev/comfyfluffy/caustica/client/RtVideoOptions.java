@@ -1998,7 +1998,6 @@ public final class RtVideoOptions {
             sharcStartBounce(),
             sharcStrength(),
             sharcFrameLifetime(),
-            sharcNormalThreshold(),
             sharcStableFrames(),
             sharcDebug(),
         };
@@ -2070,10 +2069,6 @@ public final class RtVideoOptions {
             setting::set);
     }
 
-    private static OptionInstance<Integer> sharcNormalThreshold() {
-        return percent("caustica.options.sharc.normalThreshold", CausticaConfig.Rt.Sharc.NORMAL_THRESHOLD);
-    }
-
     private static OptionInstance<Integer> sharcStableFrames() {
         IntSetting setting = CausticaConfig.Rt.Sharc.STABLE_FRAMES;
         return new OptionInstance<>(
@@ -2081,8 +2076,8 @@ public final class RtVideoOptions {
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.sharc.stableFrames.tooltip")),
             (caption, value) -> Options.genericValueLabel(caption,
                     Component.translatable("caustica.options.value.samples", value)),
-            new OptionInstance.IntRange(0, 30),
-            Math.clamp(setting.value(), 0, 30),
+            new OptionInstance.IntRange(4, 30),
+            Math.clamp(setting.value(), 4, 30),
             setting::set);
     }
 

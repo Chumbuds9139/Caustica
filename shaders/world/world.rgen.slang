@@ -230,14 +230,10 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
     // ReSTIR estimate diluted by (SPP-1) legacy RIS estimates. Deeper/random paths remain ordinary RIS.
     bool restirOwner = sampleIndex == 0u;
     path.restirPending = sampleIndex < samplesPerPixel() && restirEnabled() && lampSamplingOn();
-    // SHaRC back-propagation state: the last vertices that wrote cache entries, with the path
-    // throughput at registration (see sharc.slang). Every new shaded vertex, a sky miss and a
-    // cache-hit termination push their outgoing radiance back into these entries, which is what
-    // teaches the cache multi-bounce GI instead of only direct light.
+    // The last two surfaces of this path that counted a visit in the SHaRC cache (see sharc.slang). What the path
+    // meets behind them, the next surface, the sky or an entry that ends it, is brought back to them.
     SharcPathState sharcState = sharcInitPath();
-    // Update sparsity (NVIDIA's sparse Update pass): only a fraction of paths warms the cache, and
-    // a selected path updates at every vertex so each entry's samples stay complete. Evaluated once
-    // per path from the freshly mixed seed, so SPP samples and split leaves gate independently.
+    // Decided once per path from the freshly mixed seed, so SPP samples and split leaves gate independently.
     path.updatesSharc = sharcEnabled() && sharcReady(worldPush)
             && sharcPathSelected(worldPush, seed);
     // Independent light-proposal RNG. Screen-space coherent selection is intentionally deferred until
@@ -340,12 +336,11 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 sky = sky * skyKept + skyFog.scatter;
             }
             light.add(throughput * sky, path.lobe);
-            // SHaRC: the sky is a real light source for every earlier path vertex. Propagating it
-            // back teaches their voxels the sky ambient their continuation rays would find — this is
-            // NVIDIA's SharcUpdateMiss. Not a sky with the sun's or moon's disc in it, though: the entries
-            // have that light from NEE already, and the disc would fill them with fireflies.
+            // The sky lights the surfaces behind like any other, so the cache is told. Not of a sky with the
+            // sun's or moon's disc in it, though: the entries have that light from NEE already, and the disc
+            // would fill them with fireflies.
             if (path.updatesSharc && path.sunSampled) {
-                sharcPropagateToPath(worldPush, sharcState, ro, sky, throughput);
+                sharcBringBack(worldPush, sharcState, sky, throughput);
             }
             break;
         }
@@ -382,6 +377,10 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         if (fogEnabled(worldPush) && fogAppliesHere(medium)) {
             FogVolume segFog = fogSegment(worldPush, ro, rd, payload.hitT, seed, mediaFull);
             light.add(throughput * segFog.scatter, path.lobe);
+            // The Nether's haze shines on the surface behind just as its sky does.
+            if (path.updatesSharc && worldPush.dimension == DIMENSION_NETHER) {
+                sharcBringBack(worldPush, sharcState, segFog.scatter, throughput);
+            }
             throughput *= segFog.transmittance;
             segmentKept = segFog.transmittance;
         }
@@ -686,14 +685,15 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             path.showCelestial = false;
             path.sunSampled = true;
             path.emittersSampled = true;
+            path.scatteredTwice = path.scatteredRough;
             path.scatteredRough = true;
             continue;
         }
 
         float3 albedo = payload.albedo;
-        // The light this surface itself sends back along the ray (emission + NEE + RIS + hand light + SSS), free
-        // of the path's throughput: what a SHaRC entry holds. Every term goes into the pixel's sums and in here.
-        float3 ownLight = float3(0.0, 0.0, 0.0);
+        // What this surface's matt side makes of the light of sun, lamps and hand, free of the path's throughput. The
+        // SHaRC update below wants it once more, after it has gone into the pixel's sums.
+        float3 reflected = float3(0.0, 0.0, 0.0);
         // LabPBR SSS strength (0 when the material has none, or when the player turned SSS off:
         // payloadActiveSss returns a hard zero in that case, so every SSS term below — the RIS back
         // lobe and the explicit transmission pass — collapses without needing its own check).
@@ -728,6 +728,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         rough = exactSpecular ? 0.0 : rough;
         float3 diffAlb = albedo * (1.0 - metal);
         float3 F0 = payload.f0;
+        bool isMetal = metal > 0.5;
 
         // End portal night sky, glow ink, glow around a redstone torch: UNLIT. The radiance is purely its own emission
         // (albedo * emission, same term the emissive block below would add), and the path ends
@@ -740,49 +741,42 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal.
             if (!(lampSamplingOn() && payloadEmitterInList() && path.emittersSampled)) {
                 light.add(throughput * payloadEmittedLight(), path.lobe);
+                if (path.updatesSharc) {
+                    sharcBringBack(worldPush, sharcState, payloadEmittedLight(), throughput);
+                }
             }
             break;
         }
 
-        // ---- Experimental SHaRC: cache query (NVIDIA's Render/Query pass).
+        // ---- SHaRC: take the light of this surface from the cache (see sharc.slang).
         //
-        // A cache entry holds the temporally accumulated OUTGOING radiance of the surfaces in this
-        // cell: their direct light AND the deeper light back-propagated into them. So on a hit the
-        // cached value REPLACES this vertex's entire shading plus the rest of the path —
-        // `L += throughput * cached` and stop, exactly the RTXGI sample's usage. No albedo and no
-        // 1/pi factor: the cached quantity is already outgoing radiance, and re-applying a BRDF here
-        // is what made the old integration invisible (its "GI tail" came out ~10x too dark).
-        //
-        // The query must run BEFORE any local term lands, otherwise the vertex's own NEE would be
-        // added on top of a value that already contains it. Guards: only diffuse-capable vertices
-        // past the start bounce, never the ReSTIR receiver vertex (it must shade its reservoir),
-        // and the arriving segment must be longer than one cell diagonal so a path can never read
-        // back the entry its own previous vertex just wrote (self-feedback / energy gain).
-        // A diffuse or rough lobe must have blurred the view first: the cells are too coarse to be seen
-        // directly, in a mirror or through water. After that it does not matter how the path began. Paths that
-        // began on a specular lobe used to be left out altogether, so they ran to the bounce cap, and everything
-        // seen through water or glass or in a mirror lacked the light beyond it.
+        // It has to come before any local term, because it holds them all. Only for surfaces with a diffuse side,
+        // and never for the one that owes the ReSTIR estimate. A diffuse or rough lobe must have blurred the view
+        // first: the cubes are too coarse to be seen directly, in a mirror or through water. After that it does not
+        // matter how the path began. Close to the surface before, they are too coarse for a first blurring bounce as
+        // well. In a room or a tunnel nearly every ray is that short, and behind a second one the difference is gone.
         if (sharcEnabled() && sharcReady(worldPush)
                 && bounce >= int(worldPush.sharcParams2.x)
                 && path.scatteredRough
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0
                 && !path.restirPending
-                && payload.hitT > worldPush.sharcParams.x * SHARC_CELL_DIAGONAL) {
+                && (path.scatteredTwice || payload.hitT > worldPush.sharcParams.x * SHARC_NEAR)) {
             gv_sharcDbg |= SHARC_DBG_QUERIED;
             float3 sharcCached;
-            float sharcSamples;
-            if (sharcQuery(worldPush, hitPos, n, sharcCached, sharcSamples)) {
+            float sharcVisits;
+            if (sharcQuery(worldPush, hitPos, n, sharcCached, sharcVisits)) {
                 // Entries leave out the emission of listed emitters: RIS at the previous vertex already
                 // sampled it for almost every ray that gets here. Add it back for the rest.
                 if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
                     sharcCached += payloadEmittedLight();
                 }
-                sharcDebugHit(sharcSamples);
+                sharcDebugHit(sharcVisits);
                 light.add(throughput * sharcCached * worldPush.sharcParams.y, path.lobe);
-                // Feed the cached tail back one hop so upstream voxels learn multi-bounce GI
-                // (NVIDIA's cache resampling), then stop tracing this path.
-                sharcPropagateToPath(worldPush, sharcState, hitPos, sharcCached, throughput);
+                // The surfaces before learn it too. This is how light spreads over any number of bounces.
+                if (path.updatesSharc) {
+                    sharcBringBack(worldPush, sharcState, sharcCached, throughput);
+                }
                 break;
             }
         }
@@ -804,11 +798,6 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             // Emission has no lobe; REBLUR convention is to carry it in the diffuse signal (a
             // specular bucket would mislead the hit-distance-driven specular filter).
             light.add(throughput * emissive, path.lobe);
-            // A listed emitter's own emission belongs to the arriving ray, not to the cache entry (see the
-            // update block below, which picks it up again from the payload).
-            if (!gateEmitter) {
-                ownLight += emissive;
-            }
         }
 
         // NEE: direct light from the dominant celestial body (sun by day, moon by night) — Lambert
@@ -853,9 +842,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                     // through them toward the light source). cosT = dot(lightDir, rd): rd tracks the ray toward
                     // the sun when the sun is behind the slab, giving cosT ≈ 1 → forward-scatter peak.
                     // Back-face transmission is a diffuse-scattering event.
-                    float3 sssTerm = diffAlb * activeSss * SSS_STRENGTH * hg(dot(lightDir, rd), SSS_G) * arriving;
-                    light.add(throughput * sssTerm, path.lobe);
-                    ownLight += sssTerm;
+                    float3 shining = diffAlb * activeSss * SSS_STRENGTH * arriving;
+                    light.add(throughput * shining * hg(dot(lightDir, rd), SSS_G), path.lobe);
+                    reflected += shining * SSS_MEAN;
                 } else {
                     // Lambertian diffuse (f = albedo/PI) and Cook–Torrance specular kept as separate
                     // terms: an unclassified primary hit hands each to its own lobe's sum.
@@ -869,7 +858,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                     float3 F = fresnelSchlick(vdh, F0);
                     float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
                     light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);
-                    ownLight += (brdfDiff + brdfSpec) * arriving;
+                    reflected += (isMetal ? brdfDiff + brdfSpec : brdfDiff) * arriving;
                 }
             }
         }
@@ -882,7 +871,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // sunlight above. Night vision's fill light rides the same term, on surfaces a camera or mirror ray
         // reached only (see nightVisionIrradiance).
         float3 specialIrr = handLightIrradiance(p, hitPos, n, false) + lightningIrradiance(p, hitPos, n, false);
-        ownLight += diffAlb * INV_PI * specialIrr;
+        reflected += diffAlb * INV_PI * specialIrr;
         if (path.showCelestial && worldPush.nightVision.w > 0.0) {
             specialIrr += nightVisionIrradiance(p, n, seed); // no light of this surface, so a cache entry leaves it out
         }
@@ -915,7 +904,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 }
                 float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;
                 LampShot shot = aimLamp(r, hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss,
-                        spread, path.lobe == LOBE_OPEN && nrdEnabled());
+                        spread, path.updatesSharc || (path.lobe == LOBE_OPEN && nrdEnabled()));
                 // Fog in-scatter from the very light the reservoir is about to shade the surface with —
                 // same sample, same estimator scale, no second light selection anywhere, which is
                 // the whole trick that keeps cost flat at five hundred torches. The term fires its
@@ -939,25 +928,14 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 float3 lamp = traceLamp(shot, hitPos, n) * estimatorScale;
                 float3 lampSpecular = lamp * shot.specularShare();
                 light.add(throughput * (lamp - lampSpecular), throughput * lampSpecular, path.lobe);
-                ownLight += lamp;
+                reflected += isMetal ? lamp : lamp - lampSpecular;
             }
         }
 
-        // ---- Experimental SHaRC: cache update (NVIDIA's Update pass, inlined into the render trace).
+        // ---- SHaRC: tell the cache of this surface's light (see sharc.slang).
         //
-        // Cache keys are ABSOLUTE WORLD coordinates: hitPos is terrain-rebased, and sharc.slang adds
-        // the terrain origin from sharcGridOrigin.xyz before hashing. (The original integration
-        // hashed hitPos - camOffset, which is CAMERA-relative — see gv_hitCamRel in guides.slang —
-        // so every camera move, sub-pixel TAA jitter included, smeared entries into different cells
-        // and the cache could never converge.)
-        //
-        // EVERY shaded diffuse-capable vertex of an update path warms the cache — not just the
-        // early bounces. The old write-side restriction to bounce < startBounce left the cells that
-        // queries actually look up (deep, non-camera-visible surfaces) permanently cold, which is
-        // why the debug view showed a wall of red. The written value is the vertex's own outgoing
-        // radiance (ownLight: emission + NEE/RIS + hand light + SSS). That light is also back-propagated into
-        // the previous vertices' entries, so each entry converges toward the full outgoing radiance
-        // of its surface — the direct-plus-indirect quantity the query above replaces a vertex with.
+        // Every surface with a diffuse side that an updating path shades counts a visit, not just the first few:
+        // the queries look up those that no camera ray reaches.
         //
         // Terms that depend on how this path arrived stay out, or an entry would hold them whenever the
         // camera happened to look at the surface: the fog between the previous vertex and here, night
@@ -965,18 +943,30 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         // vertex has already sampled. The earlier vertices do get that emission: it was only added at all
         // when no RIS had covered it.
         //
-        // What polished metal shows the eye is a mirror image, another one from every angle, and no light to store:
-        // the glint of the sun on a gold block would light the room. Scattered paths take it for a dull one.
-        bool mirrorImage = exactSpecular || (metal > 0.5 && !path.scatteredRough);
-        if (path.updatesSharc && !mirrorImage) {
+        // Nor may the entry hold a gloss as this path sees it. Down a tunnel toward a lamp, floor and walls shine at the
+        // camera ten times brighter than to any other side, and as light for all sides that lit up the whole tunnel. The
+        // gloss counts as a little more albedo instead, the mean over all sides. What polished metal shows the eye is a
+        // mirror image and nothing else, so it does not count at all. Scattered paths take metal for dull, and come
+        // to it from everywhere, which makes the mean by itself.
+        bool glossInAlbedo = false;
+        if (path.updatesSharc && !(exactSpecular || (isMetal && !path.scatteredRough))) {
+            float3 matt = max(diffAlb, 0.001);
+            float3 gloss = isMetal ? float3(0.0, 0.0, 0.0)
+                                   : meanSpecularAlbedo(F0, max(rough, SCATTERED_MIN_ALPHA));
+            float3 gain = (matt + gloss) / matt;
+            float3 ownLight = reflected * gain;
+            if (shines && !gateEmitter) {
+                ownLight += payloadEmittedLight();
+            }
             float3 outgoing = ownLight;
-            if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
+            if (shines && gateEmitter && !path.emittersSampled) {
                 outgoing += payloadEmittedLight();
             }
-            sharcPropagateToPath(worldPush, sharcState, hitPos, outgoing, throughput);
-            uint sharcIndex = SHARC_INVALID_INDEX;
-            if (sharcMeasures(throughput) && sharcWrite(worldPush, hitPos, n, ownLight, sharcIndex)) {
-                sharcRegisterPathVertex(worldPush, sharcState, sharcIndex, hitPos, throughput);
+            sharcBringBack(worldPush, sharcState, outgoing, throughput);
+            // The path ends at its last bounce: a visit there would say that nothing lies beyond.
+            if (bounce < bounceCap()) {
+                glossInAlbedo = sharcVisit(worldPush, sharcState, hitPos, n, ownLight, throughput / gain, pcg(seed))
+                        && !isMetal;
             }
         }
 
@@ -994,6 +984,9 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
         blueNoiseOn = blueNoiseEnabled();
         blueNoise = blueNoiseTexel(pix, blueNoiseSalt);
         if (rndf(seed) < ps) {
+            if (glossInAlbedo) {
+                sharcForgetLast(sharcState); // the entry has the light of this lobe already
+            }
             float3 l;
             if (exactSpecular) {
                 // Authored zero is a delta distribution, not a narrow finite GGX lobe. This avoids the
@@ -1026,6 +1019,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
                 path.sunSampled = true;
             }
             if (rough > MIRROR_MEDIA_MAX_ALPHA) {
+                path.scatteredTwice = path.scatteredRough;
                 path.scatteredRough = true; // a lobe this wide blurs the sky's detail away (see fullMedia)
             }
             // First-bounce decomposition: the lobe chosen at the unclassified primary hit decides the
@@ -1044,6 +1038,7 @@ void tracePath(uint recordIndex, uint sampleIndex, inout PixelLight light) {
             path.showCelestial = false;
             path.sunSampled = true;
             path.emittersSampled = true;
+            path.scatteredTwice = path.scatteredRough;
             path.scatteredRough = true;
             if (path.lobe == LOBE_OPEN) {
                 path.lobe = LOBE_DIFFUSE;
@@ -1136,7 +1131,7 @@ void main() {
     if (debugViewId(pc.debugViewPacked) == SHARC_DEBUG_VIEW_ID) {
         float3 sharcDbg;
         if ((gv_sharcDbg & SHARC_DBG_HIT) != 0u) {
-            float warm = clamp(float(gv_sharcDbg & SHARC_DBG_COUNT_MASK) / 8.0, 0.0, 1.0);
+            float warm = clamp(float(gv_sharcDbg & SHARC_DBG_COUNT_MASK) / 64.0, 0.0, 1.0);
             sharcDbg = lerp(float3(0.05, 0.30, 0.05), float3(0.10, 1.00, 0.10), warm);
         } else if ((gv_sharcDbg & SHARC_DBG_QUERIED) != 0u) {
             sharcDbg = float3(0.55, 0.04, 0.04);
