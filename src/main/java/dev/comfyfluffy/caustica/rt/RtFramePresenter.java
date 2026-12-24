@@ -263,7 +263,9 @@ public final class RtFramePresenter {
                     present.swapchainCount(1);
                     present.pSwapchains(stack.longs(swapchain));
                     present.pImageIndices(stack.ints(pendingImageIndex[i]));
-                    KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
+                    synchronized (RtContext.queueLock(presentQueue)) {
+                        KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
+                    }
                     presentedThisFrame++;
                 }
             } catch (Throwable t) {

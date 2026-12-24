@@ -6,6 +6,11 @@
 
 - **Powder snow and barriers in Voxy's terrain.** Distant powder snow was a pit in the mountain side, and invisible barrier
   blocks were walls.
+- **Switching ray tracing off shows the world.** Vanilla drew the sky and nothing else until F3+A was pressed, also when ray
+  tracing had stopped because of an error. And once F3+A had brought ray tracing back after an error, vanilla went on
+  drawing the world under it, which cost a lot of speed.
+- **Graphics cards with a single queue.** Minecraft and Caustica could hand it work at the same moment, which can crash the
+  driver.
 
 ## 0.5.0 — 2026-12-24
 

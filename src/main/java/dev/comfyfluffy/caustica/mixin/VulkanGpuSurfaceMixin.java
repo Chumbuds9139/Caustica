@@ -9,6 +9,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuSurface;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtComposite;
+import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtHdr;
@@ -346,12 +347,19 @@ public abstract class VulkanGpuSurfaceMixin {
 	}
 
 	@Unique
+	private static int caustica$presentInTurn(VkQueue queue, VkPresentInfoKHR presentInfo) {
+		synchronized (RtContext.queueLock(queue)) {
+			return KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+		}
+	}
+
+	@Unique
 	private int caustica$presentFrame(VkQueue queue, VkPresentInfoKHR presentInfo) {
 		boolean evenly = RtFramePresenter.INSTANCE.presentsEvenly();
 		boolean reflexActive = RtReflex.enabled() && this.swapchain == RtReflex.INSTANCE.appliedSwapchain();
 		if (!reflexActive) {
 			return evenly ? RtFramePresenter.INSTANCE.presentEvenly(this.device, this.swapchain, presentInfo, 0L)
-					: KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+					: caustica$presentInTurn(queue, presentInfo);
 		}
 		VkDevice vkDevice = this.device.vkDevice();
 		long presentId = RtReflex.INSTANCE.advancePresentId();
@@ -366,10 +374,10 @@ public abstract class VulkanGpuSurfaceMixin {
 						.swapchainCount(1)
 						.pPresentIds(stack.longs(presentId));
 				presentInfo.pNext(vkPresentId.address());
-				result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+				result = caustica$presentInTurn(queue, presentInfo);
 			}
 		} else {
-			result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+			result = caustica$presentInTurn(queue, presentInfo);
 		}
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END, presentId);
 		return result;

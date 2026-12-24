@@ -37,6 +37,7 @@
 		"VulkanCommandEncoderMixin",
 		"VulkanGpuSurfaceMixin",
 		"VulkanInstanceMixin",
+		"VulkanQueueMixin",
 		"VulkanQueueSubmissionMixin",
 		"VulkanUtilsMixin"
 	],

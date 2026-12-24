@@ -187,7 +187,11 @@ public final class RtPresentThread {
         hurry = false;
         // What follows is a present on another queue or the end of this swapchain and its semaphores: these presents
         // must have happened by then, not only have been asked for.
-        exclusively(() -> VK10.vkQueueWaitIdle(queue));
+        exclusively(() -> {
+            synchronized (RtContext.queueLock(queue)) {
+                VK10.vkQueueWaitIdle(queue);
+            }
+        });
         queueUsed = false;
         pacing.reset();
         shownRendered = 0L;
@@ -395,7 +399,11 @@ public final class RtPresentThread {
             if (frame.presentId != 0L) {
                 RtReflex.INSTANCE.marker(frame.device, frame.swapchain, RtReflex.MARKER_OUT_OF_BAND_PRESENT_START, frame.presentId);
             }
-            exclusively(() -> note(KHRSwapchain.vkQueuePresentKHR(frame.queue, info)));
+            exclusively(() -> {
+                synchronized (RtContext.queueLock(frame.queue)) {
+                    note(KHRSwapchain.vkQueuePresentKHR(frame.queue, info));
+                }
+            });
             if (frame.presentId != 0L) {
                 RtReflex.INSTANCE.marker(frame.device, frame.swapchain, RtReflex.MARKER_OUT_OF_BAND_PRESENT_END, frame.presentId);
             }
