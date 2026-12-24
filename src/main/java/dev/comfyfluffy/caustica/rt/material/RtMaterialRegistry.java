@@ -10,6 +10,8 @@ import dev.comfyfluffy.caustica.rt.gen.MaterialHeaderData.Float4;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DiodeBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -58,6 +60,7 @@ public final class RtMaterialRegistry {
     private static final int EMISSION_STRENGTH_MASK = 65535;
     private static final float MAX_EMISSION_STRENGTH = 32.0f;
     private static final int MAX_LOD_SHIFT = 24;
+    private static final Identifier LIT_REDSTONE_TORCH = Identifier.withDefaultNamespace("block/redstone_torch");
 
     private static final int MODEL_VARIANTS = 2; // ordinary opaque/cutout and transparent dielectric
     private static final int EMISSION_VARIANTS = 2; // state-gated emission disabled/enabled
@@ -702,21 +705,35 @@ public final class RtMaterialRegistry {
         }
 
         /**
+         * Light level of a block where it shows this sprite. Repeaters and comparators give no light in vanilla, but
+         * the torches on them are redstone torches: lit ones glow like the one that stands on its own.
+         */
+        static int light(TextureAtlasSprite sprite, BlockState state) {
+            if (state == null) {
+                return 0;
+            }
+            int level = state.getLightEmission();
+            return level == 0 && state.getBlock() instanceof DiodeBlock && sprite != null
+                    && LIT_REDSTONE_TORCH.equals(sprite.contents().name())
+                    ? Blocks.REDSTONE_TORCH.defaultBlockState().getLightEmission() : level;
+        }
+
+        /**
          * Light level (0..1) of a block's face that has this material: full when the model itself says that the face
          * glows, otherwise the block's, and none where the texture is not what glows of the block (the logs of a
          * campfire, see RtEmissionSemantics). That zero matters: the closest-hit takes a light level on a material
          * without emission for an entity's, and would let the whole face glow.
          */
-        public float faceLight(int materialId, BlockState state, boolean emissiveFace) {
+        public float faceLight(int materialId, TextureAtlasSprite sprite, BlockState state, boolean emissiveFace) {
             if (emissiveFace) return 1.0f;
             boolean dark = materialId < descriptions.size() // later ids are entity textures, which have no such parts
                     && material(materialId).emissionSource() == RtMaterialDesc.EmissionSource.NONE;
-            return state == null || dark ? 0.0f : state.getLightEmission() / 15.0f;
+            return dark ? 0.0f : light(sprite, state) / 15.0f;
         }
 
         public int resolve(TextureAtlasSprite sprite, BlockState state, boolean glass) {
             RtMaterials.Profile profile = RtMaterials.profile(state);
-            boolean emitting = state != null && state.getLightEmission() > 0;
+            boolean emitting = light(sprite, state) > 0;
             int variant = index(profile, glass, emitting);
             // Only block-conditional rules remain here; sprite-wide overrides were compiled into `ids`.
             for (CompiledOverride override : overrides) {

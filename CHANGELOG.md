@@ -43,6 +43,11 @@
   handles of old ones. The display, exposure and depth of field stages had the same flaw.
 - **Block outlines and name tags do not vanish for the rest of the session** after many different characters were
   shown in name tags (Chinese names, for example) or resource packs were reloaded several times.
+- **Ray tracing comes back after a resource pack that fails to load.** Minecraft then loads again without the packs,
+  and the picture stayed vanilla's until the next reload.
+- **The lit torches on repeaters and comparators glow**, like a redstone torch. They were black with a red rim.
+- **The bits of a broken block look like the block again.** They were drawn as drops of rain, clear and colourless,
+  because the name of their class, TerrainParticle, contains "RainParticle".
 - **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
   powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.

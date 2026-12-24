@@ -298,7 +298,7 @@ final class VoxyPalette {
         if (sprite == null) return 0;
         boolean cutout = glass || quad != null && quad.materialInfo().layer() != ChunkSectionLayer.SOLID;
         int materialId = materials.resolve(sprite, state, glass);
-        float light = materials.faceLight(materialId, state, quad != null && quad.materialInfo().lightEmission() > 0);
+        float light = materials.faceLight(materialId, sprite, state, quad != null && quad.materialInfo().lightEmission() > 0);
         int flags = glass ? RtDistantHorizonsTerrain.LOOK_GLASS : cutout ? RtDistantHorizonsTerrain.LOOK_CUTOUT : 0;
         return intern(new LodLooks.Look(materialId, sprite.getU0(), sprite.getV0(), sprite.getU1() - sprite.getU0(),
                 sprite.getV1() - sprite.getV0(), cutout ? light + 2.0f : light, flags, false));

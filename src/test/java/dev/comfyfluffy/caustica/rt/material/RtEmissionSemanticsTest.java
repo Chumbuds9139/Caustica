@@ -4,6 +4,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Constructor;
@@ -34,11 +35,13 @@ final class RtEmissionSemanticsTest {
                 new int[0], 0, 0, List.of(desc(RtMaterialDesc.EmissionSource.NONE),
                         desc(RtMaterialDesc.EmissionSource.HEURISTIC_MASK)), Arrays.asList(null, null), List.of());
         BlockState torch = Blocks.TORCH.defaultBlockState();
-        assertEquals(0.0f, materials.faceLight(0, torch, false), 0.0f);
-        assertEquals(14.0f / 15.0f, materials.faceLight(1, torch, false), 0.0f);
-        assertEquals(14.0f / 15.0f, materials.faceLight(2, torch, false), 0.0f, "not in the snapshot: an entity's");
-        assertEquals(0.0f, materials.faceLight(1, null, false), 0.0f);
-        assertEquals(1.0f, materials.faceLight(0, null, true), 0.0f, "the model says it glows");
+        assertEquals(0.0f, materials.faceLight(0, null, torch, false), 0.0f);
+        assertEquals(14.0f / 15.0f, materials.faceLight(1, null, torch, false), 0.0f);
+        assertEquals(14.0f / 15.0f, materials.faceLight(2, null, torch, false), 0.0f, "not in the snapshot: an entity's");
+        assertEquals(0.0f, materials.faceLight(1, null, null, false), 0.0f);
+        BlockState repeater = Blocks.REPEATER.defaultBlockState().setValue(BlockStateProperties.POWERED, true);
+        assertEquals(0.0f, materials.faceLight(1, null, repeater, false), 0.0f, "only its torches do");
+        assertEquals(1.0f, materials.faceLight(0, null, null, true), 0.0f, "the model says it glows");
     }
 
     private static RtMaterialDesc desc(RtMaterialDesc.EmissionSource source) {

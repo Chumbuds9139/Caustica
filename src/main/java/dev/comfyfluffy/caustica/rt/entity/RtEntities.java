@@ -1417,14 +1417,26 @@ public final class RtEntities {
      * The regular particle path is retained for every unrelated effect (fire, crits, spell particles, etc.).
      */
     private static boolean isRainImpactParticle(Particle particle) {
-        for (Class<?> type = particle.getClass(); type != null && type != Particle.class; type = type.getSuperclass()) {
-            String name = type.getSimpleName().toLowerCase(java.util.Locale.ROOT);
-            if (name.contains("rainparticle") || name.contains("rainsplash")
-                    || name.equals("splashparticle") || name.contains("waterdropparticle")) {
-                return true;
+        return RAIN_IMPACTS.get(particle.getClass());
+    }
+
+    private static final ClassValue<Boolean> RAIN_IMPACTS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> particle) {
+            for (Class<?> type = particle; type != null && type != Particle.class; type = type.getSuperclass()) {
+                if (namesRainImpact(type.getSimpleName())) {
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
+    };
+
+    /** From the start of the name: the bits of a broken block are a TerRAINPARTICLE as well. */
+    static boolean namesRainImpact(String className) {
+        String name = className.toLowerCase(java.util.Locale.ROOT);
+        return name.startsWith("rainparticle") || name.startsWith("rainsplash") || name.startsWith("raindrop")
+                || name.equals("splashparticle") || name.startsWith("waterdropparticle");
     }
 
     /** Average (rebase-space) position of a captured particle's verts — approximates the particle center. */

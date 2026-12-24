@@ -22,6 +22,7 @@ import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float3;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float4;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Int4;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.GameRenderer;
@@ -668,6 +669,7 @@ public final class RtComposite {
     // atlas. Resuming as soon as the atlas handle changes could bind textures that the same reload is
     // about to destroy, so ray tracing stays suspended until the whole reload has finished.
     private volatile java.util.concurrent.CompletableFuture<?> resourceReload;
+    private boolean reloadOver;
     // The block-atlas view handle currently bound into the world pipeline (set by bindWorldTextures).
     private long boundBlockAlbedoAtlasHandle;
     private int bindlessTextureCapacity;
@@ -1131,11 +1133,16 @@ public final class RtComposite {
         if (resourceReloadInFlight()) {
             return true;
         }
-        if (reloadRebindRequested) {
-            long atlas = blockAlbedoAtlasView();
-            return atlas == 0L || atlas == boundBlockAlbedoAtlasHandle;
-        }
-        return false;
+        return reloadRebindRequested && !reloadedAtlasReady();
+    }
+
+    /**
+     * Whether the block atlas is the one the reload has made. Its handle alone does not tell: the driver may give
+     * the new atlas the handle of the old one. It only serves where the end of the reload is not known.
+     */
+    private boolean reloadedAtlasReady() {
+        long atlas = blockAlbedoAtlasView();
+        return atlas != 0L && (reloadOver || atlas != boundBlockAlbedoAtlasHandle);
     }
 
     /** Called with the future of the reload announced by {@link #onResourceReloadStart()}. */
@@ -1143,16 +1150,21 @@ public final class RtComposite {
         resourceReload = reload;
     }
 
-    /** Whether Minecraft is still replacing resources; completion, successful or not, ends the wait. */
+    /**
+     * Whether Minecraft is still replacing resources. The future is completed by a reload that worked only: one that
+     * fails is followed by another without the packs, which has a future of its own, so what tells is that the
+     * loading screen is gone.
+     */
     private boolean resourceReloadInFlight() {
         java.util.concurrent.CompletableFuture<?> reload = resourceReload;
         if (reload == null) {
             return false;
         }
-        if (!reload.isDone()) {
+        if (!reload.isDone() && Minecraft.getInstance().gui.overlay() instanceof LoadingOverlay) {
             return true;
         }
         resourceReload = null;
+        reloadOver = true;
         return false;
     }
 
@@ -1299,11 +1311,8 @@ public final class RtComposite {
             if (resourceReloadInFlight()) {
                 return false;
             }
-            if (reloadRebindRequested) {
-                long atlas = blockAlbedoAtlasView();
-                if (atlas == 0L || atlas == boundBlockAlbedoAtlasHandle) {
-                    return false;
-                }
+            if (reloadRebindRequested && !reloadedAtlasReady()) {
+                return false;
             }
             syncSharcResources(ctx);
             ensureOutput(ctx, width, height);
@@ -1524,6 +1533,7 @@ public final class RtComposite {
      */
     public void onResourceReloadStart() {
         reloadRebindRequested = true;
+        reloadOver = false;
         materialBindingsReady = false;
         setCelestialUvAtlas(0L);
         RtEntities.INSTANCE.onResourceReload();
