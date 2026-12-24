@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-24
 
 ### New
 
@@ -16,7 +16,6 @@
 - **Glass that touches is one window.** Blocks and panes of the same glass share one frame around the outside, and what is
   inside is clear: no lines between the blocks, and none of the dots that the texture has. No resource pack is needed. New
   option: Glass Frames (Connected, Hidden or Vanilla), under Effects.
-
 - **Voxy's terrain looks like the terrain nearby.** It was a landscape of plain colours, and its water was solid and dull, so
   one could see where the loaded chunks end. Distant blocks now have their real textures, materials and biome colours, and
   distant water is water: with waves and reflections, and one can see the bottom.
