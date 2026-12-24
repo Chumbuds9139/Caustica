@@ -558,7 +558,6 @@ public final class RtTerrain {
         // Re-extract edited sections. Drain under a short lock so concurrent block updates are not lost.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.dirtyDrain")) {
             drainDirty();
-            changesPending = false;
             for (LongIterator it = replacedColumnDrain.iterator(); it.hasNext(); ) {
                 long column = it.nextLong();
                 handleReplacedColumn(chunkSource, columnX(column), columnZ(column), loY, hiY);
@@ -1125,7 +1124,7 @@ public final class RtTerrain {
             replacedColumnDrain.addAll(replacedColumns);
             dirtyEvents.clear();
             replacedColumns.clear();
-            dirtyPending = false;
+            dirtyPending = changesPending = false;
         }
     }
 
@@ -2014,7 +2013,7 @@ public final class RtTerrain {
         synchronized (dirtyLock) {
             dirtyEvents.clear(); // pending edits refer to the old world — drop them
             replacedColumns.clear();
-            dirtyPending = false;
+            dirtyPending = changesPending = false;
         }
         dirtyEventDrain.clear();
         desired.clear();
@@ -2103,7 +2102,7 @@ public final class RtTerrain {
         synchronized (dirtyLock) {
             dirtyEvents.clear();
             replacedColumns.clear();
-            dirtyPending = false;
+            dirtyPending = changesPending = false;
         }
         dirtyEventDrain.clear();
         desired.clear();
