@@ -13,6 +13,7 @@ import net.minecraft.client.particle.ParticleGroup;
 import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.QuadParticleGroup;
 import net.minecraft.client.particle.SingleQuadParticle;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -24,7 +25,9 @@ import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.TickRateManager;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -841,11 +844,18 @@ public final class RtEntities {
         glowCamOffsetZ = (float) (cameraState.pos.z - rbz);
         resetPoseStack(entityPoseStack);
         int capturedThisFrame = 0;
+        TickRateManager tickRate = level.tickRateManager();
+        // While /tick freeze holds the world, players and what they ride go on moving.
+        float movingPartial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
         for (Entity entity : entitiesNearestFirst(level)) {
             if (build.full() || capturedThisFrame >= maxOrdinaryEntities()) {
                 break;
             }
-            boolean firstPersonSelf = entity == cameraEntity && firstPerson;
+            if (entity instanceof LocalPlayer && entity != cameraEntity) {
+                continue; // a spectator who looks through another's eyes is there too, and not to be seen
+            }
+            boolean firstPersonSelf = entity == cameraEntity && firstPerson
+                    && !(entity instanceof LivingEntity living && living.isSleeping()); // lying in bed you see yourself
             // Invisible entities go through their renderer like any other: vanilla hides only what the
             // invisibility hides (the frame of an invisible item frame, an armour stand's or mob's body)
             // and still draws the framed item, worn armour, held items and name tags (server holograms
@@ -880,8 +890,9 @@ public final class RtEntities {
             try {
                 EntityRenderState state;
                 long extractStart = RtFrameStats.FRAME.startStage();
+                float entityPartial = tickRate.isEntityFrozen(entity) ? partial : movingPartial;
                 try {
-                    state = dispatcher.extractEntity(entity, partial);
+                    state = dispatcher.extractEntity(entity, entityPartial);
                 } finally {
                     RtFrameStats.FRAME.endStage("entity.capture.extract", extractStart);
                 }
@@ -902,7 +913,7 @@ public final class RtEntities {
                     captureNameTag(level, state, ix, iy, iz, rbx, rby, rbz);
                 }
                 collector.begin(capture, true);
-                collector.glow().entity(entity, dispatcher.getRenderer(entity), state.lightCoords, level, partial);
+                collector.glow().entity(entity, dispatcher.getRenderer(entity), state.lightCoords, level, entityPartial);
                 resetPoseStack(entityPoseStack);
                 // Capture around the entity anchor. Per-frame placement moves into the TLAS instance,
                 // so ordinary world translation no longer changes the mesh or its float precision.
@@ -912,7 +923,8 @@ public final class RtEntities {
                     // The dispatcher only submits the flame overlay when its render-state gate fires;
                     // if it didn't for this capture, emit the flame ourselves so burning entities
                     // always get their fire layer (no double geometry when the gate did fire).
-                    if (entity.isOnFire() && !collector.flameSubmittedThisEntity()) {
+                    // Not every burning one shows it: a falling block and a spectator do not.
+                    if (entity.displayFireAnimation() && !collector.flameSubmittedThisEntity()) {
                         // Rebase to identity first: the dispatcher may leave the pose translated;
                         // the flame must land in the same entity-local space as the body capture.
                         resetPoseStack(entityPoseStack);
