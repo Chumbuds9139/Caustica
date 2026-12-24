@@ -1039,15 +1039,10 @@ public final class RtEntities {
     }
 
     /**
-     * Gather one entity's name tag (world position + text) into {@link #nameTagBatches}, unless a block is
-     * in the way. {@code state.nameTagAttachment} is only non-null when {@code state.nameTag} is (both set
-     * together in {@code EntityRenderer.extractNameTags}). Positions are world-space (unrebased) until the
-     * very end, matching {@code level.clip}'s coordinate space; the rebase subtraction happens last.
-     *
-     * <p>Vanilla draws a translucent "ghost" copy of the tag through walls (see {@code
-     * SubmitNodeCollection.submitNameTag}'s {@code seeThroughNameTags} phase) instead of hiding it — v1
-     * here just hides occluded tags, a simplification to avoid a second draw/blend mode; revisit if that
-     * turns out to look wrong in practice.
+     * Gather one entity's name tag (world position + text) into {@link #nameTagBatches}: bright in the open, pale
+     * behind a block or while sneaking, and not at all for both, as in vanilla. Positions are world-space
+     * (unrebased) until the very end, matching {@code level.clip}'s coordinate space; the rebase subtraction
+     * happens last.
      */
     private void captureNameTag(ClientLevel level, EntityRenderState state, float ix, float iy, float iz,
                                  int rbx, int rby, int rbz) {

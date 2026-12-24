@@ -58,6 +58,8 @@
 - **The outline of glowing things has their shape.** Dropped items, display entities and falling blocks had none at all,
   nor had mobs that are invisible besides. A sword in the hand, armour and the like stood in a plain box, and flames
   were framed with the mob that burned.
+- **The outline of a glowing mob no longer stays on the screen** after ray tracing is switched on while one is in
+  view.
 - **The accessibility option for a high-contrast block outline works** while ray tracing.
 - **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and

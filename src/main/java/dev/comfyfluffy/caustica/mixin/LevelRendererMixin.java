@@ -52,6 +52,10 @@ public abstract class LevelRendererMixin {
 	@Final
 	private SimpleGizmoCollector renderThreadGizmos;
 
+	/** Whether the outlines of glowing entities, which are drawn apart, go on top of the picture. */
+	@Shadow
+	private boolean currentFrameRendersEntityOutline;
+
 	/** One-time requests of frames that were skipped, for the first frame that isn't. */
 	@Unique
 	private boolean caustica$owesSkyReset;
@@ -89,6 +93,8 @@ public abstract class LevelRendererMixin {
 		}
 
 		VanillaRenderController.INSTANCE.markWorldSkipped();
+		// Said by the method that is skipped. The outlines of the last frame it drew would stay on the screen.
+		this.currentFrameRendersEntityOutline = false;
 		this.caustica$passOnWhatIsToldOnce();
 		// DH services its upload queue from a hook inside the frame graph being cancelled here.
 		DistantHorizonsCompat.pumpRenderThreadTasks();
