@@ -193,6 +193,10 @@ public final class RtTerrain {
     // render-distance change, F3+A). Consumed in tick(), where the RT context is available.
     private volatile boolean fullClearRequested;
     private volatile boolean dirtyPending;
+    /** Changed blocks are among what is pending, not only replaced chunks. */
+    private volatile boolean changesPending;
+    /** Ray tracing is on: what changes in the world is of interest. */
+    private volatile boolean following;
     private boolean noWorldClearApplied;
     // Rebase origin (player block at the last TLAS rebuild) for the instance transforms + ray camOffset.
     public int blockX;
@@ -240,6 +244,27 @@ public final class RtTerrain {
         int scz = SectionPos.blockToSectionCoord(blockPos.getZ());
         long key = sectionKey(scx, scy, scz);
         return INSTANCE.ready && ((INSTANCE.resident.containsKey(key) && INSTANCE.published.contains(key)) || INSTANCE.empty.contains(key));
+    }
+
+    /**
+     * Whether what is shown at {@code blockPos} is older than the newest change there: its section is still to be
+     * built, being built, or waiting to be shown together with others.
+     */
+    public static boolean isBehind(BlockPos blockPos) {
+        long key = sectionKey(SectionPos.blockToSectionCoord(blockPos.getX()),
+                SectionPos.blockToSectionCoord(blockPos.getY()), SectionPos.blockToSectionCoord(blockPos.getZ()));
+        return INSTANCE.ready && INSTANCE.desired.contains(key) && (INSTANCE.dirtyPending
+                || INSTANCE.isQueuedAnywhere(key) || INSTANCE.inFlight.isUnderWay(key)
+                || heldBack(INSTANCE.dirtyGroups.values(), key) || heldBack(INSTANCE.brokenGroups, key));
+    }
+
+    private static boolean heldBack(Iterable<DirtyGroup> groups, long key) {
+        for (DirtyGroup group : groups) {
+            if (group.keys.contains(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -343,6 +368,7 @@ public final class RtTerrain {
 
     /** Per-tick residency update: window sync + dirty drain (plus the streaming fallback, see {@link #frame}). */
     public static void update(RtContext ctx) {
+        INSTANCE.following = true;
         INSTANCE.tick(ctx);
     }
 
@@ -355,6 +381,7 @@ public final class RtTerrain {
     }
 
     public static void shutdown(RtContext ctx) {
+        INSTANCE.following = false;
         RtDistantHorizonsTerrain.INSTANCE.shutdown(ctx);
         INSTANCE.clear(ctx, true);
     }
@@ -396,6 +423,9 @@ public final class RtTerrain {
     }
 
     private void buildAgain(LongArrayList keys) {
+        if (!following) {
+            return; // there is no terrain to change, and nobody would ever empty the list
+        }
         synchronized (dirtyLock) {
             long groupId = ++dirtyGroupSeq;
             if (groupId == NO_DIRTY_GROUP) {
@@ -403,6 +433,7 @@ public final class RtTerrain {
             }
             dirtyEvents.add(new DirtyEvent(groupId, keys));
             dirtyPending = true;
+            changesPending = true;
         }
     }
 
@@ -459,6 +490,9 @@ public final class RtTerrain {
      */
     public static void markChunkReplaced(int chunkX, int chunkZ) {
         RtTerrain terrain = INSTANCE;
+        if (!terrain.following) {
+            return;
+        }
         synchronized (terrain.dirtyLock) {
             terrain.replacedColumns.add(columnKey(chunkX, chunkZ));
             terrain.dirtyPending = true;
@@ -524,6 +558,7 @@ public final class RtTerrain {
         // Re-extract edited sections. Drain under a short lock so concurrent block updates are not lost.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.dirtyDrain")) {
             drainDirty();
+            changesPending = false;
             for (LongIterator it = replacedColumnDrain.iterator(); it.hasNext(); ) {
                 long column = it.nextLong();
                 handleReplacedColumn(chunkSource, columnX(column), columnZ(column), loY, hiY);
@@ -548,6 +583,7 @@ public final class RtTerrain {
             return;
         }
         lastFrameStreamNanos = System.nanoTime();
+        takeChanges();
         stream(ctx);
     }
 
@@ -1054,6 +1090,28 @@ public final class RtTerrain {
                 }
             }
         }
+    }
+
+    /**
+     * What the player does takes place in the same tick that has already looked for changes, so waiting for the next
+     * one made every block appear and vanish 50 ms later than it could. Chunks that were replaced wait for the tick,
+     * which first finds out what is loaded.
+     */
+    private void takeChanges() {
+        if (!changesPending || fullClearRequested || !windowValid) {
+            return;
+        }
+        dirtyEventDrain.clear();
+        synchronized (dirtyLock) {
+            dirtyEventDrain.addAll(dirtyEvents);
+            dirtyEvents.clear();
+            changesPending = false;
+            dirtyPending = !replacedColumns.isEmpty();
+        }
+        for (DirtyEvent event : dirtyEventDrain) {
+            handleDirtyEvent(event);
+        }
+        dirtyEventDrain.clear();
     }
 
     private void drainDirty() {

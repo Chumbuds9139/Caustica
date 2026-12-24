@@ -63,9 +63,8 @@ public final class VanillaRenderController {
 	}
 
 	/**
-	 * Vanilla takes over for good. While ray tracing ran, it collected in every frame which chunks came and which
-	 * sections changed, but the renderer that needs to know was skipped: it would draw the sky and nothing else.
-	 * So it builds everything anew.
+	 * Vanilla takes over for good. While ray tracing ran, it collected in every frame which sections had changed, but
+	 * the renderer that would have built them was skipped: they would stay as they were. So it builds everything anew.
 	 */
 	private void bringVanillaUpToDate() {
 		Minecraft minecraft = Minecraft.getInstance();

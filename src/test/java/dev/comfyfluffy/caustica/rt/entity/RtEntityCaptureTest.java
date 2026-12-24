@@ -57,6 +57,42 @@ final class RtEntityCaptureTest {
         assertTint(capture, 0, 0.502f, 0.502f, 0.502f);
     }
 
+    /** The beam of an end crystal is black at one end and white at the other. */
+    @Test
+    void gradientsBecomeStrips() {
+        RtEntityCapture capture = new RtEntityCapture();
+        int[] corners = {0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000};
+        for (int i = 0; i < 4; i++) {
+            capture.addVertex(X[i], Y[i], Z[i], corners[i], U[i], V[i], 0, 0, 0f, 0f, 1f);
+        }
+        assertEquals(RtEntityCapture.GRADIENT_STRIPS * 4 * 3, capture.verts.size());
+        for (int s = 0; s < RtEntityCapture.GRADIENT_STRIPS; s++) {
+            float from = (float) s / RtEntityCapture.GRADIENT_STRIPS, to = (float) (s + 1) / RtEntityCapture.GRADIENT_STRIPS;
+            float[] x = {from, to, to, from};
+            for (int i = 0; i < 4; i++) {
+                assertEquals(x[i], capture.verts.getFloat((s * 4 + i) * 3), 1.0e-5f);
+                assertEquals(Y[i], capture.verts.getFloat((s * 4 + i) * 3 + 1), 1.0e-5f);
+                assertEquals(x[i], capture.uvList.getFloat((s * 4 + i) * 2), 1.0e-5f);
+            }
+        }
+    }
+
+    /** Whichever way it runs. */
+    @Test
+    void gradientsAcrossBecomeStripsToo() {
+        RtEntityCapture capture = new RtEntityCapture();
+        int[] corners = {0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF};
+        for (int i = 0; i < 4; i++) {
+            capture.addVertex(X[i], Y[i], Z[i], corners[i], U[i], V[i], 0, 0, 0f, 0f, 1f);
+        }
+        float to = 1.0f / RtEntityCapture.GRADIENT_STRIPS;
+        float[] y = {0f, 0f, to, to};
+        for (int i = 0; i < 4; i++) {
+            assertEquals(X[i], capture.verts.getFloat(i * 3), 1.0e-5f);
+            assertEquals(y[i], capture.verts.getFloat(i * 3 + 1), 1.0e-5f);
+        }
+    }
+
     /** A glint is a property of the surface it runs over: the prim carries its flag, its texture and its size. */
     @Test
     void glintGoesOnTheSurfaceItself() {
