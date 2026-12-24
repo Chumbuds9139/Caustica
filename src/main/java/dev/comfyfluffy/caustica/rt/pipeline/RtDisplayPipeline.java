@@ -25,6 +25,7 @@ import java.nio.LongBuffer;
 
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
+import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 
@@ -116,8 +117,11 @@ public final class RtDisplayPipeline {
     }
 
     public void setImages(long outputImageView, long rtImageView, long exposureImageView, long hdrImageView) {
-        if (boundOutputView == outputImageView && boundRtView == rtImageView
-                && boundExposureView == exposureImageView && boundHdrView == hdrImageView) {
+        long output = RtImage.identity(outputImageView);
+        long rt = RtImage.identity(rtImageView);
+        long exposure = RtImage.identity(exposureImageView);
+        long hdr = RtImage.identity(hdrImageView);
+        if (boundOutputView == output && boundRtView == rt && boundExposureView == exposure && boundHdrView == hdr) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -141,10 +145,10 @@ public final class RtDisplayPipeline {
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(hdrInfo);
             VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
         }
-        boundOutputView = outputImageView;
-        boundRtView = rtImageView;
-        boundExposureView = exposureImageView;
-        boundHdrView = hdrImageView;
+        boundOutputView = output;
+        boundRtView = rt;
+        boundExposureView = exposure;
+        boundHdrView = hdr;
     }
 
     /**

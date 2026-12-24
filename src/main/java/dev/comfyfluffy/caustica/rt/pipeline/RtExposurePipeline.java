@@ -26,6 +26,7 @@ import java.nio.LongBuffer;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
+import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 
@@ -127,7 +128,9 @@ final class RtExposurePipeline {
     }
 
     void setResources(long colorView, RtBuffer histogram, long exposureView, RtBuffer state) {
-        if (boundColorView != colorView || boundHistogramBufferForHist != histogram.handle) {
+        long color = RtImage.identity(colorView);
+        long exposure = RtImage.identity(exposureView);
+        if (boundColorView != color || boundHistogramBufferForHist != histogram.handle) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkDescriptorImageInfo.Buffer colorInfo = VkDescriptorImageInfo.calloc(1, stack);
                 colorInfo.get(0).imageView(colorView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
@@ -140,10 +143,10 @@ final class RtExposurePipeline {
                         .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(histInfo);
                 VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
             }
-            boundColorView = colorView;
+            boundColorView = color;
             boundHistogramBufferForHist = histogram.handle;
         }
-        if (boundHistogramBufferForResolve != histogram.handle || boundExposureView != exposureView
+        if (boundHistogramBufferForResolve != histogram.handle || boundExposureView != exposure
                 || boundStateBuffer != state.handle) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkDescriptorBufferInfo.Buffer histInfo = VkDescriptorBufferInfo.calloc(1, stack);
@@ -162,7 +165,7 @@ final class RtExposurePipeline {
                 VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
             }
             boundHistogramBufferForResolve = histogram.handle;
-            boundExposureView = exposureView;
+            boundExposureView = exposure;
             boundStateBuffer = state.handle;
         }
     }

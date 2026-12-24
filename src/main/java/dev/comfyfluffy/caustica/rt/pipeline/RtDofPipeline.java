@@ -235,7 +235,10 @@ public final class RtDofPipeline {
     }
 
     private void bindDescriptorSet(MemoryStack stack, long sceneView, long depthView, long tempView) {
-        if (boundSceneView == sceneView && boundDepthView == depthView && boundTempView == tempView) {
+        long scene = RtImage.identity(sceneView);
+        long depth = RtImage.identity(depthView);
+        long temp = RtImage.identity(tempView);
+        if (boundSceneView == scene && boundDepthView == depth && boundTempView == temp) {
             return;
         }
         VkDescriptorImageInfo.Buffer sceneInfo = VkDescriptorImageInfo.calloc(1, stack);
@@ -254,9 +257,9 @@ public final class RtDofPipeline {
                 .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(tempInfo);
         VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
 
-        boundSceneView = sceneView;
-        boundDepthView = depthView;
-        boundTempView = tempView;
+        boundSceneView = scene;
+        boundDepthView = depth;
+        boundTempView = temp;
     }
 
     /** Copy region covering the full image. */

@@ -40,8 +40,8 @@ import dev.comfyfluffy.caustica.rt.entity.RtEntities;
  * {@link Font} (glyph layout/metrics/kerning all reused as-is) and billboarded to face the camera — see
  * {@code RtEntities.captureNameTag}'s comment for why that can't be folded into the entity's own mesh.
  * Occlusion is a single CPU {@code level.clip()} raycast per candidate tag (done at capture time, in
- * {@code RtEntities}); this feature only ever sees tags that already passed that check, so — unlike
- * vanilla, which draws a translucent "ghost" copy through walls — an occluded tag simply isn't submitted.
+ * {@code RtEntities}): a tag with a block in front of it comes here as not {@code bright}, for the translucent
+ * copy that vanilla shows through walls, or, if its owner sneaks, not at all.
  *
  * <p>Glyphs are grouped by font-atlas page ({@link GpuTextureView} identity: the default ASCII page vs.
  * the unicode-fallback page, say) into one merged vertex buffer per page, each drawn with its page bound
@@ -55,25 +55,22 @@ final class RtNameTagFeature implements RtOverlayFeature {
     // mat4 curViewProj (0, 64B) + vec3 camOffset (64, padded to 16B) = 80B.
     private static final int PUSH_BYTES = 80;
     private static final int VERTEX_STRIDE = RtOverlayPipelines.VertexFormat.POSITION_TEX_COLOR.stride; // 24B
-    // Vanilla's unoccluded name tag is actually two overlaid copies (opaque depth-tested + translucent
-    // see-through-with-background) — see SubmitNodeCollection.submitNameTag. We draw a single pass
-    // matching the see-through copy's look (translucent white text + dark background box), since we
-    // already resolved occlusion via a hard CPU visibility test instead of a second draw pass.
-    private static final int TEXT_COLOR = -2130706433; // 0x80FFFFFF
-    private static final int BACKGROUND_COLOR = 0x40000000; // ~25% opaque black; vanilla's default opacity
+    // Vanilla draws two copies over each other: one opaque, behind what is in front of it, and one translucent with
+    // a dark box, over everything (SubmitNodeCollection.submitNameTag). Whether a tag is hidden is known here, so
+    // one copy does: opaque text if it is not, translucent if it is or if its owner sneaks.
+    private static final float VANILLA_BACKGROUND = 0.25f;
 
-    // Generous cap on distinct font-atlas pages seen in one session (default ASCII + unicode fallback +
-    // headroom) — see SampledImageSetPool's doc for why each page needs its own descriptor set rather than
-    // one shared set rewritten per page.
-    private static final int MAX_ATLAS_PAGES = 16;
+    // Descriptor sets to reserve at a time, one per font-atlas page — see SampledImageSetPool's doc for why each
+    // page needs its own rather than one shared set rewritten per page.
+    private static final int ATLAS_PAGES_PER_POOL = 16;
 
     private RtContext ctx;
     private RtOverlayPipelines.Pipeline pipeline;
     private RtOverlayPipelines.SampledImageSetPool imageSetPool;
     private long sampler;
 
-    // One descriptor set per distinct font-atlas page, allocated once and reused across frames (a page's
-    // GpuTextureView is stable for the session — see SampledImageSetPool).
+    // One descriptor set per distinct font-atlas page, allocated once and reused across frames until a resource
+    // reload closes the page (see SampledImageSetPool).
     private final Map<GpuTextureView, Long> pageSets = new IdentityHashMap<>();
     private final Map<GpuTextureView, PageBuilder> pages = new IdentityHashMap<>();
     private final GlyphCapture glyphCapture = new GlyphCapture();
@@ -109,12 +106,17 @@ final class RtNameTagFeature implements RtOverlayFeature {
 
         Font font = Minecraft.getInstance().font;
         Quaternionf billboard = RtEntities.INSTANCE.cameraOrientation();
+        float background = Minecraft.getInstance().gameRenderer.gameRenderState().optionsRenderState
+                .getBackgroundOpacity(VANILLA_BACKGROUND);
+        int backgroundColor = ARGB.color(background, 0xFF000000);
         pages.clear();
+        pageSets.keySet().removeIf(GpuTextureView::isClosed);
         for (RtEntities.NameTagEntity tag : tags) {
             pose.identity().translate(tag.x(), tag.y(), tag.z()).rotate(billboard)
                     .scale(EntityRenderer.NAMETAG_SCALE, -EntityRenderer.NAMETAG_SCALE, EntityRenderer.NAMETAG_SCALE);
             float x = -font.width(tag.text()) / 2.0F;
-            Font.PreparedText text = font.prepareText(tag.text().getVisualOrderText(), x, 0.0F, TEXT_COLOR, false, false, BACKGROUND_COLOR);
+            Font.PreparedText text = font.prepareText(tag.text().getVisualOrderText(), x, 0.0F,
+                    textColor(tag.bright(), background), false, false, backgroundColor);
             glyphCapture.pose = pose;
             text.visit(glyphCapture);
         }
@@ -152,12 +154,16 @@ final class RtNameTagFeature implements RtOverlayFeature {
         return true;
     }
 
+    static int textColor(boolean bright, float background) {
+        return bright ? -1 : ARGB.color(Math.max((background + 0.75f) * 0.5f, 0.5f), -1);
+    }
+
     private void ensureResources(RtContext ctx) {
         this.ctx = ctx;
         if (pipeline != null) {
             return;
         }
-        imageSetPool = RtOverlayPipelines.sampledImageSetPool(ctx, VK10.VK_SHADER_STAGE_FRAGMENT_BIT, MAX_ATLAS_PAGES, "name tag");
+        imageSetPool = RtOverlayPipelines.sampledImageSetPool(ctx, VK10.VK_SHADER_STAGE_FRAGMENT_BIT, ATLAS_PAGES_PER_POOL, "name tag");
         sampler = RtOverlayPipelines.createNearestClampSampler(ctx, "name tag font atlas");
         pipeline = new RtOverlayPipelines.Spec("name_tag.vert.spv", "name_tag.frag.spv")
                 .vertex(RtOverlayPipelines.VertexFormat.POSITION_TEX_COLOR)

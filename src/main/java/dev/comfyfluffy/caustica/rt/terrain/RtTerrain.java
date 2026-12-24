@@ -246,6 +246,12 @@ public final class RtTerrain {
         return INSTANCE.ready && ((INSTANCE.resident.containsKey(key) && INSTANCE.published.contains(key)) || INSTANCE.empty.contains(key));
     }
 
+    /** How many sections the picture shows, or 0 while a good part of the world is still on its way. */
+    public static int settledSections() {
+        int waiting = INSTANCE.missing.size() + INSTANCE.inFlight.size();
+        return INSTANCE.ready && waiting * 10 <= INSTANCE.resident.size() ? INSTANCE.resident.size() : 0;
+    }
+
     /**
      * Whether what is shown at {@code blockPos} is older than the newest change there: its section is still to be
      * built, being built, or waiting to be shown together with others.

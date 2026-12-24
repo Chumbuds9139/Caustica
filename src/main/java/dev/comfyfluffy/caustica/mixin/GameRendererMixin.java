@@ -13,9 +13,11 @@ import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 import dev.comfyfluffy.caustica.rt.entity.RtViewmodel;
 import dev.comfyfluffy.caustica.rt.overlay.RtWorldOverlay;
+import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.FirstPersonHandsAndItemsRenderer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.PlayerRenderState;
@@ -27,6 +29,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
@@ -61,6 +64,19 @@ public abstract class GameRendererMixin {
 	@Shadow
 	@Final
 	private FirstPersonHandsAndItemsRenderer firstPersonHandsAndItemsRenderer;
+
+	// The picture of a new world in the list of worlds is taken once vanilla has drawn enough of its terrain. While
+	// ray tracing draws the world that never happens, and the world stayed without one. (An HDR picture is not in
+	// the target that is read here.)
+	@Redirect(method = "takeAutoScreenshot",
+			at = @At(value = "INVOKE",
+					target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;countRenderedSections()I"))
+	private int caustica$countShownSections(LevelExtractor extractor) {
+		if (!VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame()) {
+			return extractor.countRenderedSections();
+		}
+		return RtComposite.INSTANCE.isHdrPresentActive() ? 0 : RtTerrain.settledSections();
+	}
 
 	// Reset the UI overlay's per-frame clear latch at the very start of the frame (before the world, hand,
 	// or GUI render into it).

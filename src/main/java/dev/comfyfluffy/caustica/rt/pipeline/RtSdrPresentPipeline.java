@@ -25,6 +25,7 @@ import java.nio.LongBuffer;
 
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
+import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 
@@ -114,7 +115,9 @@ public final class RtSdrPresentPipeline {
 
     /** Bind the destination PQ image (storage) and the SDR source (combined image sampler, GENERAL layout). */
     public void setImages(long outImageView, long sdrImageView, long sampler) {
-        if (boundOutView == outImageView && boundSdrView == sdrImageView && boundSampler == sampler) {
+        long out = RtImage.identity(outImageView);
+        long sdr = RtImage.identity(sdrImageView);
+        if (boundOutView == out && boundSdrView == sdr && boundSampler == sampler) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -130,8 +133,8 @@ public final class RtSdrPresentPipeline {
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(sdrInfo);
             VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
         }
-        boundOutView = outImageView;
-        boundSdrView = sdrImageView;
+        boundOutView = out;
+        boundSdrView = sdr;
         boundSampler = sampler;
     }
 
