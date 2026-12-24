@@ -32,6 +32,7 @@
 - **The lit torches on repeaters and comparators glow**, like a redstone torch. They were black with a red rim.
 - **The bits of a broken block look like the block again.** They were drawn as drops of rain, clear and colourless,
   because the name of their class, TerrainParticle, contains "RainParticle".
+- **The HUD behind an open menu is blurred with the world**, as in vanilla. It stayed sharp, and so did name tags.
 - **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
   powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.
