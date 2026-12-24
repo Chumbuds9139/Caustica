@@ -36,6 +36,8 @@
 - **Which entities are drawn follows vanilla in the odd cases**: a spectator looking through a mob's eyes is not in the
   way any more, you see yourself lying in bed, falling blocks do not burn, and players move smoothly while
   `/tick freeze` holds the rest of the world.
+- **The ray-traced hand (off by default) stays sharp while you walk.** Its motion vectors had the way of the eye with
+  the wrong sign, so the denoiser and DLSS looked for the hand in the wrong place.
 - **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
   powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.

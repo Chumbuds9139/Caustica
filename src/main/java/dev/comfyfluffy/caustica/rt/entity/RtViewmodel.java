@@ -101,11 +101,10 @@ public final class RtViewmodel {
 
     private final RtEntityCapture capture = new RtEntityCapture();
     private final RtEntityCollector collector = new RtEntityCollector();
-    /** Last frame's placed vertex positions, kept because the capture's own buffer is reused in place. */
+    /** Last frame's vertex positions before the eye, kept because the capture's own buffer is reused in place. */
     private float[] previousPlaced = new float[0];
     private int previousCount = -1;
     private double previousCamX, previousCamY, previousCamZ;
-    private int previousRbx, previousRby, previousRbz;
 
     private boolean pending;
     private boolean capturing;
@@ -302,34 +301,23 @@ public final class RtViewmodel {
 
     /**
      * Per-vertex motion vectors for the captured mesh, in one atomic step: the world displacement of each
-     * vertex since the previous frame, in the <em>current</em> frame's rebased space, then the history is
-     * rotated so the next frame can diff against it. A viewmodel is camera-locked, so its screen position
-     * barely moves while the world behind it sweeps past; the denoiser and the upscaler can only reuse a hand
-     * pixel once the vectors say "this surface travelled with the eye", which is what these say.
+     * vertex since the previous frame, then the history is rotated so the next frame can diff against it. A
+     * viewmodel is camera-locked, so its screen position barely moves while the world behind it sweeps past;
+     * the denoiser and the upscaler can only reuse a hand pixel once the vectors say "this surface travelled
+     * with the eye", which is what these say.
      *
      * @return four floats per vertex (xyz displacement, w unused), or null when the vertex count changed
      *         (an item swap has no predecessor to reproject from, so shading must re-estimate instead of
      *         dragging a previous item's colour across the swap)
      */
-    float[] motionDisplacements(int rbx, int rby, int rbz) {
+    float[] motionDisplacements() {
         int vertices = capture.verts.size() / 3;
         float[] cur = capture.verts.elements();
         float[] disp = null;
         if (previousCount == vertices && previousPlaced.length >= vertices * 3) {
-            // Same convention as the entity uploader: (cur - prev) + shift, where the shift re-expresses
-            // last frame's anchor in this frame's rebased origin (skipping it would paint a whole-world-sized
-            // vector the moment terrain re-bases).
-            float sx = (float) (camX - previousCamX) + (previousRbx - rbx);
-            float sy = (float) (camY - previousCamY) + (previousRby - rby);
-            float sz = (float) (camZ - previousCamZ) + (previousRbz - rbz);
-            disp = new float[vertices * 4];
-            for (int i = 0; i < vertices; i++) {
-                disp[i * 4] = cur[i * 3] - (previousPlaced[i * 3] + sx);
-                disp[i * 4 + 1] = cur[i * 3 + 1] - (previousPlaced[i * 3 + 1] + sy);
-                disp[i * 4 + 2] = cur[i * 3 + 2] - (previousPlaced[i * 3 + 2] + sz);
-            }
+            disp = displacements(cur, previousPlaced, vertices,
+                    (float) (camX - previousCamX), (float) (camY - previousCamY), (float) (camZ - previousCamZ));
         }
-        // The capture's buffer is reused in place next frame, so the history needs a real copy.
         if (previousPlaced.length < vertices * 3) {
             previousPlaced = new float[vertices * 3];
         }
@@ -338,9 +326,20 @@ public final class RtViewmodel {
         previousCamX = camX;
         previousCamY = camY;
         previousCamZ = camZ;
-        previousRbx = rbx;
-        previousRby = rby;
-        previousRbz = rbz;
+        return disp;
+    }
+
+    /**
+     * How far each vertex came in the world, current minus previous like all of {@code motionPrev}: how far it moved
+     * before the eye, plus how far the eye itself came.
+     */
+    static float[] displacements(float[] cur, float[] prev, int vertices, float eyeX, float eyeY, float eyeZ) {
+        float[] disp = new float[vertices * 4];
+        for (int i = 0; i < vertices; i++) {
+            disp[i * 4] = cur[i * 3] - prev[i * 3] + eyeX;
+            disp[i * 4 + 1] = cur[i * 3 + 1] - prev[i * 3 + 1] + eyeY;
+            disp[i * 4 + 2] = cur[i * 3 + 2] - prev[i * 3 + 2] + eyeZ;
+        }
         return disp;
     }
 
