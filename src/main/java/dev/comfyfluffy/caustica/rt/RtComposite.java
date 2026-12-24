@@ -9,6 +9,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import com.mojang.renderpearl.frontend.FrontendCommandEncoder;
 import dev.comfyfluffy.caustica.CausticaConfig;
+import dev.comfyfluffy.caustica.client.VanillaRenderController;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.client.CausticaJitter;
 import dev.comfyfluffy.caustica.rt.gen.RestirReservoirData;
@@ -1242,6 +1243,13 @@ public final class RtComposite {
         RtFrameStats.FRAME.end();
     }
 
+    /** Ray tracing ends here until {@link #resetFailureLatch}; vanilla draws the world, and the player is told why. */
+    private void stop(String what, Throwable cause) {
+        failed = true;
+        CausticaMod.LOGGER.error(what, cause);
+        VanillaRenderController.tellThatRayTracingStopped();
+    }
+
     public boolean composite(GpuTexture nativeColor, int width, int height) {
         frameCounter++; // global frame serial used by remaining per-frame/entity rings and diagnostics
         // Settle this frame's sample/bounce budget from how the GPU coped with the previous one.
@@ -1263,8 +1271,7 @@ public final class RtComposite {
             RtTerrain.frame(ctx);
         } catch (Throwable t) {
             ctx.gpuExecutor().throwIfFailed();
-            failed = true;
-            CausticaMod.LOGGER.error("RT terrain streaming failed; reverting to vanilla path", t);
+            stop("RT terrain streaming failed; reverting to vanilla path", t);
             return false;
         }
         if (RtTerrain.currentOrNull() == null || !frameCaptured || Minecraft.getInstance().level == null) {
@@ -1323,8 +1330,7 @@ public final class RtComposite {
             return true;
         } catch (Throwable t) {
             ctx.gpuExecutor().throwIfFailed();
-            failed = true;
-            CausticaMod.LOGGER.error("RT composite failed; reverting to vanilla path", t);
+            stop("RT composite failed; reverting to vanilla path", t);
             return false;
         }
     }
@@ -1351,8 +1357,7 @@ public final class RtComposite {
         try {
             ensureWorld(ctx);
         } catch (Throwable t) {
-            failed = true;
-            CausticaMod.LOGGER.error("RT resource bring-up failed; reverting to vanilla path", t);
+            stop("RT resource bring-up failed; reverting to vanilla path", t);
         }
     }
 

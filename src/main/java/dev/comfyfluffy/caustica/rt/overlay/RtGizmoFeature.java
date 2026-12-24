@@ -21,6 +21,8 @@ import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.util.Util;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -144,22 +146,87 @@ public final class RtGizmoFeature implements RtOverlayFeature {
         if (shapes.count == 0) {
             return false;
         }
+        viewProj.set(RtComposite.INSTANCE.currentViewProjection());
+        RtEntities eye = RtEntities.INSTANCE;
+        int count = 0;
+        for (Map.Entry<Look, FloatArrayList> entry : shapes.vertices.entrySet()) {
+            if (entry.getKey().lines) {
+                keepInView(entry.getValue(), viewProj, eye.glowCamOffsetX(), eye.glowCamOffsetY(), eye.glowCamOffsetZ());
+            }
+            count += entry.getValue().size() / 3;
+        }
+        if (count == 0) {
+            return false;
+        }
         ensureResources(ctx, width, height);
-        long bytes = shapes.count * 3L * Float.BYTES;
+        long bytes = count * 3L * Float.BYTES;
         vbo = pool.acquireVertex(ctx, bytes, "gizmo vbo");
         draws.clear();
         int first = 0;
         for (Map.Entry<Look, FloatArrayList> entry : shapes.vertices.entrySet()) {
             FloatArrayList data = entry.getValue();
+            if (data.isEmpty()) {
+                continue;
+            }
             MemoryUtil.memFloatBuffer(vbo.mapped + first * 3L * Float.BYTES, data.size())
                     .put(data.elements(), 0, data.size());
             draws.add(new Draw(entry.getKey(), first, data.size() / 3));
             first += data.size() / 3;
         }
         vbo.flush(0L, bytes);
-        viewProj.set(RtComposite.INSTANCE.currentViewProjection());
         boundSet = accelSet.bind(ctx, tlas, graphicsUse);
         return true;
+    }
+
+    /**
+     * Cuts lines (six numbers each) off at the edges of a view a little wider than the picture. A chunk border is
+     * hundreds of blocks high; its ends are mostly behind the eyes, and not every driver draws such a line right.
+     */
+    static void keepInView(FloatArrayList lines, Matrix4fc viewProj, float eyeX, float eyeY, float eyeZ) {
+        Vector4f a = new Vector4f();
+        Vector4f b = new Vector4f();
+        float[] v = lines.elements();
+        int kept = 0;
+        for (int i = 0; i + 5 < lines.size(); i += 6) {
+            float ax = v[i], ay = v[i + 1], az = v[i + 2];
+            float dx = v[i + 3] - ax, dy = v[i + 4] - ay, dz = v[i + 5] - az;
+            viewProj.transform(a.set(ax - eyeX, ay - eyeY, az - eyeZ, 1f));
+            viewProj.transform(b.set(ax + dx - eyeX, ay + dy - eyeY, az + dz - eyeZ, 1f));
+            float from = 0f;
+            float to = 1f;
+            for (int side = 0; side < 5; side++) {
+                float da = inside(a, side);
+                float db = inside(b, side);
+                if (da < 0f && db < 0f) {
+                    to = -1f;
+                } else if (da < 0f) {
+                    from = Math.max(from, da / (da - db));
+                } else if (db < 0f) {
+                    to = Math.min(to, da / (da - db));
+                }
+            }
+            if (from >= to) {
+                continue;
+            }
+            v[kept++] = ax + dx * from;
+            v[kept++] = ay + dy * from;
+            v[kept++] = az + dz * from;
+            v[kept++] = ax + dx * to;
+            v[kept++] = ay + dy * to;
+            v[kept++] = az + dz * to;
+        }
+        lines.size(kept);
+    }
+
+    /** How far a point in clip space is on the inner side of one of the view's edges. */
+    private static float inside(Vector4f p, int side) {
+        return switch (side) {
+            case 0 -> p.w - 0.05f;
+            case 1 -> 1.5f * p.w - p.x;
+            case 2 -> 1.5f * p.w + p.x;
+            case 3 -> 1.5f * p.w - p.y;
+            default -> 1.5f * p.w + p.y;
+        };
     }
 
     private void ensureResources(RtContext ctx, int width, int height) {

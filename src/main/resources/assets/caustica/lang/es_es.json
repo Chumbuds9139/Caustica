@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "Tu GPU va justa, así que se usan los ajustes más ligeros.",
 	"caustica.options.rt.recommended.memory.title": "Caustica: poca memoria",
 	"caustica.options.rt.recommended.memory.message": "Asigna %1$s GB de memoria a Minecraft en tu launcher.",
+	"caustica.options.rt.stopped.title": "Caustica: trazado de rayos detenido",
+	"caustica.options.rt.stopped.message": "Hubo un error y Minecraft dibuja el mundo por su cuenta. Pulsa F3+A para reintentarlo.",
 	"caustica.options.rt.moonSize": "Tamaño de la luna",
 	"caustica.options.rt.moonSize.tooltip": "Tamaño de la luna. Más grande da sombras lunares más suaves.",
 	"caustica.options.rt.sunSouthTilt": "Inclinación del sol al mediodía",

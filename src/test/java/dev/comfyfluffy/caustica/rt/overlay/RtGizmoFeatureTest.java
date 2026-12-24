@@ -41,4 +41,23 @@ class RtGizmoFeatureTest {
         shapes.addLine(Vec3.ZERO, new Vec3(1, 0, 0), 0x00FFFFFF, 1f);
         assertEquals(0, shapes.vertices.size());
     }
+
+    @Test
+    void linesAreCutOffWhereTheViewEnds() {
+        // Looks along -z from (1, 2, 3), ninety degrees wide.
+        org.joml.Matrix4f view = new org.joml.Matrix4f().setPerspective((float) (Math.PI / 2), 1f, 0.05f, 100f, true);
+        var lines = new it.unimi.dsi.fastutil.floats.FloatArrayList(new float[]{
+                1, 2, -7, 2, 2, -7, // in the picture: stays as it is
+                1, 2, -7, 1, 2, 43, // ends behind the eyes
+                1, 2, 5, 9, 2, 13, // wholly behind them
+                1, -98, -7, 1, 102, -7, // far beyond the picture at both ends
+                101, 2, -7, 101, 50, -7}); // beside it
+        RtGizmoFeature.keepInView(lines, view, 1, 2, 3);
+        assertEquals(18, lines.size());
+        assertEquals(2f, lines.getFloat(3), 1e-4f);
+        assertEquals(-7f, lines.getFloat(8), 1e-4f);
+        assertEquals(2.95f, lines.getFloat(11), 1e-3f);
+        assertEquals(-13f, lines.getFloat(13), 1e-3f);
+        assertEquals(17f, lines.getFloat(16), 1e-3f);
+    }
 }

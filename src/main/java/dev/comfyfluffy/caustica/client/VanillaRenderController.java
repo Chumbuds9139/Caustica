@@ -6,6 +6,7 @@ import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 public final class VanillaRenderController {
 	public static final VanillaRenderController INSTANCE = new VanillaRenderController();
@@ -195,5 +196,12 @@ public final class VanillaRenderController {
 		}
 		CausticaMod.LOGGER.info("Vanilla world cancellation inactive: {}", reason);
 		this.lastLoggedInactiveReason = reason;
+	}
+
+	/** A notice in the corner. Without it the change of the picture has no explanation outside the log. */
+	public static void tellThatRayTracingStopped() {
+		RtRecommendedSettings.toast(Minecraft.getInstance(),
+				Component.translatable("caustica.options.rt.stopped.title"),
+				Component.translatable("caustica.options.rt.stopped.message"));
 	}
 }
