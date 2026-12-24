@@ -265,7 +265,8 @@ public void traceViewmodelOverlay(float3 ro, float3 rd) {
     }
     Payload worldHit = payload;
     uint rayCone = worldHit.rayCone;
-    payload = makeRadiancePayload(0u, rayCone);
+    // The eye looks along this ray, so the hit shows what is only for the eye, such as an enchantment glint.
+    payload = makeRadiancePayload(PAYLOAD_SHOW_CELESTIAL, rayCone);
     TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_VIEWMODEL, SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, 0.0, rd, reach), payload);
     if (payload.hitT < 0.0) {
