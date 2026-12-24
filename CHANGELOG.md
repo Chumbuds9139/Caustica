@@ -16,6 +16,8 @@
 - **Sand that lands, blocks that pistons move.** They vanished for a moment when they came to rest, until the terrain around
   them was ready.
 - **Blocks appear and vanish sooner.** What was placed or broken was first looked at in the next game tick, 50 ms later.
+- **Items fly to whoever picks them up** instead of vanishing on the spot, and the ghost of an elder guardian appears.
+- **The world border** can be seen.
 - **Hitboxes and chunk borders (F3+B, F3+G)** are drawn. Until now they were not, and as long as they were on, they filled the
   memory.
 - **Memory.** With ray tracing switched off in the settings, Caustica went on noting down every block that changed, and
