@@ -11,6 +11,17 @@
     as a large amethyst bud. Polished calcite is smooth like the other polished stones.
   - Leave 26.4's new experimental **Prefer DXGI present** video option off. With it on, Minecraft skips
     the swapchain setup Caustica uses for HDR, frame generation and Reflex.
+
+### Changes
+
+- **Polished slabs, stairs and walls are as glossy as their blocks.** Those of quartz, smooth stone, the
+  polished stones (granite, diorite, andesite, deepslate, blackstone, calcite) and prismarine now get the
+  full block's smooth surface, so a polished floor and its steps match.
+
+## 0.5.0 — 2026-12-24
+
+### New
+
 - **Distant Horizons 3.4.** DH 3.4.x is now supported; before, it did not work with Caustica.
   - Water and lava surfaces in the LODs sit near their real height instead of at the top of the block.
   - The nearest LOD ring keeps the shapes of slabs, stairs, fences and other blocks.
@@ -23,7 +34,6 @@
 - **Glass that touches is one window.** Blocks and panes of the same glass share one frame around the outside, and what is
   inside is clear: no lines between the blocks, and none of the dots that the texture has. No resource pack is needed. New
   option: Glass Frames (Connected, Hidden or Vanilla), under Effects.
-
 - **Voxy's terrain looks like the terrain nearby.** It was a landscape of plain colours, and its water was solid and dull, so
   one could see where the loaded chunks end. Distant blocks now have their real textures, materials and biome colours, and
   distant water is water: with waves and reflections, and one can see the bottom.
@@ -36,9 +46,6 @@
 - **Light sources in Distant Horizons LODs are brighter.** Distant lava, glowstone and other emitters now
   take their brightness from DH's block light, like Voxy's LODs do. Before, Caustica read the wrong
   bytes for it.
-- **Polished slabs, stairs and walls are as glossy as their blocks.** Those of quartz, smooth stone, the
-  polished stones (granite, diorite, andesite, deepslate, blackstone, calcite) and prismarine now get the
-  full block's smooth surface, so a polished floor and its steps match.
 - **PBR Neutral, ACES, Linear and Psychov tonemapping are brighter.** They were shown without the sRGB
   encoding the screen expects, so they came out far too dark. If you raised Tonemap Gamma to make up for
   it, set it back to 1.00. AgX (the default) and Filmic look the same as before.
