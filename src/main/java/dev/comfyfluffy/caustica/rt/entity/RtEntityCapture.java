@@ -127,6 +127,11 @@ public final class RtEntityCapture implements VertexConsumer {
      */
     private static final Map<Object, Integer> WITHOUT_BOX = new MapMaker().weakKeys().makeMap();
 
+    /** The bindless slot of a triangle's texture. */
+    int textureSlot(int triangle) {
+        return (int) prim.getFloat(triangle * 12 + 7);
+    }
+
     /** Clear all accumulators for a fresh entity capture. */
     public void reset() {
         reset(0);

@@ -296,6 +296,14 @@ public final class RtEntityTextures {
         }
     }
 
+    /** The texture behind a slot, for passes that do not have the bindless array; null when it is gone. */
+    GpuTextureView viewOfSlot(int slot) {
+        GpuTextureView view = slot == 0
+                ? Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()
+                : slots.ownerOf(slot) instanceof GpuTextureView owner ? owner : null;
+        return view == null || isDead(view) ? null : view;
+    }
+
     /** Whether the GPU image behind {@code view} has been (or is being) destroyed. */
     private static boolean isDead(GpuTextureView view) {
         try {

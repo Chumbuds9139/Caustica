@@ -167,21 +167,25 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private boolean flameSubmittedThisEntity;
     private final RtEntityGlow glow = new RtEntityGlow();
     private float customGeometryEmission;
-    // Vanilla already computes the Glowing-effect outline colour (opaque team colour, or 0 when not
-    // glowing) per submitModel call — see EntityRenderer.extractCommon's outlineColor. Every submitModel
-    // call for one entity carries the same value, so the last non-zero one seen this entity is enough.
-    private int outlineColor;
+    /** What glows of this entity: index range (from, to) and colour of every part submitted with an outline colour. */
+    private final IntArrayList outlined = new IntArrayList();
+    /** Bodies that show nothing but their outline (invisible and glowing): no part of the world, so not captured there. */
+    private final RtEntityCapture outlineOnly = new RtEntityCapture();
+    private int outlineOnlyColor;
 
     /**
-     * Point the collector at the capture buffer for the next {@code dispatcher.submit}, resetting the
-     * outline colour for the entity about to be captured. The end-of-entity {@code begin(null)} detach
-     * call must NOT reset it — {@link RtEntities} reads {@link #outlineColor()} after that detach.
+     * Point the collector at the capture buffer for the next {@code dispatcher.submit}, and forget what glowed of the
+     * last entity. The end-of-entity {@code begin(null)} detach call must NOT do that — {@link RtEntities} asks for
+     * it with {@link #addGlow} after that detach.
      */
     public void begin(RtEntityCapture capture, boolean profileDynamicEntity) {
         this.capture = capture;
         this.profileDynamicEntity = capture != null && profileDynamicEntity;
         if (capture != null) {
-            this.outlineColor = 0;
+            this.outlined.clear();
+            if (!outlineOnly.isEmpty()) {
+                outlineOnly.reset();
+            }
             this.pendingOrder = 0;
             this.flameSubmittedThisEntity = false;
             this.layeredModel = null;
@@ -211,9 +215,24 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         return discardedSubmissions;
     }
 
-    /** This entity's Glowing-effect outline colour (opaque ARGB), or 0 if it isn't glowing. */
-    public int outlineColor() {
-        return outlineColor;
+    /** Hand on what of this entity, which stands at {@code x, y, z}, vanilla draws into its outline buffer. */
+    void addGlow(RtGlowShapes shapes, RtEntityCapture captured, float x, float y, float z) {
+        for (int i = 0; i < outlined.size(); i += 3) {
+            shapes.add(captured, outlined.getInt(i), outlined.getInt(i + 1), outlined.getInt(i + 2), x, y, z);
+        }
+        if (!outlineOnly.isEmpty()) {
+            shapes.add(outlineOnly, 0, outlineOnly.idx.size(), outlineOnlyColor, x, y, z);
+        }
+    }
+
+    /** What was captured since the index {@code from} glows in {@code outlineColor}, 0 for not at all. */
+    private void outline(int from, int outlineColor) {
+        int to = capture.idx.size();
+        if (outlineColor != 0 && to > from) {
+            outlined.add(from);
+            outlined.add(to);
+            outlined.add(outlineColor);
+        }
     }
 
     /** Release model/resource-pack-owned CPU caches after reload or RT shutdown. */
@@ -255,14 +274,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
-        if (outlineColor != 0) {
-            this.outlineColor = outlineColor;
-        }
         int order = pendingOrder;
         pendingOrder = 0;
         if (renderType != null && renderType.isOutline()) {
-            // Outline-only pass: vanilla draws an invisible but Glowing body into the outline buffer alone.
-            // Captured, it became a solid body. The glow colour recorded above still reaches the glow mask.
+            // Vanilla draws an invisible but glowing body into the outline buffer alone. So it is captured apart.
+            captureOutlineOnly(model, state, poseStack, renderType, lightCoords, overlayCoords, uvMapping,
+                    outlineColor);
             return;
         }
         if (isSeparateGlint(renderType)) {
@@ -277,12 +294,37 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // A layer drawn unlit (glowing eyes) or a body brighter than its surroundings (a blaze) shines.
         capture.currentEmission = Math.max(unlitLayerGlow(renderType), glow.of(lightCoords));
         capture.currentGlint = RtEntityTextures.INSTANCE.glintOf(renderType);
+        int from = capture.idx.size();
         try {
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
                     order);
         } finally {
             capture.currentEmission = 0.0f;
             capture.currentGlint = 0;
+        }
+        // Glowing eyes and the like have no outline of their own.
+        outline(from, renderType != null && renderType.outline().isPresent() ? outlineColor : 0);
+    }
+
+    private <S> void captureOutlineOnly(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
+                                        int lightCoords, int overlayCoords, UvMapping uvMapping, int outlineColor) {
+        if (outlineColor == 0) {
+            return;
+        }
+        RtEntityCapture world = capture;
+        Model<?> worldLayers = layeredModel;
+        IntArrayList worldTriangles = layerTriangles.clone();
+        int worldOrder = layeredOrder;
+        capture = outlineOnly;
+        outlineOnlyColor = outlineColor;
+        try {
+            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, -1, uvMapping, 0);
+        } finally {
+            capture = world;
+            layeredModel = worldLayers;
+            layerTriangles.clear();
+            layerTriangles.addAll(worldTriangles);
+            layeredOrder = worldOrder;
         }
     }
 
@@ -1238,8 +1280,10 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         // No local catch: failures propagate through the entity-capture handler like other entities.
+        int from = capture.idx.size();
         emitBlockModel(poseStack.last().pose(), model, state, state.blockPos, bs,
                 bs.getSeed(state.randomSeedPos), true);
+        outline(from, outlineColor);
     }
 
     /** Synchronously emit one block model into the active entity capture through Fabric Renderer API. */
@@ -1300,12 +1344,14 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         Matrix4f pose = poseStack.last().pose();
+        int from = capture.idx.size();
         for (BlockStateModelPart part : parts) {
             addQuads(pose, part.getQuads(null), tintLayers);
             for (Direction d : DIRECTIONS) {
                 addQuads(pose, part.getQuads(d), tintLayers);
             }
         }
+        outline(from, outlineColor);
     }
 
     /**
@@ -1327,7 +1373,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             submitBlockModel(poseStack, renderTypeByLayer.apply(ChunkSectionLayer.SOLID), parts, tintLayers,
                     lightCoords, overlayCoords, outlineColor);
         }
+        int from = capture.idx.size();
         addMeshQuads(poseStack, mesh, tintLayers, false);
+        outline(from, outlineColor);
     }
 
     /** Fabric item models can carry a mesh besides (or instead of) vanilla baked quads; the injected
@@ -1341,6 +1389,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         capture.currentEmission = glow.of(lightCoords);
         capture.currentGlint = glintOf(foilType);
+        int from = capture.idx.size();
         try {
             addQuads(poseStack.last().pose(), quads.all(), tintLayers);
             addMeshQuads(poseStack, mesh, tintLayers, true);
@@ -1348,6 +1397,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             capture.currentEmission = 0.0f;
             capture.currentGlint = 0;
         }
+        outline(from, outlineColor);
     }
 
     /** Capture a Fabric Renderer API mesh; each quad already carries final atlas UVs. */
@@ -1500,12 +1550,14 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         capture.currentEmission = glow.of(lightCoords);
         capture.currentGlint = glintOf(foilType);
+        int from = capture.idx.size();
         try {
             addQuads(poseStack.last().pose(), quads.all(), tintLayers);
         } finally {
             capture.currentEmission = 0.0f;
             capture.currentGlint = 0;
         }
+        outline(from, outlineColor);
     }
 
     /** Compasses and clocks (SPECIAL) only differ in where on them the pattern starts. */
