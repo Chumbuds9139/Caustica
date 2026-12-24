@@ -116,7 +116,7 @@ public final class RtFrameStats {
                     "entityGraphicsWaitNanos", "entityMotionFlushes", "entityTableFlushes",
                     "entityBlockEntityRetirements", "entitySlotRetirements", "entityTableRetirements",
                     "entitySanitizedPositions", "entityTableRejected", "viewmodelInstances",
-                    "settledBlocks",
+                    "settledBlocks", "modelParticleGroups",
                     "viewmodelSubmissionsUnsupported", "viewmodelVertices", "weatherColumnsCaptured",
                     "gpuWaitUs", "frameIntervalUs", "entityStaticReuse",
                     "blockEntityStaticReuse", "blockEntityAnimatedEnters", "blockEntityAnimatedRefits"},

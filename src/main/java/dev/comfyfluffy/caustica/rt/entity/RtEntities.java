@@ -8,8 +8,10 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.ItemPickupParticleGroup;
 import net.minecraft.client.particle.ParticleGroup;
 import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.QuadParticleGroup;
 import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
@@ -771,6 +773,7 @@ public final class RtEntities {
                 captureSettledBlocks(ctx, build, level, rbx, rby, rbz);
             }
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.particles")) {
+                captureModelParticles(ctx, build, mc, partial, rbx, rby, rbz, projection, viewRotation);
                 captureParticles(ctx, build, mc, partial, rbx, rby, rbz, projection, viewRotation);
             }
             // Last, so the shared capture accumulator is free and the hand's mesh cannot be mistaken for a
@@ -1207,6 +1210,54 @@ public final class RtEntities {
         RtFrameStats.FRAME.count("viewmodelInstances", 1);
     }
 
+    /**
+     * Particles that are no quads but whole models: an item on its way to whoever picks it up, the ghost of an elder
+     * guardian, and what a mod draws in a group of its own. Each group submits itself like an entity.
+     */
+    private void captureModelParticles(RtContext ctx, FrameBuild build, Minecraft mc, float partial,
+                                       int rbx, int rby, int rbz, Matrix4f projection, Matrix4f viewRotation) {
+        Camera cam = mc.gameRenderer.mainCamera();
+        if (!particlesEnabled() || cam == null) {
+            return;
+        }
+        Map<ParticleRenderType, ParticleGroup<?>> groups =
+                ((ParticleEngineAccessor) mc.particleEngine).caustica$getParticleGroups();
+        if (groups == null) {
+            return;
+        }
+        Vec3 camPos = cam.position();
+        Frustum frustum = null;
+        for (ParticleGroup<?> group : groups.values()) {
+            if (group instanceof QuadParticleGroup || group.isEmpty() || build.full()) {
+                continue;
+            }
+            if (frustum == null) {
+                frustum = new Frustum(viewRotation, projection);
+                frustum.prepare(camPos.x, camPos.y, camPos.z);
+            }
+            capture.reset();
+            collector.begin(capture, false);
+            collector.glow().clear();
+            try {
+                group.extractRenderState(frustum, cam, partial).submit(collector, cameraState);
+            } catch (Throwable t) {
+                throw new RuntimeException("RT capture of model particles failed", t);
+            } finally {
+                collector.begin(null, false);
+            }
+            if (capture.isEmpty()) {
+                continue;
+            }
+            sanitizePositions(capture.verts.elements(), capture.verts.size());
+            // The ghost is an effect in front of the eyes. In mirrors and shadows it would stand in the room.
+            int mask = group instanceof ItemPickupParticleGroup ? MASK_ALL : PARTICLE_MASK;
+            appendCapture(ctx, build, NO_MOTION, -1, ENTITY_BIT, mask, translationTransform(
+                    (float) (camPos.x - rbx), (float) (camPos.y - rby), (float) (camPos.z - rbz)));
+            build.logicalCount++;
+            RtFrameStats.FRAME.count("modelParticleGroups", 1);
+        }
+    }
+
     private void captureParticles(RtContext ctx, FrameBuild build, Minecraft mc, float partial,
                                   int rbx, int rby, int rbz, Matrix4f projection, Matrix4f viewRotation) {
         int particleLimit = maxParticles();
@@ -1278,7 +1329,7 @@ public final class RtEntities {
                         break particleGroups;
                     }
                     if (!(p instanceof SingleQuadParticle sq)) {
-                        continue; // item-pickup / elder-guardian particles aren't billboard quads (skip)
+                        continue; // see captureModelParticles
                     }
                     if (!frustum.isVisible(p.getBoundingBox())) {
                         continue;
@@ -1544,7 +1595,7 @@ public final class RtEntities {
             resetPoseStack(blockEntityPoseStack);
             collector.begin(null, false);
         }
-        if (capture.isEmpty() || build.count + 1 > tableCapacity) {
+        if (capture.isEmpty()) {
             return;
         }
         sanitizePositions(capture.verts.elements(), capture.verts.size());
