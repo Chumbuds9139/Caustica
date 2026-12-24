@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.compat;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -26,21 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
-import net.minecraft.world.level.EmptyBlockGetter;
-import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
-import net.minecraft.world.level.material.MapColor;
-import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Ray-traced LODs from an unmodified Voxy.
@@ -101,7 +88,12 @@ final class VoxyNativeBridge {
     private int planChunks = -1;
     private int planVanillaChunks = -1;
     private boolean snapshotStale;
-    private PaletteBuilder paletteBuilder;
+    /** Time per frame to find out what blocks look like. */
+    private static final long PALETTE_NANOS = 2_000_000L;
+    private VoxyPalette palette;
+    private VoxyPalette.Names names;
+    private long paletteEpoch;
+    private long nextBiomeCheckNanos;
     private boolean warned;
     private long failedAtNanos;
 
@@ -248,11 +240,14 @@ final class VoxyNativeBridge {
                 clear();
                 return;
             }
-            if (currentEngine != engine || clientLevel != level) {
+            if (!RtMaterialRegistry.INSTANCE.isReady()) return; // resources are being loaded
+            // The looks of blocks are places in the block atlas: other resource packs, other places.
+            if (currentEngine != engine || clientLevel != level
+                    || paletteEpoch != RtMaterialRegistry.INSTANCE.epoch()) {
                 clear();
                 attach(currentEngine, clientLevel);
             }
-            paletteBuilder.update();
+            if (!updatePalette()) return;
             drainCompleted();
 
             var camera = minecraft.gameRenderer.mainCamera().position();
@@ -307,7 +302,35 @@ final class VoxyNativeBridge {
     private void attach(Object newEngine, ClientLevel clientLevel) throws ReflectiveOperationException {
         engine = newEngine;
         level = clientLevel;
-        paletteBuilder = new PaletteBuilder(api, api.engineGetMapper.invoke(newEngine), clientLevel);
+        Object mapper = api.engineGetMapper.invoke(newEngine);
+        RtMaterialRegistry.Snapshot materials = RtMaterialRegistry.INSTANCE.requireSnapshot();
+        paletteEpoch = materials.epoch();
+        palette = new VoxyPalette(clientLevel, materials);
+        nextBiomeCheckNanos = 0L;
+        names = new VoxyPalette.Names() {
+            private Object[] biomes = {};
+
+            @Override
+            public BlockState block(int id) throws ReflectiveOperationException {
+                return (BlockState) api.mapperBlockStateFromId.invoke(mapper, id);
+            }
+
+            @Override
+            public String biome(int id) throws ReflectiveOperationException {
+                return (String) api.biomeEntryName.get(biomes[id]);
+            }
+
+            @Override
+            public int blockCount() throws ReflectiveOperationException {
+                return ((Number) api.mapperBlockStateCount.invoke(mapper)).intValue();
+            }
+
+            @Override
+            public int biomeCount() throws ReflectiveOperationException {
+                biomes = (Object[]) api.mapperGetBiomeEntries.invoke(mapper);
+                return biomes.length;
+            }
+        };
         InvocationHandler handler = (proxy, method, args) -> switch (method.getName()) {
             case "accept" -> {
                 sectionChanged(args[0]);
@@ -323,6 +346,17 @@ final class VoxyNativeBridge {
         // Voxy's own renderer is the only other user of this single callback slot, and it is never
         // created on the Vulkan backend, so the slot is free.
         api.engineSetDirtyCallback.invoke(newEngine, callback);
+    }
+
+    /** Whether the palette is complete; it is made in small steps, to not hold up a frame. */
+    private boolean updatePalette() throws ReflectiveOperationException {
+        if (!palette.addBlocks(names.blockCount(), names, PALETTE_NANOS)) return false;
+        long now = System.nanoTime();
+        if (now >= nextBiomeCheckNanos) {
+            nextBiomeCheckNanos = now + 1_000_000_000L;
+            palette.addBiomes(names.biomeCount(), names);
+        }
+        return true;
     }
 
     /** Voxy ingest thread: remember that a selected cell (or one whose wall borders it) changed. */
@@ -352,7 +386,8 @@ final class VoxyNativeBridge {
         engine = null;
         level = null;
         callback = null;
-        paletteBuilder = null;
+        palette = null;
+        names = null;
         epoch++;
         cells.clear();
         building.clear();
@@ -406,7 +441,9 @@ final class VoxyNativeBridge {
 
     private void schedule(ClientLevel clientLevel, long now) {
         if (desired.isEmpty() || inFlight.get() >= MAX_IN_FLIGHT) return;
-        VoxyLodMesher.Palette palette = paletteBuilder.snapshot();
+        VoxyLodMesher.Palette appearance = palette.snapshot();
+        LodLooks looks = palette.looks();
+        int sea = clientLevel.getSeaLevel() - 1;
         int minY = clientLevel.getMinY();
         int maxYExclusive = minY + clientLevel.getHeight();
         // Sealing assumes the top of the world is open sky; under a ceiling (the Nether) the whole
@@ -426,7 +463,8 @@ final class VoxyNativeBridge {
             long taskEpoch = epoch;
             Object taskEngine = engine;
             try {
-                workers.execute(() -> build(taskEpoch, taskEngine, key, minY, maxYExclusive, palette, sealCaves));
+                workers.execute(() -> build(taskEpoch, taskEngine, key, minY, maxYExclusive, appearance, looks, sea,
+                        sealCaves));
             } catch (RuntimeException rejected) {
                 inFlight.decrementAndGet();
                 building.remove(key);
@@ -437,12 +475,12 @@ final class VoxyNativeBridge {
 
     /** Worker thread: copy one column out of Voxy and mesh it. */
     private void build(long taskEpoch, Object taskEngine, long key, int minY, int maxYExclusive,
-                       VoxyLodMesher.Palette palette, boolean sealCaves) {
+                       VoxyLodMesher.Palette palette, LodLooks looks, int sea, boolean sealCaves) {
         DistantHorizonsCompat.LodMesh mesh = null;
         Throwable failure = null;
         try {
             if (taskEpoch == epoch) {
-                mesh = meshCell(taskEngine, key, minY, maxYExclusive, palette, sealCaves);
+                mesh = meshCell(taskEngine, key, minY, maxYExclusive, palette, looks, sea, sealCaves);
             }
         } catch (Throwable t) {
             failure = t;
@@ -453,7 +491,8 @@ final class VoxyNativeBridge {
     }
 
     private DistantHorizonsCompat.LodMesh meshCell(Object taskEngine, long key, int minY, int maxYExclusive,
-                                                   VoxyLodMesher.Palette palette, boolean sealCaves)
+                                                   VoxyLodMesher.Palette palette, LodLooks looks, int sea,
+                                                   boolean sealCaves)
             throws ReflectiveOperationException {
         int lvl = cellLevel(key);
         int cx = cellX(key);
@@ -491,11 +530,12 @@ final class VoxyNativeBridge {
         }
         if (!any) return null;
         VoxyLodMesher.Result result = VoxyLodMesher.mesh(sections,
-                new VoxyLodMesher.Borders(west, east, north, south), lvl, palette, sealCaves);
+                new VoxyLodMesher.Borders(west, east, north, south), lvl, palette, sealCaves,
+                sea - firstSection * sectionBlocks, minY - firstSection * sectionBlocks);
         if (result.isEmpty()) return null;
         return new DistantHorizonsCompat.LodMesh(key, MESH_VERSION.incrementAndGet(),
                 cx * sectionBlocks, firstSection * sectionBlocks, cz * sectionBlocks,
-                sectionBlocks, 1 << lvl, result.opaque(), result.transparent());
+                sectionBlocks, 1 << lvl, result.opaque(), result.transparent(), looks);
     }
 
     /**
@@ -655,193 +695,6 @@ final class VoxyNativeBridge {
         long farZ = Math.max(Math.abs(z0 - camZ), Math.abs(z0 + size - camZ));
         if (Math.max(farX, farZ) < skipRadius) return;
         out.add(new long[]{cellKey(level, x, z), nearestSq});
-    }
-
-    // ------------------------------------------------------------------------------------------------
-    // Block / biome appearance
-    // ------------------------------------------------------------------------------------------------
-
-    /** Grows {@link VoxyLodMesher.Palette} tables as Voxy's mapper learns new block states and biomes. */
-    private static final class PaletteBuilder {
-        private static final int FALLBACK_RGB = 0x7D7D7D;
-        private final Api api;
-        private final Object mapper;
-        private final ClientLevel level;
-        private byte[] kind = {VoxyLodMesher.KIND_AIR};
-        private byte[] material = {0};
-        private int[] rgb = {0};
-        private byte[] tint = {0};
-        private int blocks = 1; // id 0 is air
-        private int[] grass = new int[0];
-        private int[] foliage = new int[0];
-        private int[] water = new int[0];
-        private int biomes;
-        private long nextBiomeCheckNanos;
-        private VoxyLodMesher.Palette published;
-
-        PaletteBuilder(Api api, Object mapper, ClientLevel level) {
-            this.api = api;
-            this.mapper = mapper;
-            this.level = level;
-        }
-
-        void update() throws ReflectiveOperationException {
-            int count = ((Number) api.mapperBlockStateCount.invoke(mapper)).intValue();
-            if (count > blocks) {
-                kind = Arrays.copyOf(kind, count);
-                material = Arrays.copyOf(material, count);
-                rgb = Arrays.copyOf(rgb, count);
-                tint = Arrays.copyOf(tint, count);
-                for (int id = blocks; id < count; id++) {
-                    classify(id);
-                }
-                blocks = count;
-                published = null;
-            }
-            long now = System.nanoTime();
-            if (now >= nextBiomeCheckNanos) {
-                nextBiomeCheckNanos = now + 1_000_000_000L;
-                Object[] entries = (Object[]) api.mapperGetBiomeEntries.invoke(mapper);
-                if (entries.length > biomes) {
-                    grass = Arrays.copyOf(grass, entries.length);
-                    foliage = Arrays.copyOf(foliage, entries.length);
-                    water = Arrays.copyOf(water, entries.length);
-                    Registry<Biome> registry = level.registryAccess().lookupOrThrow(Registries.BIOME);
-                    for (int id = biomes; id < entries.length; id++) {
-                        Biome biome = null;
-                        try {
-                            String name = (String) api.biomeEntryName.get(entries[id]);
-                            biome = registry.getOptional(Identifier.parse(name)).orElse(null);
-                        } catch (RuntimeException ignored) {
-                            // Unknown or malformed biome id: use neutral temperate colours below.
-                        }
-                        grass[id] = scale(biome != null ? biome.getGrassColor(0.0, 0.0) : 0x79C05A, 0.62f);
-                        foliage[id] = scale(biome != null ? biome.getFoliageColor() : 0x59AE30, 0.55f);
-                        water[id] = (biome != null ? biome.getWaterColor() : 0x3F76E4) & 0xFFFFFF;
-                    }
-                    biomes = entries.length;
-                    published = null;
-                }
-            }
-        }
-
-        VoxyLodMesher.Palette snapshot() {
-            VoxyLodMesher.Palette current = published;
-            if (current == null) {
-                // Arrays are only ever replaced by longer copies, never mutated below their old length
-                // after publication, so handing clones to workers keeps them strictly immutable.
-                current = new VoxyLodMesher.Palette(kind.clone(), material.clone(), rgb.clone(), tint.clone(),
-                        grass.clone(), foliage.clone(), water.clone(), FALLBACK_RGB, VoxyLodMesher.MATERIAL_STONE);
-                published = current;
-            }
-            return current;
-        }
-
-        private void classify(int id) {
-            kind[id] = VoxyLodMesher.KIND_OPAQUE;
-            material[id] = VoxyLodMesher.MATERIAL_STONE;
-            rgb[id] = FALLBACK_RGB;
-            tint[id] = VoxyLodMesher.TINT_NONE;
-            BlockState state;
-            try {
-                state = (BlockState) api.mapperBlockStateFromId.invoke(mapper, id);
-            } catch (Throwable t) {
-                return; // keep the neutral opaque fallback
-            }
-            if (state == null || state.isAir()) {
-                kind[id] = VoxyLodMesher.KIND_AIR;
-                return;
-            }
-            try {
-                classify(id, state);
-            } catch (Throwable t) {
-                // A modded block that cannot answer without a real world: neutral opaque matter.
-                kind[id] = VoxyLodMesher.KIND_OPAQUE;
-                material[id] = VoxyLodMesher.MATERIAL_STONE;
-                rgb[id] = FALLBACK_RGB;
-                tint[id] = VoxyLodMesher.TINT_NONE;
-            }
-        }
-
-        private void classify(int id, BlockState state) {
-            FluidState fluid = state.getFluidState();
-            MapColor mapColor = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-            int base = mapColor != null && mapColor != MapColor.NONE ? scale(mapColor.col, 0.86f) : FALLBACK_RGB;
-            boolean solidFootprint = solidFootprint(state);
-            if (!fluid.isEmpty() && !solidFootprint) {
-                // Identity first, tag second: tags are bound late (and not at all for some modded fluids).
-                if (fluid.getType().isSame(Fluids.LAVA) || fluid.typeHolder().is(FluidTags.LAVA)) {
-                    kind[id] = VoxyLodMesher.KIND_OPAQUE;
-                    material[id] = VoxyLodMesher.MATERIAL_LAVA;
-                    rgb[id] = 0xD4610F;
-                } else {
-                    kind[id] = VoxyLodMesher.KIND_TRANSLUCENT;
-                    material[id] = VoxyLodMesher.MATERIAL_WATER;
-                    rgb[id] = 0x3F76E4;
-                    tint[id] = VoxyLodMesher.TINT_WATER;
-                }
-                return;
-            }
-            if (state.getBlock() instanceof LeavesBlock || state.typeHolder().is(BlockTags.LEAVES)) {
-                // A distant canopy reads as solid foliage; treating it as glass mirrors the forest.
-                kind[id] = VoxyLodMesher.KIND_OPAQUE;
-                material[id] = VoxyLodMesher.MATERIAL_LEAVES;
-                rgb[id] = base;
-                // Only the green families follow the biome; cherry, azalea blossoms etc. keep their colour.
-                if (mapColor == MapColor.PLANT) tint[id] = VoxyLodMesher.TINT_FOLIAGE;
-                return;
-            }
-            if (!solidFootprint) {
-                // Plants, torches, rails, fences, panes...: far too small to be a whole voxel.
-                kind[id] = VoxyLodMesher.KIND_AIR;
-                return;
-            }
-            rgb[id] = base;
-            if (!state.canOcclude()) {
-                // Full-size but see-through: glass, ice, slime and friends.
-                kind[id] = VoxyLodMesher.KIND_TRANSLUCENT;
-                material[id] = VoxyLodMesher.MATERIAL_UNKNOWN;
-                // Clear glass has no map colour at all; give it a neutral pale tint instead of mid grey.
-                if (mapColor == null || mapColor == MapColor.NONE) rgb[id] = 0xDCE6F0;
-                return;
-            }
-            kind[id] = VoxyLodMesher.KIND_OPAQUE;
-            if (state.getLightEmission() >= 10) {
-                material[id] = VoxyLodMesher.MATERIAL_ILLUMINATED;
-            } else if (mapColor == MapColor.GRASS) {
-                material[id] = VoxyLodMesher.MATERIAL_GRASS;
-                tint[id] = VoxyLodMesher.TINT_GRASS;
-            } else if (mapColor == MapColor.SNOW) {
-                material[id] = VoxyLodMesher.MATERIAL_SNOW;
-            } else if (mapColor == MapColor.METAL || mapColor == MapColor.GOLD || mapColor == MapColor.DIAMOND) {
-                material[id] = VoxyLodMesher.MATERIAL_METAL;
-            } else if (mapColor == MapColor.SAND) {
-                material[id] = VoxyLodMesher.MATERIAL_SAND;
-            } else if (mapColor == MapColor.DIRT) {
-                material[id] = VoxyLodMesher.MATERIAL_DIRT;
-            } else if (mapColor == MapColor.WOOD) {
-                material[id] = VoxyLodMesher.MATERIAL_WOOD;
-            } else {
-                material[id] = VoxyLodMesher.MATERIAL_STONE;
-            }
-        }
-
-        /** Whether the block fills most of its cell: full footprint and at least roughly half height. */
-        private static boolean solidFootprint(BlockState state) {
-            VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-            if (shape.isEmpty()) return false;
-            double width = shape.max(Direction.Axis.X) - shape.min(Direction.Axis.X);
-            double depth = shape.max(Direction.Axis.Z) - shape.min(Direction.Axis.Z);
-            double height = shape.max(Direction.Axis.Y) - shape.min(Direction.Axis.Y);
-            return width * depth >= 0.9 && height >= 0.45;
-        }
-
-        private static int scale(int color, float factor) {
-            int r = Math.clamp(Math.round(((color >> 16) & 0xFF) * factor), 0, 255);
-            int g = Math.clamp(Math.round(((color >> 8) & 0xFF) * factor), 0, 255);
-            int b = Math.clamp(Math.round((color & 0xFF) * factor), 0, 255);
-            return (r << 16) | (g << 8) | b;
-        }
     }
 
     // ------------------------------------------------------------------------------------------------

@@ -592,26 +592,41 @@ float dhMaterialSss(uint material) {
 }
 
 // What a ray of the sun map has stopped at, which wants to know no more: whether light goes on through it. Terrain says
-// so by its geometry bucket, as it does to a shadow ray.
+// so by its geometry bucket, as it does to a shadow ray. (Distant glass is among the solid blocks.)
 public uint unshadedTerrain(RayCandidate hit) {
-    return (hit.instance & DH_INSTANCE_KIND) == 0u && (hit.geometry & 3u) >= BUCKET_TRANSLUCENT
-            ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+    return (hit.geometry & 3u) >= BUCKET_TRANSLUCENT ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
 }
 
-// Distant Horizons / Voxy terrain. It carries no sprite: shading comes from vertex colour + the mini-material class.
-// Where a table refuses the index the payload stays as it was, which raygen reads as a miss; so it does below.
-public void shadeDistantTerrain(WorldPushConstants pc, RayCandidate hit, inout Payload payload) {
-    uint4 hitLimits = ConstPtr<WorldPush>(pc.worldPushAddr)[0].hitTableLimits;
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_LOD_INSTANCE, hit.instance & IDX_MASK,
-                         hitLimits.y, hit.tag)) {
-        return; // payload untouched: raygen reads the miss sentinel
+// How much light a distant lamp gives a diffuse bounce at most. The lamps nearby are aimed at; these are only ever met
+// by chance, and at full strength each such chance is a bright speck.
+static const float DISTANT_BOUNCE_EMISSION = 1.5;
+// The gaps in distant leaves show the leaves behind them, in their shade: this much of the average colour.
+static const float DISTANT_LEAF_GAP = 0.45;
+
+// Where on its block a ray met a face: u and v of the texture as a block without a rotation of its own shows it, and
+// the directions they run in.
+struct FaceFrame {
+    float2 uv;
+    float3 u;
+    float3 v;
+};
+
+FaceFrame distantFaceFrame(float3 n, float3 pos) {
+    FaceFrame f;
+    float3 an = abs(n);
+    if (an.y > max(an.x, an.z)) {
+        f.u = float3(1.0, 0.0, 0.0);
+        f.v = float3(0.0, 0.0, n.y > 0.0 ? 1.0 : -1.0);
+    } else {
+        f.u = an.x > an.z ? float3(0.0, 0.0, n.x > 0.0 ? -1.0 : 1.0) : float3(n.z > 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+        f.v = float3(0.0, -1.0, 0.0);
     }
-    Section sec = ConstPtr<Section>(pc.dhTableAddr)[hit.instance & IDX_MASK];
-    uint dpid = hit.primitive + sec.triBase[hit.geometry & 3u];
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_LOD_PRIM, dpid, sec.primCount, hit.tag)) {
-        return;
-    }
-    TerrainPrim dpr = ConstPtr<TerrainPrim>(sec.primAddr)[dpid];
+    f.uv = frac(float2(dot(pos, f.u), dot(pos, f.v)));
+    return f;
+}
+
+// Distant terrain of which only the colour and the mini-material class are known.
+void shadeDistantTerrain(WorldPushConstants pc, RayCandidate hit, TerrainPrim dpr, inout Payload payload) {
     float3 sourceNormal = normalize(dpr.normal.xyz);
     float3 dn = sourceNormal;
     if (dot(dn, -hit.dir) < 0.0) dn = -dn;
@@ -683,8 +698,8 @@ public void shadeDistantTerrain(WorldPushConstants pc, RayCandidate hit, inout P
     return;
 }
 
-// Terrain of a loaded section. tp0 to tp2 are the corners of the triangle. False, with nothing written, is only for a
-// raygen shader's own rays: this surface is left to the closest-hit shader.
+// Terrain: of a loaded section, or that of Distant Horizons and Voxy. tp0 to tp2 are the corners of the triangle. False,
+// with nothing written, is only for a raygen shader's own rays: this surface is left to the closest-hit shader.
 public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, float3 tp1, float3 tp2,
         inout Payload payload) {
     uint rayCone = payload.rayCone;
@@ -692,25 +707,33 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     // before anything below rewrites payload.flags with the hit's material bits.
     bool cameraOrMirrorRay = (payload.flags & PAYLOAD_SHOW_CELESTIAL) != 0u;
 
+    bool distant = (hit.instance & DH_INSTANCE_KIND) == DH_INSTANCE_KIND;
     uint4 hitLimits = ConstPtr<WorldPush>(pc.worldPushAddr)[0].hitTableLimits;
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_TERRAIN_INSTANCE, hit.instance, hitLimits.x, hit.tag)) {
+    uint index = distant ? hit.instance & IDX_MASK : hit.instance;
+    if (!hitIndexInRange(pc.worldPushAddr, distant ? HIT_FAULT_LOD_INSTANCE : HIT_FAULT_TERRAIN_INSTANCE, index,
+                         distant ? hitLimits.y : hitLimits.x, hit.tag)) {
         return true; // payload untouched: raygen reads the miss sentinel
     }
-    Section sec = ConstPtr<Section>(pc.tableAddr)[hit.instance];
+    Section sec = ConstPtr<Section>(distant ? pc.dhTableAddr : pc.tableAddr)[index];
     // Any-hit/SBT opt: the section BLAS has one fixed geometry per material bucket (solid / cutout /
     // translucent / water). The primitive index restarts at 0 per geometry, so re-add this geometry's
     // triangle base to land in the section's packed prim/uv arrays (concatenated in BUCKET order).
     // Water prims keep tint.w == 1, converted to the packed material enum below.
     uint pid = hit.primitive + sec.triBase[hit.geometry & 3u];
-    if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_TERRAIN_PRIM, pid, sec.primCount, hit.tag)) {
+    if (!hitIndexInRange(pc.worldPushAddr, distant ? HIT_FAULT_LOD_PRIM : HIT_FAULT_TERRAIN_PRIM, pid,
+                         sec.primCount, hit.tag)) {
         return true;
     }
     TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[pid];
+    if (distant && uint(pr.tint.w + 0.5) != DH_SURFACE_LOOK) {
+        shadeDistantTerrain(pc, hit, pr, payload);
+        return true;
+    }
     MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)];
     float3 n = normalize(pr.normal.xyz);
     float3 tint = pr.tint.rgb;
     float3 across = cross(tp1 - tp0, tp2 - tp0);
-    if (abs(dot(across, n)) < 0.9 * length(across) && (pr.flags & TERRAIN_PRIM_BENT) == 0u) {
+    if (!distant && abs(dot(across, n)) < 0.9 * length(across) && (pr.flags & TERRAIN_PRIM_BENT) == 0u) {
         recordDamagedTriangle(pc.worldPushAddr, pid, sec.primAddr, tp0, tp1, tp2, n, hit.tag);
     }
 
@@ -764,8 +787,26 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     float2 uv2 = uvs[3u * pid + 2u];
     float3 bary = hit.corners();
     float2 uv = bary.x * uv0 + bary.y * uv1 + bary.z * uv2;
+    float2 spriteCorner = uv0; // where the terrain is distant: see DH_SURFACE_LOOK
+    float2 spriteExtent = uv1;
+    if (distant) {
+        // The quad may be many blocks wide. What follows gets the triangle of the one block the ray met.
+        FaceFrame frame = distantFaceFrame(n, hit.origin + hit.dir * hit.t);
+        uv = spriteCorner + frame.uv * spriteExtent;
+        uv0 = spriteCorner;
+        uv1 = spriteCorner + float2(spriteExtent.x, 0.0);
+        uv2 = spriteCorner + float2(0.0, spriteExtent.y);
+        tp0 = float3(0.0, 0.0, 0.0);
+        tp1 = frame.u;
+        tp2 = frame.v;
+    }
     float blockScale = rayConeTexelScale(rayCone, hit.t, texSizePx(blockAlbedoAtlas), tp0, tp1, tp2, uv0, uv1, uv2);
     float blockLod = textureLod(blockScale);
+    if (distant) {
+        // Far away a texel of a smaller mip level is as large as the sprite, and no mix with the neighbours in the atlas.
+        float2 border = min(0.5 * exp2(ceil(blockLod)) / max(spriteExtent * texSizePx(blockAlbedoAtlas), 1.0), 0.5);
+        uv = clamp(uv, spriteCorner + border * spriteExtent, spriteCorner + (1.0 - border) * spriteExtent);
+    }
 
     // Orient the GEOMETRIC normal toward the viewer FIRST (double-sided geometry), so the normal-map TBN
     // is built in the correct hemisphere. Doing this before the map — rather than flipping the perturbed
@@ -876,7 +917,11 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
         return true;
     }
 
-    float3 blockRgb = srgbToLinear(blockAlbedoAtlas.SampleLevel(uv, blockLod).rgb);
+    float4 blockTexel = blockAlbedoAtlas.SampleLevel(uv, blockLod);
+    float3 blockRgb = srgbToLinear(blockTexel.rgb);
+    if (distant && (terrainFlags & TERRAIN_PRIM_CUTOUT) != 0u) {
+        blockRgb = lerp(materialHeader.average.rgb * DISTANT_LEAF_GAP, blockRgb, saturate(blockTexel.a));
+    }
     payload.albedo = half3(blockRgb * tint);
     payload.hitT = hit.t;
     payload.motionPrev = half3(0.0h, 0.0h, 0.0h); // static terrain: camera-only motion vector
@@ -931,6 +976,9 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
     Surface surface = evaluateMaterial(pc, materialHeader, uv, blockLod, float3(payload.albedo), n,
             tp0, tp1, tp2, uv0, uv1, uv2, vdir,
             materialHeader.params.x, materialHeader.params.y, emission, nonSolid, blockRgb);
+    if (distant && !cameraOrMirrorRay) {
+        surface.emission = min(surface.emission, DISTANT_BOUNCE_EMISSION);
+    }
     // Rain creates a continuous water film. The much lower GGX alpha gives wet terrain sharp, clearly
     // visible sky/sun reflections; blending the mapped normal back toward the geometric face keeps dry
     // texture relief from making the wet highlight look chalky. This is a stylized single-layer

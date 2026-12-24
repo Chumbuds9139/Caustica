@@ -1,7 +1,7 @@
 # Sodium, Voxy and Distant Horizons
 
 What Caustica does when these mods are installed, what was verified, and what the limits are.
-Versions checked against: Sodium 0.9.2 / 0.9.3-beta.4, Voxy 0.2.20-beta, Distant Horizons 3.3.4 and
+Versions checked against: Sodium 0.9.2 / 0.9.3-beta.4 / 0.9.4, Voxy 0.2.20-beta / 0.2.21-beta, Distant Horizons 3.3.4 and
 3.4.1, all for Minecraft 26.3.
 
 None of the three is required. Nothing from them is bundled, and no class of theirs is referenced
@@ -192,6 +192,17 @@ Voxy's storage and ingest engine keeps working: loaded chunks are voxelised and 
 camera — 1-block voxels out to 256 blocks, one level coarser per doubling of distance — meshes each
 cell on a worker thread with `VoxyLodMesher`, and hands the result to the same LOD proxy DH uses.
 
+`VoxyPalette` looks up what a block shows on each side in its model: sprite, material, tint source and
+light. Tints are the game's own, worked out per biome. A quad names its look by an id (`LodLooks`,
+`DhQuadLayout.FLAG_LOOK`), and the proxy turns that into a record like those of the terrain nearby, so that
+the same shader code (`shadeTerrain` in `surface.slang`) shades both. Water is a dielectric with its surface
+a ninth of a block below the top of its cell; a coarse cell that holds the sea level ends there. When the
+resource packs change, all of this is made anew.
+
+Voxy stores daylit air where it has not seen the world. A column of nothing but air beside ground that
+goes down to the bottom of the world counts as missing: the sea gets no wall there, and the wall of the
+ground is plain rock below its top 8 cells, which keeps it to a few large quads.
+
 Config (`config/caustica.toml`, section `stability`):
 
 | Key | Default | Meaning |
@@ -199,15 +210,16 @@ Config (`config/caustica.toml`, section `stability`):
 | `voxy-vulkan-bridge` | `true` | Keep the Vulkan backend when Voxy is installed. `false` restores Voxy's veto (the game then runs on OpenGL without ray tracing). Needs a restart. |
 | `voxy-lods` | `true` | Ray trace Voxy LODs (the "Voxy LODs" toggle in the RT settings). |
 | `voxy-lod-distance-chunks` | `96` | LOD distance for ray tracing, 32–512. Separate from Voxy's own render distance on purpose. |
-| `voxy-lod-seal-caves` | `true` | Fill air that cannot be reached from the sky before meshing a LOD cell (overworld-like dimensions only). Sealed caves cost triangles and BLAS memory and are never seen at LOD distance. |
+| `voxy-lod-seal-caves` | `true` | Fill air that cannot be reached from the sky before meshing a LOD cell (overworld-like dimensions only). Sealed caves cost triangles and BLAS memory and are never seen at LOD distance. Flooded caves are filled too, from 4 blocks beyond the open water. |
 
 Limits:
 
 * Voxy's own image features (its fog, SSAO, Iris integration) belong to its OpenGL renderer and are not
   used; the LODs are lit by the path tracer instead.
-* LOD blocks are flat-coloured (map colour plus biome tint for grass, foliage and water) and classified
-  into a handful of material classes. Blocks that do not fill most of a cell (plants, torches, fences,
-  panes, carpets) are omitted.
+* Blocks that do not fill most of a cell (plants, torches, fences, panes) are omitted. Snow layers and
+  carpets colour the top of the block below them.
+* A coarse cell shows one block of the eight it stands for, with its texture at the usual size.
+* The random rotation and the model variants of the terrain nearby are not repeated.
 * When both Voxy and Distant Horizons are installed, Voxy is preferred while it has data and DH is the
   fallback, as before.
 * A Voxy build that exposes the older `CausticaBridge` class keeps using that path unchanged.

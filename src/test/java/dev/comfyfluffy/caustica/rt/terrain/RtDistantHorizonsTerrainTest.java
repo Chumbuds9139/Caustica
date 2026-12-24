@@ -3,6 +3,8 @@ package dev.comfyfluffy.caustica.rt.terrain;
 import dev.comfyfluffy.caustica.compat.DhQuadLayout;
 import dev.comfyfluffy.caustica.compat.DhVertexWriter;
 import dev.comfyfluffy.caustica.compat.DistantHorizonsCompat;
+import dev.comfyfluffy.caustica.compat.LodLooks;
+import dev.comfyfluffy.caustica.compat.VoxyLodMesher;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -121,5 +123,57 @@ final class RtDistantHorizonsTerrainTest {
         assertEquals(2, pass.emissive());
         assertEquals(1.30f * (0.85f + 0.45f), emission(pass, 0), 1.0e-6f, "underground lava, block light 15");
         assertEquals(1.30f * 0.85f, emission(pass, 1), 1.0e-6f, "no block light beside the face");
+    }
+
+    /** A grass block with a tint on its top, and water beside it: what Voxy's blocks become. */
+    @Test
+    void facesWithALookGetTheRecordOfTheTerrainNearby() {
+        byte[] kind = {VoxyLodMesher.KIND_AIR, VoxyLodMesher.KIND_OPAQUE, VoxyLodMesher.KIND_TRANSLUCENT};
+        byte[] material = {0, VoxyLodMesher.MATERIAL_STONE, VoxyLodMesher.MATERIAL_WATER};
+        int[] look = new int[18];
+        int[] tint = new int[18];
+        java.util.Arrays.fill(look, 6, 12, 1);
+        java.util.Arrays.fill(look, 12, 18, 2);
+        java.util.Arrays.fill(tint, 12, 18, 2);
+        tint[6 + VoxyLodMesher.UP] = 1;
+        var palette = new VoxyLodMesher.Palette(kind, material, new int[3], look, tint, new int[3], new int[3],
+                new int[][]{null, {0x808080}, {0x3F76E4}}, new boolean[]{true});
+        long[] data = new long[VoxyLodMesher.VOLUME];
+        java.util.Arrays.fill(data, 0xF0L << 56); // air with daylight
+        data[VoxyLodMesher.sectionIndex(4, 3, 4)] = VoxyLodMesher.composeId(1, 0);
+        data[VoxyLodMesher.sectionIndex(5, 3, 4)] = VoxyLodMesher.composeId(2, 0);
+        var result = VoxyLodMesher.mesh(new long[][]{data}, VoxyLodMesher.Borders.none(1), 0, palette);
+        var looks = new LodLooks(java.util.Arrays.asList(null,
+                new LodLooks.Look(40, 0.25f, 0.5f, 0.125f, 0.0625f, 2.0f, RtDistantHorizonsTerrain.LOOK_CUTOUT, false),
+                new LodLooks.Look(41, 0, 0, 0, 0, 0, 0, true)));
+        var mesh = new DistantHorizonsCompat.LodMesh(1L, 1L, 0, 60, 0, 32, 1, result.opaque(), result.transparent(),
+                looks);
+        var solid = RtDistantHorizonsTerrain.decodePassForTest(mesh, result.opaque(), false, 0, 0);
+        assertEquals(6, solid.solid());
+        int tops = 0;
+        for (int triangle = 0; triangle < 12; triangle++) {
+            int p = triangle * 12;
+            boolean top = solid.prims()[p + 1] > 0.5f;
+            assertEquals(2.0f, solid.prims()[p + 3], "light, and that it is not solid");
+            assertEquals(top ? 0.2158605f : 1.0f, solid.prims()[p + 4], 1.0e-5f, "tints are in linear light");
+            assertEquals(5.0f, solid.prims()[p + 7]);
+            assertEquals(40, Float.floatToRawIntBits(solid.prims()[p + 8]));
+            int flags = RtTerrainMesher.TERRAIN_PRIM_CUTOUT;
+            if (top) flags |= RtTerrainMesher.TERRAIN_PRIM_RAIN_EXPOSED | RtTerrainMesher.TERRAIN_PRIM_RAIN_BIOME;
+            assertEquals(flags, Float.floatToRawIntBits(solid.prims()[p + 9]));
+            assertEquals(top ? 0.0f : RtSectionSnapshots.RAIN_SHELTER_FALLBACK, solid.prims()[p + 10]);
+            float[] uvs = java.util.Arrays.copyOfRange(solid.uvs(), triangle * 6, triangle * 6 + 4);
+            org.junit.jupiter.api.Assertions.assertArrayEquals(new float[]{0.25f, 0.5f, 0.125f, 0.0625f}, uvs);
+            if (top) tops++;
+        }
+        assertEquals(2, tops);
+
+        var water = RtDistantHorizonsTerrain.decodePassForTest(mesh, result.transparent(), true, 0, 0);
+        assertEquals(5, water.water());
+        assertEquals(0, water.glass());
+        assertEquals(0x3F / 255.0f, water.prims()[4], 1.0e-6f, "water keeps the stored colour, as nearby");
+        float highest = 0.0f;
+        for (int v = 1; v < water.positions().length; v += 3) highest = Math.max(highest, water.positions()[v]);
+        assertEquals(63 + 228 / 256.0f, highest);
     }
 }

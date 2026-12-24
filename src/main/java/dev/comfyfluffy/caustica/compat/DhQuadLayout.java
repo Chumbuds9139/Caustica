@@ -15,7 +15,7 @@ import java.util.List;
  * <pre>
  *  0  x, y, z   16-bit little-endian block position relative to the mesh origin; signed when FLAG_SIGNED
  *  6  light     sky light | block light &lt;&lt; 4 (DH's meta low byte)
- *  7  flags     FLAG_SIGNED, FLAG_FLAT
+ *  7  flags     FLAG_SIGNED, FLAG_FLAT, FLAG_LOOK, FLAG_WET
  *  8  r, g, b, a  sRGB colour and coverage
  * 12  material  EDhApiBlockMaterial index
  * 13  subX, subY, subZ  unsigned 1/256-block offsets added to x, y, z
@@ -34,6 +34,13 @@ public final class DhQuadLayout {
     public static final int FLAG_SIGNED = 1;
     /** A one-plane block model less than a sixteenth of a block from a face (redstone dust, ladders, vines). */
     public static final int FLAG_FLAT = 2;
+    /**
+     * The quad has a look of its own ({@link LodLooks}); only {@link VoxyLodMesher} sets this. The colour of its first
+     * vertex is what the texture is multiplied with, that of the second is the id of the look.
+     */
+    public static final int FLAG_LOOK = 4;
+    /** With {@link #FLAG_LOOK}: rain falls on it. */
+    public static final int FLAG_WET = 8;
 
     /** DH 3.3, and DH 3.4's plain format: position, meta, colour, material, face index, texture tile. */
     static final int DH_VERTEX_BYTES = 16;
@@ -225,6 +232,22 @@ public final class DhQuadLayout {
     /** DH flags every vertex of a quad alike; the first vertex speaks for the quad. */
     public static boolean isFlatDecal(byte[] bytes, int quad) {
         return (bytes[quad + 7] & FLAG_FLAT) != 0;
+    }
+
+    /** Id of the quad's look, or 0 for a plain colour. */
+    public static int look(byte[] bytes, int quad) {
+        if ((bytes[quad + 7] & FLAG_LOOK) == 0) return 0;
+        int p = quad + VERTEX_BYTES + 8;
+        return (bytes[p] & 0xFF) << 16 | (bytes[p + 1] & 0xFF) << 8 | bytes[p + 2] & 0xFF;
+    }
+
+    static void setLook(byte[] bytes, int quad, int look, int flags) {
+        if (look == 0) return;
+        bytes[quad + 7] = (byte) (FLAG_LOOK | flags);
+        int p = quad + VERTEX_BYTES + 8;
+        bytes[p] = (byte) (look >>> 16);
+        bytes[p + 1] = (byte) (look >>> 8);
+        bytes[p + 2] = (byte) look;
     }
 
     private static int whole(byte[] bytes, int vertex, int axis) {

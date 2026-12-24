@@ -889,6 +889,9 @@ public static const uint DH_SURFACE_WATER = 1u;
 public static const uint DH_SURFACE_GLASS = 2u;
 public static const uint DH_SURFACE_EMISSIVE = 3u;
 public static const uint DH_SURFACE_EMISSIVE_GLASS = 4u;
+// A face of a known block (Voxy). The rest of the record means what it means in the terrain nearby, and it is shaded by
+// the same code. In place of the corners' UVs stand the corner and the extent of its sprite in the block atlas.
+public static const uint DH_SURFACE_LOOK = 5u;
 // Distant (DH/Voxy LOD) water: the share of the biome water colour returned diffusely by the water body,
 // and the roughness of its reflective surface. See the LOD water branch in world.rchit.
 public static const float DH_WATER_BODY_ALBEDO = 0.18;

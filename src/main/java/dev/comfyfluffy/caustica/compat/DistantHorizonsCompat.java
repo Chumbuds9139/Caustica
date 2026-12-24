@@ -53,7 +53,11 @@ public final class DistantHorizonsCompat {
      * per-buffer decoder semantics while avoiding one byte[] and one List node for every source VBO.
      */
     public record LodMesh(long key, long version, int originX, int originY, int originZ, int width,
-                          int dataPointWidth, byte[] opaque, byte[] transparent) {
+                          int dataPointWidth, byte[] opaque, byte[] transparent, LodLooks looks) {
+        public LodMesh(long key, long version, int originX, int originY, int originZ, int width,
+                       int dataPointWidth, byte[] opaque, byte[] transparent) {
+            this(key, version, originX, originY, originZ, width, dataPointWidth, opaque, transparent, LodLooks.NONE);
+        }
     }
 
     /** DH quality values relevant to RT LOD selection. */
