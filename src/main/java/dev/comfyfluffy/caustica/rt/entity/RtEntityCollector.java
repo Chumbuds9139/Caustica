@@ -1423,7 +1423,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         int color = ARGB.multiply(averageQuadColor(quad), tint);
         if (quad.emissive() || state != null) {
             emission = RtMaterialRegistry.INSTANCE.requireSnapshot()
-                    .faceLight(capture.currentMaterialId, state, quad.emissive());
+                    .faceLight(capture.currentMaterialId, sprite, state, quad.emissive());
         }
         int glint = capture.currentGlint;
         if (itemMesh && quad.foilType() != null) {

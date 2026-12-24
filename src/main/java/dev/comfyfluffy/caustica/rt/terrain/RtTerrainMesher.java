@@ -730,7 +730,7 @@ final class RtTerrainMesher {
             q.texture = sprite;
             q.flame = isFlame(state, sprite);
             q.materialId = materials.resolve(sprite, state, q.translucent);
-            q.emission = materials.faceLight(q.materialId, state, quad.emissive());
+            q.emission = materials.faceLight(q.materialId, sprite, state, quad.emissive());
             // Portal blocks never take the translucent/glass path: the nether portal is a self-lit
             // animated swirl and the end portal shows the overworld's starfield over a black void,
             // both shaded by dedicated branches in world.rchit. Force them into the SOLID bucket

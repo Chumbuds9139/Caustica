@@ -249,7 +249,7 @@ public final class RtTerrain {
     /** How many sections the picture shows, or 0 while a good part of the world is still on its way. */
     public static int settledSections() {
         int waiting = INSTANCE.missing.size() + INSTANCE.inFlight.size();
-        return INSTANCE.ready && waiting * 10 <= INSTANCE.resident.size() ? INSTANCE.resident.size() : 0;
+        return INSTANCE.ready && waiting * 10 <= INSTANCE.desired.size() ? INSTANCE.resident.size() : 0;
     }
 
     /**
