@@ -121,6 +121,23 @@ bool vanillaRtSectionReady(uint64_t maskAddr, float3 hitPos, float3 dir) {
     return word < mask[6] && (mask[8 + word] & (1u << (bit & 31u))) != 0u;
 }
 
+// A shadow ray behind glass whose sprite has this average, coverage in w.
+//
+// Modeled as Beer-Lambert absorption (matching the water medium in world.rgen): a per-channel
+// extinction derived from how dark the average is, scaled by the average alpha (how much of the
+// sprite is glass-colorant vs. see-through frame), so saturated panes darken transmitted light
+// non-linearly. The caller multiplies the tints of stacked panes.
+RayAnswer throughGlass(float4 average, float3 tint) {
+    float3 avgColor = max(average.rgb * tint,
+            float3(1.0e-3, 1.0e-3, 1.0e-3));
+    float3 colorExtinction = max(-log(avgColor), float3(0.0, 0.0, 0.0));
+    // The neutral floor is a flat per-hit dimming, NOT scaled by alpha: vanilla clear glass has a low
+    // natural alpha, so folding it into the alpha-scaled term crushed it to near-zero for exactly the
+    // white/clear-glass case it's meant to cover.
+    return rayGoesOnTinted(
+            exp(-colorExtinction * average.a - TRANSLUCENT_NEUTRAL_EXTINCTION), false);
+}
+
 // Distant Horizons / Voxy terrain.
 public RayAnswer atDistantTerrain(WorldPushConstants pc, RayCandidate hit) {
     float3 hitPos = hit.origin + hit.dir * hit.t;
@@ -142,13 +159,17 @@ public RayAnswer atDistantTerrain(WorldPushConstants pc, RayCandidate hit) {
     }
     TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
     uint dhSurface = uint(pr.tint.w + 0.5);
-    if (dhSurface == DH_SURFACE_WATER && hit.shadow) {
+    if ((hit.geometry & 3u) == BUCKET_WATER && hit.shadow) {
         return rayGoesOnTinted(lerp(float3(1.0, 1.0, 1.0), pr.tint.rgb, WATER_SHADOW_TINT), true);
     }
     if ((dhSurface == DH_SURFACE_GLASS || dhSurface == DH_SURFACE_EMISSIVE_GLASS) && hit.shadow) {
         float opticalAlpha = clamp(asfloat(dhSurface == DH_SURFACE_EMISSIVE_GLASS
                 ? pr.aux1 : pr.aux0), 0.04, 0.80);
         return rayGoesOnTinted(glassTransmissionFilter(pr.tint.rgb, opticalAlpha) * 0.94, false);
+    }
+    if (dhSurface == DH_SURFACE_LOOK && hit.shadow && (pr.flags & TERRAIN_PRIM_TRANSLUCENT) != 0u) {
+        return throughGlass(ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId,
+                pc.restirModePacked)].average, pr.tint.rgb);
     }
     return rayStops();
 }
@@ -280,11 +301,6 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
     // This doesn't touch the atlas at all: a shadow ray only needs the pane's overall tint/opacity, so
     // MaterialHeader carries a precomputed whole-sprite average {r,g,b,a}; per-primitive biome tint is
     // applied here. The average is compiled once per resource epoch rather than copied per triangle.
-    //
-    // Modeled as Beer-Lambert absorption (matching the water medium in world.rgen): a per-channel
-    // extinction derived from how dark the average is, scaled by the average alpha (how much of the
-    // sprite is glass-colorant vs. see-through frame), so saturated panes darken transmitted light
-    // non-linearly. The caller multiplies the tints of stacked panes.
     if (bucket == BUCKET_TRANSLUCENT) {
         TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
         // The middle and the frame of a glass block have an average of their own (RtGlassLook.filter).
@@ -292,14 +308,7 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
         float4 average = part != 0u
                 ? float4((uint4(part, part, part, part) >> uint4(0u, 7u, 14u, 21u)) & 127u) / 127.0
                 : ConstPtr<MaterialHeader>(pc.materialTableAddr)[safeMaterialId(pr.materialId, pc.restirModePacked)].average;
-        float3 avgColor = max(average.rgb * pr.tint.rgb,
-                float3(1.0e-3, 1.0e-3, 1.0e-3));
-        float3 colorExtinction = max(-log(avgColor), float3(0.0, 0.0, 0.0));
-        // The neutral floor is a flat per-hit dimming, NOT scaled by alpha: vanilla clear glass has a low
-        // natural alpha, so folding it into the alpha-scaled term crushed it to near-zero for exactly the
-        // white/clear-glass case it's meant to cover.
-        return rayGoesOnTinted(
-                exp(-colorExtinction * average.a - TRANSLUCENT_NEUTRAL_EXTINCTION), false);
+        return throughGlass(average, pr.tint.rgb);
     }
 
     // Cutout geometry: alpha from the atlas. The primitive index restarts at 0 per geometry, so re-add this

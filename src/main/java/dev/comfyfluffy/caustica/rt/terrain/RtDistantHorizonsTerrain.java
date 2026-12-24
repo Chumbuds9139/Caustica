@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.rt.terrain;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.compat.DhQuadLayout;
 import dev.comfyfluffy.caustica.compat.DistantHorizonsCompat;
+import dev.comfyfluffy.caustica.compat.LodLooks;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -37,6 +38,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Experimental ray-traced coarse geometry sourced from DH's native render buffers. */
 public final class RtDistantHorizonsTerrain {
     public static final RtDistantHorizonsTerrain INSTANCE = new RtDistantHorizonsTerrain();
+    /** {@link LodLooks.Look#flags} of glass, and of what has holes in its texture (leaves). */
+    public static final int LOOK_GLASS = RtTerrainMesher.TERRAIN_PRIM_CUTOUT | RtTerrainMesher.TERRAIN_PRIM_TRANSLUCENT;
+    public static final int LOOK_CUTOUT = RtTerrainMesher.TERRAIN_PRIM_CUTOUT;
     /** ENTITY_BIT | PARTICLE_BIT is otherwise unused and still fits Vulkan's 24-bit custom index. */
     public static final int DH_INSTANCE_KIND = 0xC00000;
     /** Camera, shadow, GI and reflection rays all see native DH LOD triangles. */
@@ -109,6 +113,8 @@ public final class RtDistantHorizonsTerrain {
 
     private Proxy current;
     private Object world;
+    /** Epoch of the material registry that the proxy is made with. */
+    private long materialEpoch;
     private int anchorX = Integer.MIN_VALUE;
     private int anchorZ = Integer.MIN_VALUE;
     private long nextRefresh;
@@ -171,12 +177,18 @@ public final class RtDistantHorizonsTerrain {
             if (current != null || world != null) reset(ctx, true);
             return;
         }
+        if (world == newWorld && RtMaterialRegistry.INSTANCE.isReady()
+                && materialEpoch != RtMaterialRegistry.INSTANCE.epoch()) {
+            // Other resource packs: the old records name materials and places in the atlas that are gone.
+            world = null;
+        }
         if (world != newWorld) {
             // The DH upload hook may already have captured VBOs for this new ClientLevel. Reset only GPU
             // proxy/build state here; DistantHorizonsCompat scopes and clears old CPU captures by level
             // identity, so deleting the map again would erase fresh data that DH may never re-upload.
             reset(ctx, false);
             world = newWorld;
+            materialEpoch = RtMaterialRegistry.INSTANCE.epoch();
             // DH starts populating its repository after LevelRenderer. Avoid querying during world load.
             earliestBuildNanos = System.nanoTime() + 1_000_000_000L;
         }
@@ -657,7 +669,7 @@ public final class RtDistantHorizonsTerrain {
     }
 
     /** One captured pass decoded the way a BLAS batch decodes it; see {@link #decodePassForTest}. */
-    record DecodedPass(float[] positions, float[] prims, int solid, int emissive, int glass, int water) {
+    record DecodedPass(float[] positions, float[] uvs, float[] prims, int solid, int emissive, int glass, int water) {
     }
 
     /**
@@ -673,7 +685,7 @@ public final class RtDistantHorizonsTerrain {
         decodeDhBuffer(bytes, transparentPass, mesh, originX, originZ, packed,
                 new DhMaterialPalette(1, 2, 3, 4, 5, 6, 7, 8));
         packed.requireComplete();
-        return new DecodedPass(packed.positions, packed.prims, counts.solid, counts.emissive, counts.glass,
+        return new DecodedPass(packed.positions, packed.uvs, packed.prims, counts.solid, counts.emissive, counts.glass,
                 counts.water);
     }
 
@@ -708,6 +720,7 @@ public final class RtDistantHorizonsTerrain {
             int kind = classifyDhQuad(bytes, q, transparentPass, maxLocal);
             if (kind == DH_SKIP) continue;
             int material = bytes[q + 12] & 0xFF;
+            int look = DhQuadLayout.look(bytes, q);
 
             for (int v = 0; v < 4; v++) {
                 int p = q + v * DhQuadLayout.VERTEX_BYTES;
@@ -716,6 +729,13 @@ public final class RtDistantHorizonsTerrain {
                 xyz[out] = offsetX + DhQuadLayout.blockX(bytes, p);
                 xyz[out + 1] = mesh.originY() + DhQuadLayout.blockY(bytes, p);
                 xyz[out + 2] = offsetZ + DhQuadLayout.blockZ(bytes, p);
+            }
+
+            if (look != 0) {
+                MeshWriter writer = kind == DH_WATER ? packed.water : kind == DH_GLASS ? packed.glass : packed.solid;
+                writer.addLook(xyz, bytes, q, mesh.looks().get(look),
+                        (DhQuadLayout.flags(bytes, q) & DhQuadLayout.FLAG_WET) != 0);
+                continue;
             }
 
             // DH has already baked source texture and biome tint into vertex colour. Material identity is
@@ -1380,6 +1400,8 @@ public final class RtDistantHorizonsTerrain {
         static final int GLASS = 2;
         static final int EMISSIVE = 3;
         static final int EMISSIVE_GLASS = 4;
+        /** Shaded as the terrain nearby; see DH_SURFACE_LOOK in world_common.slang. */
+        static final int LOOK = 5;
 
         private SurfaceKind() {
         }
@@ -1435,6 +1457,31 @@ public final class RtDistantHorizonsTerrain {
             this.packed = packed;
             this.nextQuad = firstQuad;
             this.endQuad = Math.addExact(firstQuad, quadCount);
+        }
+
+        /** A face of a known block. Its record is that of the terrain nearby, but for the surface kind. */
+        void addLook(float[] p, byte[] bytes, int q, LodLooks.Look look, boolean wet) {
+            int r = bytes[q + 8] & 0xFF;
+            int g = bytes[q + 9] & 0xFF;
+            int b = bytes[q + 10] & 0xFF;
+            float scale = 1.0f / 255.0f;
+            int quad = nextQuad;
+            int flags = look.flags() | (wet
+                    ? RtTerrainMesher.TERRAIN_PRIM_RAIN_EXPOSED | RtTerrainMesher.TERRAIN_PRIM_RAIN_BIOME : 0);
+            addQuad(p, look.plainTint() ? r * scale : SRGB_TO_LINEAR[r], look.plainTint() ? g * scale : SRGB_TO_LINEAR[g],
+                    look.plainTint() ? b * scale : SRGB_TO_LINEAR[b], look.materialId(), SurfaceKind.LOOK, flags,
+                    wet ? 0.0f : RtSectionSnapshots.RAIN_SHELTER_FALLBACK, 0.0f);
+            for (int triangle = 0; triangle < 2; triangle++) {
+                packed.prims[quad * 24 + triangle * 12 + 3] = look.light();
+                // Not the corners, as the quad may be many blocks wide: where in the atlas the sprite is.
+                int uv = quad * 12 + triangle * 6;
+                packed.uvs[uv] = look.u0();
+                packed.uvs[uv + 1] = look.v0();
+                packed.uvs[uv + 2] = look.du();
+                packed.uvs[uv + 3] = look.dv();
+                packed.uvs[uv + 4] = 0.0f;
+                packed.uvs[uv + 5] = 0.0f;
+            }
         }
 
         void addQuad(float[] p, float r, float g, float b, int materialId, int surfaceKind,
@@ -1512,7 +1559,7 @@ public final class RtDistantHorizonsTerrain {
             out[offset + 6] = b;
             out[offset + 7] = surfaceKind;
             out[offset + 8] = Float.intBitsToFloat(materialId);
-            out[offset + 9] = Float.intBitsToFloat(dhMaterial); // TerrainPrim.flags: original DH mini-material
+            out[offset + 9] = Float.intBitsToFloat(dhMaterial); // original DH mini-material; with a look, TerrainPrim.flags
             out[offset + 10] = aux0Value;
             out[offset + 11] = aux1Value;
         }

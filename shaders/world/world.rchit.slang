@@ -98,12 +98,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payload.flags = unshadedTerrain(hit);
         return;
     }
-    // Native DH/Voxy LOD triangles participate in camera, GI, reflection and shadow rays through the
-    // same TLAS.
-    if ((hit.instance & DH_INSTANCE_KIND) == DH_INSTANCE_KIND) {
-        shadeDistantTerrain(pc, hit, payload);
-        return;
-    }
     shadeTerrain(pc, hit, HitTriangleVertexPosition(0), HitTriangleVertexPosition(1), HitTriangleVertexPosition(2),
             payload);
 #else
