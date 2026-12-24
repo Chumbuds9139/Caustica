@@ -311,14 +311,20 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (outlineColor == 0) {
             return;
         }
+        outlineOnlyColor = outlineColor;
+        capture(outlineOnly, () -> captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, -1,
+                uvMapping, 0));
+    }
+
+    /** Run {@code draw} with what it captures going {@code into} something else, and leave the capture under way as it was. */
+    private void capture(RtEntityCapture into, Runnable draw) {
         RtEntityCapture world = capture;
         Model<?> worldLayers = layeredModel;
         IntArrayList worldTriangles = layerTriangles.clone();
         int worldOrder = layeredOrder;
-        capture = outlineOnly;
-        outlineOnlyColor = outlineColor;
+        capture = into;
         try {
-            captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, -1, uvMapping, 0);
+            draw.run();
         } finally {
             capture = world;
             layeredModel = worldLayers;
@@ -326,6 +332,25 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             layerTriangles.addAll(worldTriangles);
             layeredOrder = worldOrder;
         }
+    }
+
+    private void captureOutlineGeometry(PoseStack poseStack, RenderType renderType,
+                                        SubmitNodeCollector.CustomGeometryRenderer customGeometryRenderer) {
+        capture.clearUvRemap();
+        capture.currentOrder = 0;
+        capture.currentPortalFlags = 0;
+        capture.currentPrimFlags = 0;
+        capture.currentGlint = 0;
+        capture.currentOpacity = 1.0f;
+        capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
+        capture.currentTexSlot = RtEntityTextures.INSTANCE.slotFor(renderType);
+        capture.currentMaterialId = RtEntityTextures.INSTANCE.materialIdFor(renderType, false);
+        customGeometryEmission = 0.0f;
+        customQuadVertexConsumer.begin(false);
+        customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
+        customQuadVertexConsumer.finish();
+        capture.requireCompleteQuads("custom outline " + renderType);
+        outlineOnlyColor = customQuadVertexConsumer.color;
     }
 
     private <S> void captureModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
@@ -1570,6 +1595,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public void submitCustomGeometry(PoseStack poseStack, RenderType renderType,
                                      SubmitNodeCollector.CustomGeometryRenderer customGeometryRenderer) {
         if (capture == null) {
+            return;
+        }
+        if (renderType != null && renderType.isOutline()) {
+            pendingOrder = 0;
+            // A glowing dragon fireball: its shape once more, in the colour of the outline and for the outline alone.
+            capture(outlineOnly, () -> captureOutlineGeometry(poseStack, renderType, customGeometryRenderer));
             return;
         }
         PrimitiveTopology topology = primitiveTopology(renderType);
