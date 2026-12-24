@@ -10,6 +10,7 @@
 layout(push_constant) uniform Push {
     mat4 curViewProj; // 0, 64B
     vec3 camOffset;   // 64, padded to 16B
+    float seeThrough; // 76 — not 0: drawn over whatever is in front of it
     vec4 color;       // 80, 16B
 } pc;
 

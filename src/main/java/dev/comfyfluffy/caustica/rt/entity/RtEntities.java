@@ -11,6 +11,7 @@ import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleGroup;
 import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.SingleQuadParticle;
+import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -23,8 +24,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -43,6 +47,7 @@ import dev.comfyfluffy.caustica.rt.RtGpuExecutor.TrackedGraphicsUse;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
+import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -317,6 +322,7 @@ public final class RtEntities {
     // Beacons and end gateways past the per-frame square, which vanilla still draws.
     private final FarBlockEntitySearch<BlockEntity> farBeSearch = new FarBlockEntitySearch<>();
     private final FarBeSource farBeSource = new FarBeSource();
+    private final RtSettledBlocks<BlockState> settledBlocks = new RtSettledBlocks<>();
     // (Re)builds recorded so far this frame, reset each beginFrame; gates new BE builds to BE_BUILDS_PER_FRAME.
     private int beBuildsThisFrame;
 
@@ -762,6 +768,7 @@ public final class RtEntities {
             }
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.blockEntities")) {
                 captureBlockEntities(ctx, build, mc, level, partial, rbx, rby, rbz);
+                captureSettledBlocks(ctx, build, level, rbx, rby, rbz);
             }
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.particles")) {
                 captureParticles(ctx, build, mc, partial, rbx, rby, rbz, projection, viewRotation);
@@ -1477,6 +1484,11 @@ public final class RtEntities {
         boolean reuseEnabled = CausticaConfig.Rt.Entities.STATIC_REUSE.value();
         int textureGeneration = RtEntityTextures.INSTANCE.generation();
         for (BeCandidate candidate : candidates) {
+            if (candidate.be instanceof PistonMovingBlockEntity) {
+                settledBlocks.moving(candidate.posKey);
+            }
+        }
+        for (BeCandidate candidate : candidates) {
             if (build.full() || build.count - firstBlockEntity >= maxBlockEntities()) {
                 break;
             }
@@ -1486,6 +1498,57 @@ public final class RtEntities {
             }
             updateBlockEntity(ctx, build, beDispatcher, candidate.be, partial, now, rbx, rby, rbz);
         }
+    }
+
+    /** A falling block has landed. Vanilla is told so by the server, to draw it until its terrain is ready. */
+    public void blockSettled(BlockPos pos, BlockState state) {
+        settledBlocks.settled(pos.asLong(), state, System.nanoTime());
+    }
+
+    /** Draw the blocks that have come to rest but are not part of the terrain yet, see {@link RtSettledBlocks}. */
+    private void captureSettledBlocks(RtContext ctx, FrameBuild build, ClientLevel level, int rbx, int rby, int rbz) {
+        long now = System.nanoTime();
+        settledBlocks.in(level);
+        settledBlocks.arrived(pos -> {
+            BlockState state = level.getBlockState(BlockPos.of(pos));
+            if (!state.isAir() && !state.hasBlockEntity()) {
+                settledBlocks.settled(pos, state, now);
+            }
+        });
+        if (settledBlocks.isEmpty()) {
+            return;
+        }
+        capture.reset();
+        collector.begin(capture, false);
+        collector.glow().clear();
+        try {
+            settledBlocks.draw(now, pos -> RtTerrain.isBehind(BlockPos.of(pos)), (pos, state) -> {
+                BlockPos at = BlockPos.of(pos);
+                if (build.full() || level.getBlockState(at) != state || state.getRenderShape() != RenderShape.MODEL) {
+                    return;
+                }
+                MovingBlockRenderState block = new MovingBlockRenderState();
+                block.randomSeedPos = at;
+                block.blockPos = at;
+                block.blockState = state;
+                block.biome = level.getBiome(at);
+                block.cardinalLighting = level.cardinalLighting();
+                block.lightEngine = level.getLightEngine();
+                resetPoseStack(blockEntityPoseStack);
+                blockEntityPoseStack.translate(at.getX() - rbx, at.getY() - rby, at.getZ() - rbz);
+                collector.submitMovingBlock(blockEntityPoseStack, block, 0);
+                build.logicalCount++;
+                RtFrameStats.FRAME.count("settledBlocks", 1);
+            });
+        } finally {
+            resetPoseStack(blockEntityPoseStack);
+            collector.begin(null, false);
+        }
+        if (capture.isEmpty() || build.count + 1 > tableCapacity) {
+            return;
+        }
+        sanitizePositions(capture.verts.elements(), capture.verts.size());
+        appendCapture(ctx, build, (float[]) null, -1, ENTITY_BIT, MASK_ALL);
     }
 
     /** Signature for a block entity type this frame has no cheap, complete signature for. */
@@ -2834,6 +2897,7 @@ public final class RtEntities {
         beCandidates.clear();
         beCandidatePool.clear();
         farBeSearch.clear();
+        settledBlocks.clear();
         farBeSource.clear();
         retainedGeometryBytes = 0L;
         collector.clearCaches();

@@ -6,11 +6,20 @@
 
 - **Powder snow and barriers in Voxy's terrain.** Distant powder snow was a pit in the mountain side, and invisible barrier
   blocks were walls.
-- **Switching ray tracing off shows the world.** Vanilla drew the sky and nothing else until F3+A was pressed, also when ray
-  tracing had stopped because of an error. And once F3+A had brought ray tracing back after an error, vanilla went on
+- **Switching ray tracing off shows the world.** Vanilla drew the sky and nothing else, also when ray tracing had stopped
+  because of an error. And once F3+A had brought ray tracing back after an error, vanilla went on
   drawing the world under it, which cost a lot of speed.
 - **Graphics cards with a single queue.** Minecraft and Caustica could hand it work at the same moment, which can crash the
   driver.
+- **Light of the End.** The beam of an end crystal was black instead of fading to white, and the rays of light that break out
+  of a dying dragon were missing.
+- **Sand that lands, blocks that pistons move.** They vanished for a moment when they came to rest, until the terrain around
+  them was ready.
+- **Blocks appear and vanish sooner.** What was placed or broken was first looked at in the next game tick, 50 ms later.
+- **Hitboxes and chunk borders (F3+B, F3+G)** are drawn. Until now they were not, and as long as they were on, they filled the
+  memory.
+- **Memory.** With ray tracing switched off in the settings, Caustica went on noting down every block that changed, and
+  terrain of Distant Horizons far behind the player was never let go.
 
 ## 0.5.0 — 2026-12-24
 

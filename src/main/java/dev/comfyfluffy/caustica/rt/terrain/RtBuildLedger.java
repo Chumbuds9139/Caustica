@@ -51,6 +51,11 @@ final class RtBuildLedger<T> {
         return newest.containsKey(key);
     }
 
+    /** Whether any build is under way whose result may still be shown. */
+    boolean isUnderWay(long key) {
+        return newest.containsKey(key) || overtaken.containsKey(key);
+    }
+
     void started(long key, T build) {
         T previous = newest.put(key, build);
         if (previous != null) {

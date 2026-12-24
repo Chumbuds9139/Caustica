@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.util.ARGB;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
@@ -115,6 +116,7 @@ public final class RtEntityCapture implements VertexConsumer {
     private final float[] qu = new float[4], qv = new float[4];
     private final float[] qnx = new float[4], qny = new float[4], qnz = new float[4];
     private final int[] qcol = new int[4];
+    private final float[] sx = new float[4], sy = new float[4], sz = new float[4], su = new float[4], sv = new float[4];
     private final Vector3f scratch = new Vector3f(); // baked-quad position transform scratch
     private static final int RESOLVE_CAP = 128; // quads of one model resolveCoplanar still compares pair by pair
     private final List<RtCoplanarQuads.Quad> modelQuads = new ArrayList<>(); // its scratch, reused
@@ -455,7 +457,55 @@ public final class RtEntityCapture implements VertexConsumer {
     }
 
     private void emitQuad() {
+        if (qcol[0] != qcol[1] || qcol[0] != qcol[2] || qcol[0] != qcol[3]) {
+            emitGradient();
+            return;
+        }
         appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, currentEmission);
+    }
+
+    /** How many strips stand in for a quad whose corners have different colours. */
+    static final int GRADIENT_STRIPS = 12;
+
+    /**
+     * A primitive has one colour, but the beam of an end crystal fades from black to white over its whole length. So
+     * such a quad becomes strips across the direction in which it changes most.
+     */
+    private void emitGradient() {
+        boolean along = difference(qcol[0], qcol[1]) + difference(qcol[3], qcol[2])
+                >= difference(qcol[0], qcol[3]) + difference(qcol[1], qcol[2]);
+        // The strips go from the edge a-b to the edge d-c.
+        int a = 0, b = along ? 3 : 1, c = 2, d = along ? 1 : 3;
+        int step = Math.max(Math.max(channelStep(qcol[a], qcol[d]), channelStep(qcol[b], qcol[c])), 1);
+        int strips = Math.min(GRADIENT_STRIPS, step);
+        for (int s = 0; s < strips; s++) {
+            float from = (float) s / strips, to = (float) (s + 1) / strips, middle = 0.5f * (from + to);
+            stripCorner(a, a, d, from);
+            stripCorner(d, a, d, to);
+            stripCorner(b, b, c, from);
+            stripCorner(c, b, c, to);
+            int color = ARGB.srgbLerp(0.5f, ARGB.srgbLerp(middle, qcol[a], qcol[d]), ARGB.srgbLerp(middle, qcol[b], qcol[c]));
+            appendQuad(sx, sy, sz, null, su, sv, qnx[0], qny[0], qnz[0], color, false, currentEmission);
+        }
+    }
+
+    private void stripCorner(int corner, int from, int to, float t) {
+        sx[corner] = qx[from] + (qx[to] - qx[from]) * t;
+        sy[corner] = qy[from] + (qy[to] - qy[from]) * t;
+        sz[corner] = qz[from] + (qz[to] - qz[from]) * t;
+        su[corner] = qu[from] + (qu[to] - qu[from]) * t;
+        sv[corner] = qv[from] + (qv[to] - qv[from]) * t;
+    }
+
+    private static int difference(int a, int b) {
+        return Math.abs(ARGB.alpha(a) - ARGB.alpha(b)) + Math.abs(ARGB.red(a) - ARGB.red(b))
+                + Math.abs(ARGB.green(a) - ARGB.green(b)) + Math.abs(ARGB.blue(a) - ARGB.blue(b));
+    }
+
+    /** Strips worth having between two colours: neighbours differ by 8 of 255 or more. */
+    private static int channelStep(int a, int b) {
+        return Math.max(Math.max(Math.abs(ARGB.alpha(a) - ARGB.alpha(b)), Math.abs(ARGB.red(a) - ARGB.red(b))),
+                Math.max(Math.abs(ARGB.green(a) - ARGB.green(b)), Math.abs(ARGB.blue(a) - ARGB.blue(b)))) / 8;
     }
 
     /**

@@ -10,6 +10,7 @@
 layout(push_constant) uniform Push {
     mat4 curViewProj; // 0, 64B (unused here; kept so both stages share one push range)
     vec3 camOffset;   // 64, padded to 16B — camera's position in the terrain's rebase space
+    float seeThrough; // 76 — not 0: drawn over whatever is in front of it
     vec4 color;       // 80, 16B
 } pc;
 
@@ -29,7 +30,7 @@ const uint CULL_PRIMARY = 0x02u;
 
 void main() {
     float dist = length(vCamRel);
-    if (dist < 1.0e-4) {
+    if (dist < 1.0e-4 || pc.seeThrough != 0.0) {
         outColor = pc.color;
         return;
     }

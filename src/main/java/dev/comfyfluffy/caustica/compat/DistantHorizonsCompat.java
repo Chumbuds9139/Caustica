@@ -144,10 +144,44 @@ public final class DistantHorizonsCompat {
             LOD_MESHES.put(pos, new LodMesh(pos, version, originX, originY, originZ, width,
                     dataPointWidth, opaqueCopy, transparentCopy));
             LOD_REVISION.incrementAndGet();
+            pruneUnasked();
         } catch (Throwable ignored) {
             // DH is optional and changes internals between releases. A failed capture must never break the
             // renderer; the existing mesh (if any) remains usable until a later successful upload.
         }
+    }
+
+    /**
+     * Captures used to accumulate forever while the player travelled. Keep a generous grace budget before pruning: DH
+     * can transiently omit a section while swapping LOD levels, and deleting it immediately would create a hole until
+     * that VBO happened to be uploaded again.
+     */
+    private static void prune(Set<Long> active) {
+        lastPruneNanos = System.nanoTime();
+        long retainedBudget = Math.min(Integer.MAX_VALUE, (long) active.size() * 2L + 128L);
+        if (LOD_MESHES.size() > retainedBudget) {
+            for (var entry : LOD_MESHES.entrySet()) {
+                long pos = entry.getKey();
+                if (!active.contains(pos)) LOD_MESHES.remove(pos, entry.getValue());
+            }
+        }
+    }
+
+    private static final long UNASKED_PRUNE_NANOS = 10_000_000_000L;
+    private static volatile long lastPruneNanos = System.nanoTime();
+
+    /** With ray tracing off, or Voxy in charge, nobody asks for the captures; they are kept for when somebody does. */
+    private static void pruneUnasked() {
+        if (System.nanoTime() - lastPruneNanos < UNASKED_PRUNE_NANOS) return;
+        lastPruneNanos = System.nanoTime();
+        Minecraft.getInstance().execute(() -> {
+            try {
+                Set<Long> active = RenderApi.INSTANCE.activeLodPositions();
+                if (!active.isEmpty()) prune(active);
+            } catch (Throwable ignored) {
+                // As in lodMeshesSnapshot: the list of sections is not there in every DH version.
+            }
+        });
     }
 
     public static List<LodMesh> lodMeshesSnapshot() {
@@ -171,16 +205,7 @@ public final class DistantHorizonsCompat {
                 return new ArrayList<>(LOD_MESHES.values());
             }
 
-            // Captures used to accumulate forever while the player travelled. Keep a generous grace
-            // budget before pruning: DH can transiently omit a section while swapping LOD levels, and deleting
-            // it immediately would create a hole until that VBO happened to be uploaded again.
-            long retainedBudget = Math.min(Integer.MAX_VALUE, (long) active.size() * 2L + 128L);
-            if (LOD_MESHES.size() > retainedBudget) {
-                for (var entry : LOD_MESHES.entrySet()) {
-                    long pos = entry.getKey();
-                    if (!active.contains(pos)) LOD_MESHES.remove(pos, entry.getValue());
-                }
-            }
+            prune(active);
 
             ArrayList<LodMesh> result = new ArrayList<>(Math.min(active.size(), LOD_MESHES.size()));
             for (long pos : active) {

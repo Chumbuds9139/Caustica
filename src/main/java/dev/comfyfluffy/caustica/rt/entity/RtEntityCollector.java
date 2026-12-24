@@ -1531,7 +1531,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         PrimitiveTopology topology = primitiveTopology(renderType);
         boolean lines = topology == PrimitiveTopology.LINES || topology == PrimitiveTopology.DEBUG_LINES
                 || renderType == RenderTypes.lines() || renderType == RenderTypes.linesTranslucent();
-        if (!lines && topology != PrimitiveTopology.QUADS) {
+        boolean triangles = topology == PrimitiveTopology.TRIANGLES; // the light a dying dragon breaks up in
+        if (!lines && !triangles && topology != PrimitiveTopology.QUADS) {
             return;
         }
         boolean beaconBeam = !lines && isBeaconBeam(renderType);
@@ -1571,7 +1572,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         // Beacon and end gateway beams are full-bright in vanilla; without self-emission the beam would
         // only show where something else lights it.
-        // A lightning bolt is drawn unlit and without a texture; the guardian's beam asks for full light per
+        // A lightning bolt is drawn unlit and without a texture, and so are a dying dragon's rays; the guardian's beam asks for full light per
         // vertex (see RtCustomQuadVertexConsumer).
         boolean lightning = !lines && isLightning(renderType);
         if (lightning) {
@@ -1588,7 +1589,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                 customGeometryRenderer.render(poseStack.last(), lineVertexConsumer);
                 lineVertexConsumer.finish();
             } else {
-                customQuadVertexConsumer.begin();
+                customQuadVertexConsumer.begin(triangles);
                 customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
                 customQuadVertexConsumer.finish();
                 capture.requireCompleteQuads("custom geometry " + renderType);
@@ -1617,7 +1618,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return false;
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
-        return ((RenderSetupAccessor) setup).caustica$pipeline() == RenderPipelines.LIGHTNING;
+        RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
+        return pipeline == RenderPipelines.LIGHTNING || pipeline == RenderPipelines.DRAGON_RAYS;
     }
 
     private static boolean isBeaconBeam(RenderType renderType) {
@@ -1643,9 +1645,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         private int color;
         private int light;
         private boolean pending;
+        private boolean triangles;
+        private int corner;
+        private float firstX, firstY, firstZ, firstU, firstV;
+        private int firstColor;
 
-        void begin() {
+        void begin(boolean triangles) {
             pending = false;
+            this.triangles = triangles;
+            corner = 0;
         }
 
         void finish() {
@@ -1662,6 +1670,22 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                     ? RtEntityCapture.PRIM_FLAG_LIGHT_PASSES : 0;
             capture.addVertex(x, y, z, color, u, v, 0, 0, nx, ny, nz);
             pending = false;
+            if (!triangles) {
+                return;
+            }
+            // A triangle is a quad that ends where it began.
+            if (corner == 0) {
+                firstX = x;
+                firstY = y;
+                firstZ = z;
+                firstU = u;
+                firstV = v;
+                firstColor = color;
+            }
+            if (++corner == 3) {
+                capture.addVertex(firstX, firstY, firstZ, firstColor, firstU, firstV, 0, 0, nx, ny, nz);
+                corner = 0;
+            }
         }
 
         @Override

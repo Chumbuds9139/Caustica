@@ -66,7 +66,7 @@ import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
  * no {@code sampleShading}), so occlusion itself stays pixel-rate; only the silhouette edges get antialiased.
  */
 final class RtBlockOutlineFeature implements RtOverlayFeature {
-    // mat4 curViewProj (0, 64B) + vec3 camOffset (64, padded to 16B) + vec4 color (80, 16B) = 96B.
+    // mat4 curViewProj (0, 64B) + vec3 camOffset (64) + float seeThrough (76) + vec4 color (80, 16B) = 96B.
     private static final int PUSH_BYTES = 96;
     // Vanilla's default (non-high-contrast) outline colour: ARGB.black(102) ~= rgba(0,0,0,0.4).
     private static final float OUTLINE_ALPHA = 102f / 255f;
@@ -241,7 +241,7 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
                 viewProj.get(0, push);
                 RtEntities entities = RtEntities.INSTANCE;
                 push.putFloat(64, entities.glowCamOffsetX()).putFloat(68, entities.glowCamOffsetY())
-                        .putFloat(72, entities.glowCamOffsetZ());
+                        .putFloat(72, entities.glowCamOffsetZ()).putFloat(76, 0f);
                 push.putFloat(80, 0f).putFloat(84, 0f).putFloat(88, 0f).putFloat(92, OUTLINE_ALPHA);
                 VK10.vkCmdPushConstants(cmd, pipeline.layout,
                         VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT, 0, push);
