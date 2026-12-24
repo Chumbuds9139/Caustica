@@ -6,6 +6,8 @@ import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 import net.minecraft.client.gui.render.GuiRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Redirect the vanilla GUI/HUD into a transparent overlay target ({@code RtUiOverlay}), regardless of HDR
@@ -14,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.At;
  * destination via {@code gameRenderer.mainRenderTarget()} once and uses it for every GUI draw range (and the
  * after-blur depth clear), so redirecting that single expression routes all GUI rendering into the overlay.
  * The overlay is composited back over the world after {@code GuiRenderer.render} returns (see {@code
- * GameRendererMixin}) — its {@code draw} TAIL did not fire on in-game HUD frames. Post chains are
- * unaffected — they operate on the real main target.
+ * GameRendererMixin}) — its {@code draw} TAIL did not fire on in-game HUD frames. Post chains operate on the
+ * real main target, so what the blur behind a menu is to cover is composited early.
  */
 @Mixin(GuiRenderer.class)
 public abstract class GuiRendererMixin {
@@ -27,5 +29,11 @@ public abstract class GuiRendererMixin {
 			return RtUiOverlay.beginAndRedirect(original);
 		}
 		return original;
+	}
+
+	@Inject(method = "draw",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;processBlurEffect()V"))
+	private void caustica$blurTheHudToo(CallbackInfo ci) {
+		RtUiOverlay.mergeBeforeBlur();
 	}
 }

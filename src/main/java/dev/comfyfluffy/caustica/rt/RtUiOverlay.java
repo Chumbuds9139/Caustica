@@ -258,6 +258,20 @@ public final class RtUiOverlay {
         }
     }
 
+    /**
+     * Vanilla blurs all that lies behind a menu in one go: the world, the HUD, name tags. The blur works on the main
+     * target, so bring there what the overlay holds up to now, and let the menu itself start on an empty one. The HDR
+     * picture is another image, which no blur reaches; there the HUD stays in the overlay.
+     */
+    public static void mergeBeforeBlur() {
+        if (!usedThisFrame || overlay == null || RtComposite.INSTANCE.isHdrPresentActive()) {
+            return;
+        }
+        compositeIfUsed();
+        RenderSystem.getDevice().createCommandEncoder().clearColorTexture(overlay.getColorTexture(), TRANSPARENT);
+        usedThisFrame = true;
+    }
+
     private static TextureTarget ensureSized(RenderTarget main) {
         if (overlay == null) {
             overlay = new TextureTarget("caustica UI overlay", main.width, main.height, GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
