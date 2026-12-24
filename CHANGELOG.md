@@ -19,7 +19,15 @@
   them was ready.
 - **Blocks appear and vanish sooner.** What was placed or broken was first looked at in the next game tick, 50 ms later.
 - **Items fly to whoever picks them up** instead of vanishing on the spot, and the ghost of an elder guardian appears.
+- **Name tags look like vanilla's.** They were faint, and are white now; behind blocks they shimmer through, except for
+  players who sneak; and the line that servers show below a name (health, for example) is there.
 - **The world border** can be seen.
+- **No coloured noise over the picture after the size of the window changed.** The layer with block outlines, name
+  tags and the like could go on reading an image that no longer existed, because the driver gives new images the
+  handles of old ones. The display, exposure and depth of field stages had the same flaw.
+- **Block outlines and name tags do not vanish for the rest of the session** after many different characters were
+  shown in name tags (Chinese names, for example) or resource packs were reloaded several times.
+- **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
   powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.
 - **Hitboxes and chunk borders (F3+B, F3+G)** are drawn. Until now they were not, and as long as they were on, they filled the

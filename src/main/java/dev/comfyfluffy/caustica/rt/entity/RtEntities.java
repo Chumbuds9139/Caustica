@@ -286,6 +286,7 @@ public final class RtEntities {
     // reimplementation of that logic. Positions are rebase-space (same convention as glowBatches); consumed
     // by RtNameTagFeature's raster pass, which reuses glowCamOffset{X,Y,Z} (same camera, same frame).
     private final List<NameTagEntity> nameTagBatches = new ArrayList<>();
+    private static final float NAME_TAG_LINE = 9.0f * 1.15f * 0.025f; // how far a name moves up over the score below it
 
     /** This frame's visible name tags, or an empty list if none (or name tags are disabled). */
     public List<NameTagEntity> nameTagBatches() {
@@ -443,7 +444,7 @@ public final class RtEntities {
     /** One visible name tag: display text + the attachment point's world position (rebase-space, same
      *  convention as entity capture — see {@link RtEntities#glowCamOffsetX()} for the camera-relative
      *  offset needed to finish the transform to camera-relative space). */
-    public record NameTagEntity(Component text, float x, float y, float z) {
+    public record NameTagEntity(Component text, float x, float y, float z, boolean bright) {
     }
 
     private record Motion(long dispAddr, float rigidX, float rigidY, float rigidZ) {
@@ -897,7 +898,7 @@ public final class RtEntities {
                 // `capture`: doing so would make every frame's mesh a non-rigid transform of the last
                 // whenever the camera turns, defeating rigid-reuse/motion-vector fitting for every
                 // name-tagged entity. RtWorldOverlay renders them in a completely separate raster pass.
-                if (nameTags && !firstPersonSelf && state.nameTag != null) {
+                if (nameTags && !firstPersonSelf && (state.nameTag != null || state.scoreText != null)) {
                     captureNameTag(level, state, ix, iy, iz, rbx, rby, rbz);
                 }
                 collector.begin(capture, true);
@@ -1071,11 +1072,21 @@ public final class RtEntities {
         // for any particular entity's own collision shape, so pass an empty CollisionContext directly.
         HitResult hit = level.clip(new ClipContext(cameraState.pos, new Vec3(wx, wy, wz),
                 ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, CollisionContext.empty()));
-        if (hit.getType() != HitResult.Type.MISS) {
-            return; // a block is between the camera and the tag
+        boolean hidden = hit.getType() != HitResult.Type.MISS; // a block is between the camera and the tag
+        if (hidden && state.isDiscrete) {
+            return; // who sneaks is not given away by the name
         }
-        nameTagBatches.add(new NameTagEntity(state.nameTag,
-                (float) wx - rbx, (float) wy - rby, (float) wz - rbz));
+        boolean bright = !hidden && !state.isDiscrete;
+        float x = (float) wx - rbx;
+        float y = (float) wy - rby;
+        float z = (float) wz - rbz;
+        if (state.scoreText != null) {
+            nameTagBatches.add(new NameTagEntity(state.scoreText, x, y, z, bright));
+            y += NAME_TAG_LINE;
+        }
+        if (state.nameTag != null) {
+            nameTagBatches.add(new NameTagEntity(state.nameTag, x, y, z, bright));
+        }
     }
 
     /**

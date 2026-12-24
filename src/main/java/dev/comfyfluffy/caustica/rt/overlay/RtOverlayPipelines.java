@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.overlay;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.KHRAccelerationStructure;
@@ -39,6 +40,7 @@ import java.nio.LongBuffer;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
+import dev.comfyfluffy.caustica.rt.accel.RtImage;
 
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 
@@ -344,7 +346,8 @@ public final class RtOverlayPipelines {
 
         /** Point binding {@code binding} at {@code view} (GENERAL layout); no-op when already bound. */
         public void bind(RtContext ctx, int binding, long view) {
-            if (boundViews[binding] == view) {
+            long identity = RtImage.identity(view);
+            if (boundViews[binding] == identity) {
                 return;
             }
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -355,7 +358,7 @@ public final class RtOverlayPipelines {
                         .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(info);
                 VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
             }
-            boundViews[binding] = view;
+            boundViews[binding] = identity;
         }
 
         public void destroy(VkDevice vk) {
@@ -416,7 +419,8 @@ public final class RtOverlayPipelines {
 
         /** Point binding 0 at {@code view}, sampled with {@code sampler}; no-op when already bound. */
         public void bind(RtContext ctx, long view, long sampler) {
-            if (boundView == view) {
+            long identity = RtImage.identity(view);
+            if (boundView == identity) {
                 return;
             }
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -427,7 +431,7 @@ public final class RtOverlayPipelines {
                         .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(info);
                 VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
             }
-            boundView = view;
+            boundView = identity;
         }
 
         public void destroy(VkDevice vk) {
@@ -475,27 +479,49 @@ public final class RtOverlayPipelines {
      * end up sampling the final page's atlas instead of their own. Each distinct view gets its own
      * descriptor set instead, allocated and written EXACTLY ONCE ({@link #allocateAndBind}) — never mutated
      * again — so callers should cache the returned handle per view (e.g. an
-     * {@code IdentityHashMap<GpuTextureView, Long>}) and reuse it across frames; the underlying texture view
-     * is expected to be stable for the session (a font atlas page doesn't get recreated), so there's nothing
-     * to rebind after the first time.
+     * {@code IdentityHashMap<GpuTextureView, Long>}) and reuse it across frames for as long as the view is open.
+     * There is no end to the views (each resource reload makes new font atlas pages, and one language's glyphs
+     * can fill dozens), so another Vulkan pool is added whenever the last one is full.
      */
     public static final class SampledImageSetPool {
         public final long layout;
-        private final long pool;
+        private final int setsPerPool;
+        private final String label;
+        private final LongArrayList pools = new LongArrayList();
+        private int freeSets;
 
-        private SampledImageSetPool(long layout, long pool) {
+        private SampledImageSetPool(long layout, int setsPerPool, String label) {
             this.layout = layout;
-            this.pool = pool;
+            this.setsPerPool = setsPerPool;
+            this.label = label;
+        }
+
+        private void addPool(RtContext ctx) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(1, stack);
+                poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(setsPerPool);
+                VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
+                        .maxSets(setsPerPool).pPoolSizes(poolSizes);
+                LongBuffer p = stack.mallocLong(1);
+                check(VK10.vkCreateDescriptorPool(ctx.vk(), dpci, null, p), "vkCreateDescriptorPool(" + label + ")");
+                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_DESCRIPTOR_POOL, p.get(0), label + " descriptor pool");
+                pools.add(p.get(0));
+                freeSets = setsPerPool;
+            }
         }
 
         /** Allocate a fresh descriptor set from this pool and write {@code view}/{@code sampler} into it once. */
         public long allocateAndBind(RtContext ctx, long view, long sampler) {
             VkDevice vk = ctx.vk();
+            if (freeSets == 0) {
+                addPool(ctx);
+            }
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkDescriptorSetAllocateInfo dsai = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
-                        .descriptorPool(pool).pSetLayouts(stack.longs(layout));
+                        .descriptorPool(pools.getLong(pools.size() - 1)).pSetLayouts(stack.longs(layout));
                 LongBuffer pSet = stack.mallocLong(1);
                 check(VK10.vkAllocateDescriptorSets(vk, dsai, pSet), "vkAllocateDescriptorSets(sampled image set pool)");
+                freeSets--;
                 long set = pSet.get(0);
 
                 VkDescriptorImageInfo.Buffer info = VkDescriptorImageInfo.calloc(1, stack);
@@ -510,12 +536,16 @@ public final class RtOverlayPipelines {
 
         /** Frees every descriptor set ever allocated from this pool, along with the pool and layout. */
         public void destroy(VkDevice vk) {
-            VK10.vkDestroyDescriptorPool(vk, pool, null);
+            for (int i = 0; i < pools.size(); i++) {
+                VK10.vkDestroyDescriptorPool(vk, pools.getLong(i), null);
+            }
+            pools.clear();
+            freeSets = 0;
             VK10.vkDestroyDescriptorSetLayout(vk, layout, null);
         }
     }
 
-    public static SampledImageSetPool sampledImageSetPool(RtContext ctx, int stageFlags, int maxSets, String label) {
+    public static SampledImageSetPool sampledImageSetPool(RtContext ctx, int stageFlags, int setsPerPool, String label) {
         VkDevice vk = ctx.vk();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer p = stack.mallocLong(1);
@@ -527,14 +557,7 @@ public final class RtOverlayPipelines {
             long dsl = p.get(0);
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, dsl, label + " descriptor set layout");
 
-            VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(1, stack);
-            poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(maxSets);
-            VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(maxSets).pPoolSizes(poolSizes);
-            check(VK10.vkCreateDescriptorPool(vk, dpci, null, p), "vkCreateDescriptorPool(" + label + ")");
-            long pool = p.get(0);
-            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_DESCRIPTOR_POOL, pool, label + " descriptor pool");
-
-            return new SampledImageSetPool(dsl, pool);
+            return new SampledImageSetPool(dsl, setsPerPool, label);
         }
     }
 
