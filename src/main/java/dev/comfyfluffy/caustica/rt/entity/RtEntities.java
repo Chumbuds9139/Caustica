@@ -261,14 +261,14 @@ public final class RtEntities {
     private Int2ObjectOpenHashMap<EntityPrev> prevVerts = new Int2ObjectOpenHashMap<>(entityMapCapacity());
     private Int2ObjectOpenHashMap<EntityPrev> curVerts = new Int2ObjectOpenHashMap<>(entityMapCapacity());
 
-    // This frame's glowing entities (see GlowEntity) + the camera-relative offset (camera pos - rebase
+    // What glows this frame + the camera-relative offset (camera pos - rebase
     // origin) their positions are captured against, for RtGlowOutlineFeature's raster pass. Rebuilt every frame.
-    private final List<GlowEntity> glowBatches = new ArrayList<>();
+    private final RtGlowShapes glowShapes = new RtGlowShapes(RtEntityTextures.INSTANCE::viewOfSlot);
     private float glowCamOffsetX, glowCamOffsetY, glowCamOffsetZ;
 
-    /** This frame's glowing entities, or an empty list if none (or glow is disabled). */
-    public List<GlowEntity> glowBatches() {
-        return glowBatches;
+    /** The shapes of this frame's glowing entities; empty if there are none (or glow is disabled). */
+    public RtGlowShapes glowShapes() {
+        return glowShapes;
     }
 
     public float glowCamOffsetX() {
@@ -286,7 +286,7 @@ public final class RtEntities {
     // This frame's visible name tags (see NameTagEntity), captured off the SAME EntityRenderState vanilla's
     // own EntityRenderer.extractNameTags already populates (shouldShowName/crosshair-look/distance rules,
     // computed as a side effect of the dispatcher.extractEntity call captureEntities already makes) — no
-    // reimplementation of that logic. Positions are rebase-space (same convention as glowBatches); consumed
+    // reimplementation of that logic. Positions are rebase-space (same convention as glowShapes); consumed
     // by RtNameTagFeature's raster pass, which reuses glowCamOffset{X,Y,Z} (same camera, same frame).
     private final List<NameTagEntity> nameTagBatches = new ArrayList<>();
     private static final float NAME_TAG_LINE = 9.0f * 1.15f * 0.025f; // how far a name moves up over the score below it
@@ -436,12 +436,6 @@ public final class RtEntities {
         TableSlot(RtBuffer buffer) {
             this.buffer = buffer;
         }
-    }
-
-    /** One glowing entity's body mesh (rebased-space positions, copied out of {@link #capture} before the
-     *  next entity resets it) plus its vanilla outline colour, for {@code RtGlowOutlineFeature}'s full-res raster
-     *  mask pass. Captured as a side effect of the normal RT capture — no extra posing/animation work. */
-    public record GlowEntity(float[] verts, int[] idx, int color) {
     }
 
     /** One visible name tag: display text + the attachment point's world position (rebase-space, same
@@ -835,7 +829,7 @@ public final class RtEntities {
         // In F5 third person it renders fully, like any other entity.
         boolean firstPerson = mc.options.getCameraType().isFirstPerson();
         curVerts.clear();
-        glowBatches.clear();
+        glowShapes.clear();
         nameTagBatches.clear();
         boolean glow = glowEnabled();
         boolean nameTags = nameTagsEnabled();
@@ -942,21 +936,17 @@ public final class RtEntities {
                 collector.begin(null, false);
                 resetPoseStack(entityPoseStack);
             }
-            if (capture.isEmpty()) {
-                continue; // non-model entity (arrow/etc.) — no body geometry captured
-            }
-            sanitizePositions(capture.verts.elements(), capture.verts.size());
             if (glow && !firstPersonSelf) {
                 // Vanilla never draws the local player's own body in first person (no model to outline —
                 // only the held-item hand), so it never shows the Glowing outline on yourself either. Our
                 // capture still meshes the first-person self (for reflections/shadows/GI), so the glow mask
                 // must explicitly skip it to match — otherwise it'd show an outline vanilla never would.
-                int glowColor = collector.outlineColor();
-                if (glowColor != 0) {
-                    glowBatches.add(new GlowEntity(copyTranslatedVertices(capture.verts,
-                            ix - rbx, iy - rby, iz - rbz), capture.idx.toIntArray(), glowColor));
-                }
+                collector.addGlow(glowShapes, capture, ix - rbx, iy - rby, iz - rbz);
             }
+            if (capture.isEmpty()) {
+                continue; // non-model entity (arrow/etc.) — no body geometry captured
+            }
+            sanitizePositions(capture.verts.elements(), capture.verts.size());
             // Motion vs last frame's posed mesh. New/topology-changed entities get one frame of camera-only
             // MV; rigid translation is packed into the table, deformation gets a disp buffer.
             Motion motion;
@@ -1046,17 +1036,6 @@ public final class RtEntities {
             poseStack.popPose();
         }
         poseStack.setIdentity();
-    }
-
-    private static float[] copyTranslatedVertices(FloatArrayList local, float tx, float ty, float tz) {
-        float[] placed = new float[local.size()];
-        float[] src = local.elements();
-        for (int i = 0; i < local.size(); i += 3) {
-            placed[i] = src[i] + tx;
-            placed[i + 1] = src[i + 1] + ty;
-            placed[i + 2] = src[i + 2] + tz;
-        }
-        return placed;
     }
 
     /**
@@ -2977,7 +2956,7 @@ public final class RtEntities {
         particlePrev.clear();
         particleCur.clear();
         particleDisp.clear();
-        glowBatches.clear();
+        glowShapes.clear();
         nameTagBatches.clear();
         resetPoseStack(blockEntityPoseStack);
         beCandidates.clear();

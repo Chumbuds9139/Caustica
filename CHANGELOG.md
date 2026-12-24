@@ -38,6 +38,9 @@
   `/tick freeze` holds the rest of the world.
 - **The ray-traced hand (off by default) stays sharp while you walk.** Its motion vectors had the way of the eye with
   the wrong sign, so the denoiser and DLSS looked for the hand in the wrong place.
+- **The outline of glowing things has their shape.** Dropped items, display entities and falling blocks had none at all,
+  nor had mobs that are invisible besides. A sword in the hand, armour and the like stood in a plain box, and flames
+  were framed with the mob that burned.
 - **New worlds get their picture in the list of worlds.** They stayed without one if ray tracing was on.
 - **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
   powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.

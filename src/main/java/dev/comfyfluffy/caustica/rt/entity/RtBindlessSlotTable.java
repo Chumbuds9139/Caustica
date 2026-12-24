@@ -41,6 +41,7 @@ final class RtBindlessSlotTable {
     // Identity, not equals: two distinct texture objects that happen to compare equal are still two
     // different images as far as the descriptor set is concerned.
     private final Map<Object, Integer> byOwner = new IdentityHashMap<>();
+    private final Map<Integer, Object> owners = new HashMap<>(); // byOwner the other way round
     private final List<Write> pending = new ArrayList<>();
     // Evaluated per allocation rather than captured, so lowering the configured maximum at runtime stops
     // handing out new slots immediately without invalidating the ones already in use.
@@ -102,6 +103,7 @@ final class RtBindlessSlotTable {
         byHandle.put(handle, slot); // a re-created texture re-points its handle at the newer slot
         if (owner != null) {
             byOwner.put(owner, slot);
+            owners.put(slot, owner);
         }
         pending.add(new Write(slot, handle));
         return slot;
@@ -131,6 +133,7 @@ final class RtBindlessSlotTable {
             }
             int slot = entry.getValue();
             it.remove();
+            owners.remove(slot);
             // The handle value may be reused by the driver for an unrelated image; forget the mapping so
             // a later shared() lookup cannot mistake that image for this slot.
             byHandle.values().removeIf(mapped -> mapped == slot);
@@ -142,6 +145,11 @@ final class RtBindlessSlotTable {
             retired++;
         }
         return retired;
+    }
+
+    /** The texture a slot was handed out for, or null when it is gone, or the slot has no single owner. */
+    Object ownerOf(int slot) {
+        return owners.get(slot);
     }
 
     /** The descriptor writes owed since the last drain; the caller performs them and they are cleared. */
@@ -167,6 +175,7 @@ final class RtBindlessSlotTable {
     void reset() {
         byHandle.clear();
         byOwner.clear();
+        owners.clear();
         pending.clear();
         nextSlot = 1;
         warnedFull = false;

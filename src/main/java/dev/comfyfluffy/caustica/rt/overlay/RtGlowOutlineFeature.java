@@ -7,9 +7,18 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.LongBuffer;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+
+import net.minecraft.util.ARGB;
 
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
@@ -18,15 +27,16 @@ import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import dev.comfyfluffy.caustica.rt.entity.RtEntities;
+import dev.comfyfluffy.caustica.rt.entity.RtGlowShapes;
 
 /**
  * Entity glow (Glowing-effect) outline — full-res, post-upscale, depth-less. Two passes:
  * <ol>
- *   <li>Re-rasterize this frame's glowing entities (their CPU-side capture positions, already kept around
- *   by {@link RtEntities} for BLAS refit) with a trivial unlit pipeline into a full-res RGBA8 mask
- *   (rgb = the entity's vanilla outline colour, a = coverage) — a mod-owned storage image. The camera
- *   transform mirrors the one {@code world.rgen} used this frame, so the silhouette lands pixel-exact on
- *   the ray-traced entity.</li>
+ *   <li>Re-rasterize what glows this frame ({@link RtGlowShapes}, from the CPU-side capture) with a trivial unlit
+ *   pipeline into a full-res RGBA8 mask (rgb = the vanilla outline colour, a = coverage) — a mod-owned storage
+ *   image. Like vanilla's, the pass leaves out what is a hole in the texture: an item is two square planes, a
+ *   helmet a whole box. The camera transform mirrors the one {@code world.rgen} used this frame, so the
+ *   silhouette lands pixel-exact on the ray-traced entity.</li>
  *   <li>Sobel-edge that mask and blend the ~2px boundary onto the composite target via fixed-function
  *   alpha blending.</li>
  * </ol>
@@ -34,25 +44,28 @@ import dev.comfyfluffy.caustica.rt.entity.RtEntities;
  * entity itself emissive.
  */
 final class RtGlowOutlineFeature implements RtOverlayFeature {
-    // mat4 curViewProj (0, 64B) + vec3 camOffset (64, padded to 16B) + vec4 color (80, 16B) = 96B.
-    private static final int MASK_PUSH_BYTES = 96;
+    private static final int MASK_PUSH_BYTES = 80; // mat4 curViewProj (0, 64B) + vec3 camOffset (64, padded to 16B)
     private static final int MASK_FORMAT = VK10.VK_FORMAT_R8G8B8A8_UNORM;
+    private static final int VERTEX_STRIDE = RtOverlayPipelines.VertexFormat.POSITION_TEX_COLOR.stride;
+    private static final int TEXTURES_PER_POOL = 16;
+
+    private record Draw(GpuTextureView texture, int firstVertex, int vertexCount) {
+    }
 
     private RtContext ctx;
     private RtOverlayPipelines.Pipeline maskPipeline;
     private RtOverlayPipelines.Pipeline compositePipeline;
     private RtOverlayPipelines.StorageImageSet compositeSet;
+    private RtOverlayPipelines.SampledImageSetPool textureSetPool;
+    private final Map<GpuTextureView, Long> textureSets = new IdentityHashMap<>();
+    private long sampler;
     private RtImage maskImage;
 
     // This frame's prepared draw data (valid between prepare() returning true and record()).
     private final Matrix4f viewProj = new Matrix4f();
     private float camOffX, camOffY, camOffZ;
     private RtBuffer vbo;
-    private RtBuffer ibo;
-    private int[] firstIndex;
-    private int[] indexCount;
-    private float[] colorRgba;
-    private int drawCount;
+    private final List<Draw> draws = new ArrayList<>();
 
     @Override
     public boolean prepare(RtContext ctx, RtOverlayFramePool pool, RtGpuExecutor.GraphicsUse graphicsUse,
@@ -60,55 +73,32 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
         if (!RtEntities.glowEnabled()) {
             return false;
         }
-        List<RtEntities.GlowEntity> batches = RtEntities.INSTANCE.glowBatches();
-        if (batches.isEmpty()) {
+        RtGlowShapes shapes = RtEntities.INSTANCE.glowShapes();
+        if (shapes.isEmpty()) {
             return false;
         }
         ensureResources(ctx, width, height);
 
-        // Merge every glowing entity's mesh into one vertex/index pair (indices rebased onto the merged
-        // vertex buffer); one draw per entity so each can push its own outline colour.
-        int totalVerts = 0;
-        int totalIdx = 0;
-        for (RtEntities.GlowEntity e : batches) {
-            totalVerts += e.verts().length / 3;
-            totalIdx += e.idx().length;
+        draws.clear();
+        int vertices = 0;
+        for (Map.Entry<GpuTextureView, RtGlowShapes.Batch> e : shapes.batches()) {
+            int count = e.getValue().colors().size();
+            draws.add(new Draw(e.getKey(), vertices, count));
+            vertices += count;
         }
-        float[] mergedVerts = new float[totalVerts * 3];
-        int[] mergedIdx = new int[totalIdx];
-        drawCount = batches.size();
-        firstIndex = new int[drawCount];
-        indexCount = new int[drawCount];
-        colorRgba = new float[drawCount * 4];
-        int vOff = 0;
-        int iOff = 0;
-        int vBase = 0;
-        for (int i = 0; i < drawCount; i++) {
-            RtEntities.GlowEntity e = batches.get(i);
-            float[] verts = e.verts();
-            System.arraycopy(verts, 0, mergedVerts, vOff, verts.length);
-            int[] idx = e.idx();
-            firstIndex[i] = iOff;
-            indexCount[i] = idx.length;
-            for (int j = 0; j < idx.length; j++) {
-                mergedIdx[iOff + j] = idx[j] + vBase;
+        long bytes = (long) vertices * VERTEX_STRIDE;
+        vbo = pool.acquireVertex(ctx, bytes, "glow vbo");
+        ByteBuffer out = MemoryUtil.memByteBuffer(vbo.mapped, Math.toIntExact(bytes)).order(ByteOrder.LITTLE_ENDIAN);
+        for (Map.Entry<GpuTextureView, RtGlowShapes.Batch> e : shapes.batches()) {
+            float[] v = e.getValue().vertices().elements();
+            int count = e.getValue().colors().size();
+            for (int i = 0; i < count; i++) {
+                int o = i * RtGlowShapes.VERTEX_FLOATS;
+                out.putFloat(v[o]).putFloat(v[o + 1]).putFloat(v[o + 2]).putFloat(v[o + 3]).putFloat(v[o + 4]);
+                out.putInt(ARGB.toABGR(e.getValue().colors().getInt(i))); // R8G8B8A8_UNORM memory order
             }
-            int color = e.color();
-            colorRgba[i * 4] = ((color >> 16) & 0xFF) / 255f;
-            colorRgba[i * 4 + 1] = ((color >> 8) & 0xFF) / 255f;
-            colorRgba[i * 4 + 2] = (color & 0xFF) / 255f;
-            colorRgba[i * 4 + 3] = ((color >>> 24) & 0xFF) / 255f;
-            vOff += verts.length;
-            iOff += idx.length;
-            vBase += verts.length / 3;
         }
-
-        vbo = pool.acquireVertex(ctx, (long) mergedVerts.length * Float.BYTES, "glow vbo");
-        ibo = pool.acquireIndex(ctx, (long) mergedIdx.length * Integer.BYTES, "glow ibo");
-        MemoryUtil.memFloatBuffer(vbo.mapped, mergedVerts.length).put(mergedVerts);
-        MemoryUtil.memIntBuffer(ibo.mapped, mergedIdx.length).put(mergedIdx);
-        vbo.flush(0L, (long) mergedVerts.length * Float.BYTES);
-        ibo.flush(0L, (long) mergedIdx.length * Integer.BYTES);
+        vbo.flush(0L, bytes);
 
         viewProj.set(RtComposite.INSTANCE.currentViewProjection());
         camOffX = RtEntities.INSTANCE.glowCamOffsetX();
@@ -120,10 +110,14 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
     private void ensureResources(RtContext ctx, int width, int height) {
         this.ctx = ctx;
         if (maskPipeline == null) {
-            maskPipeline = new RtOverlayPipelines.Spec("entity_glow.vert.spv", "entity_glow.frag.spv")
-                    .vertex(RtOverlayPipelines.VertexFormat.POSITION)
+            textureSetPool = RtOverlayPipelines.sampledImageSetPool(ctx, VK10.VK_SHADER_STAGE_FRAGMENT_BIT,
+                    TEXTURES_PER_POOL, "glow mask");
+            sampler = RtOverlayPipelines.createNearestClampSampler(ctx, "glow mask");
+            maskPipeline = new RtOverlayPipelines.Spec("name_tag.vert.spv", "entity_glow.frag.spv")
+                    .vertex(RtOverlayPipelines.VertexFormat.POSITION_TEX_COLOR)
                     .attachment(MASK_FORMAT)
-                    .push(MASK_PUSH_BYTES, VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT)
+                    .push(MASK_PUSH_BYTES, VK10.VK_SHADER_STAGE_VERTEX_BIT)
+                    .descriptorSetLayout(textureSetPool.layout)
                     .build(ctx, "glow mask");
             compositeSet = RtOverlayPipelines.storageImageSet(ctx, 1, VK10.VK_SHADER_STAGE_FRAGMENT_BIT, "glow composite");
             compositePipeline = new RtOverlayPipelines.Spec("overlay_fullscreen_triangle.vert.spv", "entity_glow_composite.frag.spv")
@@ -140,6 +134,7 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
                     "glow outline mask " + width + "x" + height, VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         }
         compositeSet.bind(ctx, 0, maskImage.view);
+        textureSets.keySet().removeIf(GpuTextureView::isClosed);
     }
 
     @Override
@@ -149,16 +144,15 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
                 RtWorldOverlay.beginColorRendering(cmd, stack, maskImage.view, width, height, true);
                 VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, maskPipeline.handle);
                 VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(vbo.handle), stack.longs(0L));
-                VK10.vkCmdBindIndexBuffer(cmd, ibo.handle, 0, VK10.VK_INDEX_TYPE_UINT32);
                 ByteBuffer push = stack.malloc(MASK_PUSH_BYTES);
                 viewProj.get(0, push);
-                for (int i = 0; i < drawCount; i++) {
-                    push.putFloat(64, camOffX).putFloat(68, camOffY).putFloat(72, camOffZ);
-                    push.putFloat(80, colorRgba[i * 4]).putFloat(84, colorRgba[i * 4 + 1])
-                            .putFloat(88, colorRgba[i * 4 + 2]).putFloat(92, colorRgba[i * 4 + 3]);
-                    VK10.vkCmdPushConstants(cmd, maskPipeline.layout,
-                            VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT, 0, push);
-                    VK10.vkCmdDrawIndexed(cmd, indexCount[i], 1, firstIndex[i], 0, 0);
+                push.putFloat(64, camOffX).putFloat(68, camOffY).putFloat(72, camOffZ).putFloat(76, 0f);
+                VK10.vkCmdPushConstants(cmd, maskPipeline.layout, VK10.VK_SHADER_STAGE_VERTEX_BIT, 0, push);
+                LongBuffer set = stack.mallocLong(1);
+                for (Draw draw : draws) {
+                    VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, maskPipeline.layout, 0,
+                            set.put(0, textureSets.computeIfAbsent(draw.texture, this::textureSet)), null);
+                    VK10.vkCmdDraw(cmd, draw.vertexCount, 1, draw.firstVertex, 0);
                 }
                 RtWorldOverlay.endRendering(cmd);
             }
@@ -174,6 +168,10 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
                 RtWorldOverlay.endRendering(cmd);
             }
         }
+    }
+
+    private long textureSet(GpuTextureView texture) {
+        return textureSetPool.allocateAndBind(ctx, ((VulkanGpuTextureView) texture).vkImageView(), sampler);
     }
 
     @Override
@@ -192,6 +190,15 @@ final class RtGlowOutlineFeature implements RtOverlayFeature {
         if (compositeSet != null) {
             compositeSet.destroy(ctx.vk());
             compositeSet = null;
+        }
+        if (textureSetPool != null) {
+            textureSetPool.destroy(ctx.vk());
+            textureSetPool = null;
+        }
+        textureSets.clear();
+        if (sampler != 0L) {
+            VK10.vkDestroySampler(ctx.vk(), sampler, null);
+            sampler = 0L;
         }
         if (maskImage != null) {
             maskImage.destroy();
