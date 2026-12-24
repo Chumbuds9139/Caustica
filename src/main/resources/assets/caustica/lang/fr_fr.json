@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "Votre GPU peine, les réglages les plus légers sont donc utilisés.",
 	"caustica.options.rt.recommended.memory.title": "Caustica : mémoire insuffisante",
 	"caustica.options.rt.recommended.memory.message": "Réglez la mémoire de Minecraft sur %1$s Go dans votre launcher.",
+	"caustica.options.rt.stopped.title": "Caustica : ray tracing arrêté",
+	"caustica.options.rt.stopped.message": "Après une erreur, Minecraft affiche le monde lui-même. Appuyez sur F3+A pour réessayer.",
 	"caustica.options.rt.moonSize": "Taille de la lune",
 	"caustica.options.rt.moonSize.tooltip": "Taille de la lune. Plus grande donne des ombres lunaires plus douces.",
 	"caustica.options.rt.sunSouthTilt": "Inclinaison du soleil de midi",

@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "Your GPU is struggling, so the lightest settings are used.",
 	"caustica.options.rt.recommended.memory.title": "Caustica: low on memory",
 	"caustica.options.rt.recommended.memory.message": "Set Minecraft's memory to %1$s GB in your launcher.",
+	"caustica.options.rt.stopped.title": "Caustica: ray tracing stopped",
+	"caustica.options.rt.stopped.message": "An error occurred, so Minecraft draws the world itself. Press F3+A to try again.",
 	"caustica.options.rt.moonSize": "Moon Size",
 	"caustica.options.rt.moonSize.tooltip": "Size of the moon. Larger gives softer moonlight shadows.",
 	"caustica.options.rt.sunSouthTilt": "Noon Sun Tilt",

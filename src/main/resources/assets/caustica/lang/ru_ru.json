@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "Видеокарта не справляется, поэтому выбраны самые лёгкие настройки.",
 	"caustica.options.rt.recommended.memory.title": "Caustica: мало памяти",
 	"caustica.options.rt.recommended.memory.message": "Установите в лаунчере %1$s ГБ памяти для Minecraft.",
+	"caustica.options.rt.stopped.title": "Caustica: трассировка лучей остановлена",
+	"caustica.options.rt.stopped.message": "Из-за ошибки мир рисует сам Minecraft. Нажмите F3+A, чтобы попробовать снова.",
 	"caustica.options.rt.moonSize": "Размер луны",
 	"caustica.options.rt.moonSize.tooltip": "Размер луны. Больше — мягче тени от луны.",
 	"caustica.options.rt.sunSouthTilt": "Наклон полуденного солнца",

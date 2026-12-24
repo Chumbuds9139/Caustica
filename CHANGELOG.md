@@ -25,6 +25,8 @@
 - **Switching ray tracing off shows the world.** Vanilla drew the sky and nothing else, also when ray tracing had stopped
   because of an error. And once F3+A had brought ray tracing back after an error, vanilla went on
   drawing the world under it, which cost a lot of speed.
+- **A notice when ray tracing stops because of an error.** The picture changed to vanilla's without a word; now a message in
+  the corner says so, and that F3+A tries again.
 - **Graphics cards with a single queue.** Minecraft and Caustica could hand it work at the same moment, which can crash the
   driver.
 - **Light of the End.** The beam of an end crystal was black instead of fading to white, and the rays of light that break out
@@ -34,6 +36,8 @@
 - **Blocks appear and vanish sooner.** What was placed or broken was first looked at in the next game tick, 50 ms later.
 - **Items fly to whoever picks them up** instead of vanishing on the spot, and the ghost of an elder guardian appears.
 - **The world border** can be seen.
+- **Blindness and darkness** (warden, sculk shrieker) take the sight away as they do in vanilla, and so do lava and
+  powder snow around the head. They had no effect on the ray-traced picture. The gloom of a wither is back as well.
 - **Hitboxes and chunk borders (F3+B, F3+G)** are drawn. Until now they were not, and as long as they were on, they filled the
   memory.
 - **Memory.** With ray tracing switched off in the settings, Caustica went on noting down every block that changed, and

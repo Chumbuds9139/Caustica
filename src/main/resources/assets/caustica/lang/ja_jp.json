@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "GPU の負荷が高いため、最も軽い設定にしました。",
 	"caustica.options.rt.recommended.memory.title": "Caustica：メモリ不足",
 	"caustica.options.rt.recommended.memory.message": "ランチャーで Minecraft のメモリを %1$s GB にしてください。",
+	"caustica.options.rt.stopped.title": "Caustica：レイトレーシングが停止しました",
+	"caustica.options.rt.stopped.message": "エラーが発生したため、通常の描画に切り替えました。F3+A で再試行できます。",
 	"caustica.options.rt.moonSize": "月の大きさ",
 	"caustica.options.rt.moonSize.tooltip": "月の大きさ。大きいほど月明かりの影が柔らかくなります。",
 	"caustica.options.rt.sunSouthTilt": "正午の太陽の傾き",

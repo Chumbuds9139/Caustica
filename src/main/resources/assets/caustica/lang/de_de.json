@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "Deine GPU kommt nicht hinterher, daher gelten die leichtesten Einstellungen.",
 	"caustica.options.rt.recommended.memory.title": "Caustica: Speicher knapp",
 	"caustica.options.rt.recommended.memory.message": "Stelle den Speicher für Minecraft im Launcher auf %1$s GB.",
+	"caustica.options.rt.stopped.title": "Caustica: Raytracing angehalten",
+	"caustica.options.rt.stopped.message": "Nach einem Fehler zeichnet Minecraft die Welt selbst. F3+A versucht es erneut.",
 	"caustica.options.rt.moonSize": "Mondgröße",
 	"caustica.options.rt.moonSize.tooltip": "Größe des Mondes. Größer gibt weichere Mondschatten.",
 	"caustica.options.rt.sunSouthTilt": "Mittags-Sonnenneigung",

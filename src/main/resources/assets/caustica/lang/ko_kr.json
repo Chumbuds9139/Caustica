@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "GPU 부하가 커서 가장 가벼운 설정을 사용합니다.",
 	"caustica.options.rt.recommended.memory.title": "Caustica: 메모리 부족",
 	"caustica.options.rt.recommended.memory.message": "런처에서 Minecraft 메모리를 %1$s GB로 설정하세요.",
+	"caustica.options.rt.stopped.title": "Caustica: 레이 트레이싱 중지됨",
+	"caustica.options.rt.stopped.message": "오류가 발생하여 기본 화면으로 전환했습니다. F3+A를 누르면 다시 시도합니다.",
 	"caustica.options.rt.moonSize": "달 크기",
 	"caustica.options.rt.moonSize.tooltip": "달의 크기. 클수록 달빛 그림자가 부드러워집니다.",
 	"caustica.options.rt.sunSouthTilt": "정오 태양 기울기",

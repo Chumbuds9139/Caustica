@@ -265,6 +265,8 @@
 	"caustica.options.rt.recommended.slow.message": "显卡负荷过重，已改用最轻的设置。",
 	"caustica.options.rt.recommended.memory.title": "Caustica：内存不足",
 	"caustica.options.rt.recommended.memory.message": "请在启动器把 Minecraft 的内存调到 %1$s GB。",
+	"caustica.options.rt.stopped.title": "Caustica：光线追踪已停止",
+	"caustica.options.rt.stopped.message": "发生错误，改由原版画面显示。按 F3+A 可以重试。",
 	"caustica.options.rt.moonSize": "月亮大小",
 	"caustica.options.rt.moonSize.tooltip": "月亮的大小。越大月光影子越柔和。",
 	"caustica.options.rt.sunSouthTilt": "正午太阳南偏角",
