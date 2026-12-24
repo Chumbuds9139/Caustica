@@ -60,8 +60,8 @@ import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
  * <p>Edge AA follows {@link RtGlowOutlineFeature}'s mask/composite split rather than drawing straight onto
  * {@code main}: the line list rasterizes at {@link RtDeviceBringup#overlayMsaaSamples()} into a transient
  * MSAA scratch attachment that dynamic rendering resolve-averages into a single-sample mask, then a tiny
- * composite pass alpha-blends that mask onto {@code main}. Since every line pixel is the same flat colour
- * (rgb = 0,0,0), per-sample coverage averages straight into a fractional alpha with no colour-bleed risk —
+ * composite pass blends that mask onto {@code main}. The colours are premultiplied, so per-sample coverage
+ * averages straight into a fractional alpha with no colour-bleed risk —
  * the occlusion {@code discard} in {@code block_outline.frag} still runs once per fragment (not per sample,
  * no {@code sampleShading}), so occlusion itself stays pixel-rate; only the silhouette edges get antialiased.
  */
@@ -74,6 +74,9 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
     // height (then clamps to the device's max) so the line reads as the same relative thickness regardless
     // of window/render resolution — a fixed pixel width looks disproportionately thick on a smaller screen.
     private static final float LINE_WIDTH_PX_AT_REFERENCE = 2.0f;
+    // The accessibility option "high contrast block outline": a bright line on a wide black one, like vanilla's.
+    private static final int HIGH_CONTRAST_COLOR = -11010079;
+    private static final float HIGH_CONTRAST_BORDER_PX = 7.0f;
     private static final float REFERENCE_HEIGHT = 1080f;
 
     private RtContext ctxRef;
@@ -88,6 +91,7 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
     private RtBuffer vbo;
     private int vertexCount;
     private long boundSet;
+    private boolean highContrast;
 
     @Override
     public boolean prepare(RtContext ctx, RtOverlayFramePool pool, RtGpuExecutor.GraphicsUse graphicsUse,
@@ -121,6 +125,7 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
         if (!shouldRenderForGameMode(pos)) {
             return false;
         }
+        highContrast = state.highContrast();
         VoxelShape shape = state.shape();
         float baseX = pos.getX() - terrain.blockX;
         float baseY = pos.getY() - terrain.blockY;
@@ -202,7 +207,7 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
                     .build(ctx, "block outline");
             compositeSet = RtOverlayPipelines.storageImageSet(ctx, 1, VK10.VK_SHADER_STAGE_FRAGMENT_BIT, "block outline composite");
             compositePipeline = new RtOverlayPipelines.Spec("overlay_fullscreen_triangle.vert.spv", "overlay_passthrough_composite.frag.spv")
-                    .blend(RtOverlayPipelines.Blend.ALPHA)
+                    .blend(RtOverlayPipelines.Blend.PREMULTIPLIED_ALPHA) // resolved over a clear background
                     .attachment(RtWorldOverlay.TARGET_FORMAT)
                     .descriptorSetLayout(compositeSet.layout)
                     .build(ctx, "block outline composite");
@@ -233,19 +238,18 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
                 VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout, 0,
                         stack.longs(boundSet), null);
                 VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(vbo.handle), stack.longs(0L));
-                float desiredWidthPx = LINE_WIDTH_PX_AT_REFERENCE * (height / REFERENCE_HEIGHT);
-                float lineWidth = RtDeviceBringup.wideLinesEnabled()
-                        ? Math.min(desiredWidthPx, RtDeviceBringup.maxLineWidth()) : 1.0f;
-                VK10.vkCmdSetLineWidth(cmd, lineWidth);
                 ByteBuffer push = stack.malloc(PUSH_BYTES);
                 viewProj.get(0, push);
                 RtEntities entities = RtEntities.INSTANCE;
                 push.putFloat(64, entities.glowCamOffsetX()).putFloat(68, entities.glowCamOffsetY())
                         .putFloat(72, entities.glowCamOffsetZ()).putFloat(76, 0f);
-                push.putFloat(80, 0f).putFloat(84, 0f).putFloat(88, 0f).putFloat(92, OUTLINE_ALPHA);
-                VK10.vkCmdPushConstants(cmd, pipeline.layout,
-                        VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT, 0, push);
-                VK10.vkCmdDraw(cmd, vertexCount, 1, 0, 0);
+                if (highContrast) {
+                    drawLines(cmd, push, height, HIGH_CONTRAST_BORDER_PX, 0f, 0f, 0f, 1f);
+                    drawLines(cmd, push, height, LINE_WIDTH_PX_AT_REFERENCE, (HIGH_CONTRAST_COLOR >> 16 & 255) / 255f,
+                            (HIGH_CONTRAST_COLOR >> 8 & 255) / 255f, (HIGH_CONTRAST_COLOR & 255) / 255f, 1f);
+                } else {
+                    drawLines(cmd, push, height, LINE_WIDTH_PX_AT_REFERENCE, 0f, 0f, 0f, OUTLINE_ALPHA);
+                }
                 RtWorldOverlay.endRendering(cmd);
             }
 
@@ -260,6 +264,17 @@ final class RtBlockOutlineFeature implements RtOverlayFeature {
                 RtWorldOverlay.endRendering(cmd);
             }
         }
+    }
+
+    /** Draw the edges in a colour already multiplied by its alpha. */
+    private void drawLines(VkCommandBuffer cmd, ByteBuffer push, int height, float width, float r, float g, float b,
+                           float a) {
+        VK10.vkCmdSetLineWidth(cmd, RtDeviceBringup.wideLinesEnabled()
+                ? Math.min(width * (height / REFERENCE_HEIGHT), RtDeviceBringup.maxLineWidth()) : 1.0f);
+        push.putFloat(80, r).putFloat(84, g).putFloat(88, b).putFloat(92, a);
+        VK10.vkCmdPushConstants(cmd, pipeline.layout,
+                VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT, 0, push);
+        VK10.vkCmdDraw(cmd, vertexCount, 1, 0, 0);
     }
 
     @Override
