@@ -37,6 +37,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructurePropertiesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceDescriptorIndexingProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelinePropertiesKHR;
+import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkSubmitInfo;
 
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
@@ -239,6 +240,17 @@ public final class RtContext {
 
     Object deviceQueueHostLock() {
         return deviceQueueHostLock;
+    }
+
+    /**
+     * What to hold while a queue is used. A card with one queue for everything has Caustica's compute thread submit to
+     * the very queue Minecraft draws and presents with, and Vulkan leaves it to the callers to take turns.
+     *
+     * <p>Taken after {@link RtPresentThread#exclusively}, never before it.
+     */
+    public static Object queueLock(VkQueue queue) {
+        RtContext ctx = instance;
+        return ctx != null && ctx.computeQueue.vkQueue().address() == queue.address() ? ctx.deviceQueueHostLock : queue;
     }
 
     public int shaderGroupHandleSize() {
@@ -653,7 +665,9 @@ public final class RtContext {
             RtDebugLabels.name(this, VK10.VK_OBJECT_TYPE_FENCE, fence, "submitSync fence");
 
             VkSubmitInfo si = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(cmd));
-            check(VK10.vkQueueSubmit(graphicsQueue.vkQueue(), si, fence), "vkQueueSubmit");
+            synchronized (queueLock(graphicsQueue.vkQueue())) {
+                check(VK10.vkQueueSubmit(graphicsQueue.vkQueue(), si, fence), "vkQueueSubmit");
+            }
             check(VK10.vkWaitForFences(vk, pFence, true, Long.MAX_VALUE), "vkWaitForFences");
 
             VK10.vkDestroyFence(vk, fence, null);
@@ -663,9 +677,11 @@ public final class RtContext {
 
     public void waitIdle() {
         // vkDeviceWaitIdle is externally synchronized against every queue owned by the device.
-        synchronized (deviceQueueHostLock) {
-            RtPresentThread.INSTANCE.exclusively(() -> check(VK10.vkDeviceWaitIdle(vk), "vkDeviceWaitIdle"));
-        }
+        RtPresentThread.INSTANCE.exclusively(() -> {
+            synchronized (deviceQueueHostLock) {
+                check(VK10.vkDeviceWaitIdle(vk), "vkDeviceWaitIdle");
+            }
+        });
     }
 
     public void destroy() {

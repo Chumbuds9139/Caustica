@@ -92,8 +92,12 @@ public final class CausticaClient implements ClientModInitializer {
 		// world. Fixes stale geometry persisting across an End→Overworld switch (coords alone aren't
 		// world-unique). Resource reloads do NOT fire this; that path is handled separately.
 		InvalidateRenderStateCallback.EVENT.register(() -> {
+			if (VanillaRenderController.INSTANCE.isRebuildingVanilla()) {
+				return; // ray tracing was just switched off, or broke down
+			}
 			RtTerrain.requestFullClear();
 			RtComposite.INSTANCE.resetFailureLatch(); // F3+A doubles as manual RT recovery after a latched failure
+			VanillaRenderController.INSTANCE.resetFailureLatch();
 		});
 
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {

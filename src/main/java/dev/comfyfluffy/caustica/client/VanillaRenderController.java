@@ -5,6 +5,7 @@ import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
+import net.minecraft.client.Minecraft;
 
 public final class VanillaRenderController {
 	public static final VanillaRenderController INSTANCE = new VanillaRenderController();
@@ -14,6 +15,9 @@ public final class VanillaRenderController {
 	private boolean projectionCaptured;
 	private boolean worldSkipped;
 	private boolean failureLatched;
+	/** Vanilla has missed frames since its terrain was last built from nothing. */
+	private boolean vanillaBehind;
+	private boolean rebuildingVanilla;
 	private boolean loggedActive;
 	private boolean loggedWaitingForRtPlayerSection;
 	private boolean loggedRtPlayerSectionReady;
@@ -39,6 +43,7 @@ public final class VanillaRenderController {
 		}
 
 		if (!this.rtActive) {
+			this.bringVanillaUpToDate();
 			return;
 		}
 
@@ -51,7 +56,34 @@ public final class VanillaRenderController {
 			}
 		} else {
 			logInactive(this.inactiveReason);
+			if (this.failureLatched || RtComposite.INSTANCE.hasFailed()) {
+				this.bringVanillaUpToDate();
+			}
 		}
+	}
+
+	/**
+	 * Vanilla takes over for good. While ray tracing ran, it collected in every frame which chunks came and which
+	 * sections changed, but the renderer that needs to know was skipped: it would draw the sky and nothing else.
+	 * So it builds everything anew.
+	 */
+	private void bringVanillaUpToDate() {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (!this.vanillaBehind || minecraft.level == null) {
+			return;
+		}
+		this.vanillaBehind = false;
+		this.rebuildingVanilla = true;
+		try {
+			minecraft.levelExtractor.allChanged();
+		} finally {
+			this.rebuildingVanilla = false;
+		}
+	}
+
+	/** Whether the render-state invalidation that is being announced is only about vanilla's own terrain. */
+	public boolean isRebuildingVanilla() {
+		return this.rebuildingVanilla;
 	}
 
 	public void markProjectionCaptured() {
@@ -93,6 +125,7 @@ public final class VanillaRenderController {
 
 	public void markWorldSkipped() {
 		this.worldSkipped = true;
+		this.vanillaBehind = true;
 	}
 
 	public boolean wasWorldSkippedThisFrame() {
@@ -140,6 +173,12 @@ public final class VanillaRenderController {
 			return "main render target textures are not ready";
 		}
 		return null;
+	}
+
+	/** Try again after a failure, together with {@link RtComposite#resetFailureLatch()}. */
+	public void resetFailureLatch() {
+		// Left set, ray tracing would come back but vanilla would go on drawing the world under it.
+		this.failureLatched = false;
 	}
 
 	private void latchFailure(String reason) {
