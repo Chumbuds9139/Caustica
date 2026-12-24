@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Powder snow and barriers in Voxy's terrain.** Distant powder snow was a pit in the mountain side, and invisible barrier
+  blocks were walls.
+
 ## 0.5.0 — 2026-12-24
 
 ### New

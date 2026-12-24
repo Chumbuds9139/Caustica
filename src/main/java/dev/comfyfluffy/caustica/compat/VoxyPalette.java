@@ -33,6 +33,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -41,6 +42,7 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Vector3f;
 
@@ -216,7 +218,9 @@ final class VoxyPalette {
 
     private void classify(int id, BlockState state) {
         neutral(id);
-        if (state == null || state.isAir()) {
+        // Barriers are as solid as stone, but nobody sees them.
+        if (state == null || state.isAir()
+                || state.getRenderShape() == RenderShape.INVISIBLE && state.getFluidState().isEmpty()) {
             kind[id] = VoxyLodMesher.KIND_AIR;
             return;
         }
@@ -343,7 +347,9 @@ final class VoxyPalette {
 
     /** Whether the block fills most of its cell: full footprint and at least roughly half height. */
     private static boolean solidFootprint(BlockState state) {
-        VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        // One sinks into powder snow, but it looks like a full block.
+        VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block()
+                : state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
         if (shape.isEmpty()) return false;
         double width = shape.max(Direction.Axis.X) - shape.min(Direction.Axis.X);
         double depth = shape.max(Direction.Axis.Z) - shape.min(Direction.Axis.Z);
