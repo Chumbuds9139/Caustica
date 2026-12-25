@@ -2665,7 +2665,7 @@ public final class RtComposite {
                 try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dof")) {
                     dofPipeline.ensureSize(displayW, displayH);
                     dofPipeline.dispatch(cmd, stack, displayW, displayH, renderW, renderH,
-                            rrOutput.view, rrOutput.image, gDepth.view);
+                            rrOutput.view, rrOutput.image, gDepth.view, frameProjection);
                 }
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
             }
