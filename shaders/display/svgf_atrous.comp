@@ -31,7 +31,7 @@ layout(binding = 0, set = 0, rgba16f) uniform readonly  image2D colorIn;  // rgb
 layout(binding = 1, set = 0, rgba16f) uniform writeonly image2D colorOut; // rgb colour, a variance
 layout(binding = 2, set = 0, r32f)    uniform readonly  image2D viewZ;    // linear view depth
 layout(binding = 3, set = 0, rgba16f) uniform readonly  image2D normal;   // world normal (xyz) + roughness (w)
-layout(binding = 4, set = 0, rgba16f) uniform readonly  image2D moments;  // z = accumulated frame count
+layout(binding = 4, set = 0, rgba16f) uniform readonly  image2D moments;  // z = frames missing to a full history (and a fraction)
 layout(binding = 5, set = 0, rgba16f) uniform readonly  image2D albedo;   // reflectance guide (weights, re-modulation)
 layout(binding = 6, set = 0, rgba16f) uniform readonly  image2D ownLight; // what the first stage left out of the light
 
@@ -303,7 +303,7 @@ void main() {
             // History length, normalized by the 48-frame cap. Black = no history (the pixel is
             // being rebuilt from scratch this frame), white = fully converged. If walking turns
             // the screen dark here, the reprojection is rejecting history and THAT is the bug.
-            float f = clamp(imageLoad(moments, pix).z / 48.0, 0.0, 1.0);
+            float f = clamp(1.0 - floor(imageLoad(moments, pix).z) / 48.0, 0.0, 1.0);
             dbg = vec3(f);
         } else if (pc.debugMode == 11) {
             // Variance driving the edge stop, on a log scale so both tails are readable.

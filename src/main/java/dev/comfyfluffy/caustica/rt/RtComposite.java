@@ -169,6 +169,11 @@ public final class RtComposite {
     private static final long PATH_RECORDS_PER_PIXEL = 4L;
     // Reflected from PackedRestirReservoir's std430 array stride (world_layout_probe.slang).
     private static final long RESTIR_RECORD_BYTES = RestirReservoirData.BYTE_SIZE;
+
+    private static boolean isSvgfDebugView(int view) {
+        return view >= SVGF_DEBUG_FIRST && view <= SVGF_DEBUG_LAST;
+    }
+
     private static int debugView() {
         return CausticaConfig.Rt.Composite.DEBUG_VIEW.value();
     }
@@ -410,8 +415,10 @@ public final class RtComposite {
                 // burn an extra shadow ray plus bandwidth for buffers nothing reads.
                 flags |= FEATURE_NRD;
                 flags |= FEATURE_VIEWZ;
-            } else if (CausticaConfig.Rt.Denoise.ENABLED.value() && debugView() == 0) {
-                // SVGF needs gViewZ for its geometry-validated reprojection and its sky cutoff.
+            } else if (CausticaConfig.Rt.Denoise.ENABLED.value()
+                    && (debugView() == 0 || isSvgfDebugView(debugView()))) {
+                // SVGF needs gViewZ for its geometry-validated reprojection and its sky cutoff, in its own debug
+                // views as well: they showed how it did with the depth of the frame they were switched on in.
                 flags |= FEATURE_VIEWZ;
             }
         }
@@ -1983,7 +1990,7 @@ public final class RtComposite {
             // variance, luminance sigma), so unlike the guide views they must keep it RUNNING.
             // They exist because four rounds of fixes reasoned from the source produced no visible
             // change for the user; the filter's state has to be measured in the actual frame.
-            boolean svgfDebugView = debugView >= SVGF_DEBUG_FIRST && debugView <= SVGF_DEBUG_LAST;
+            boolean svgfDebugView = isSvgfDebugView(debugView);
             boolean svgfPath = !rrPath && CausticaConfig.Rt.Denoise.ENABLED.value()
                     && (debugView == 0 || svgfDebugView);
             float jitterX = 0f;
