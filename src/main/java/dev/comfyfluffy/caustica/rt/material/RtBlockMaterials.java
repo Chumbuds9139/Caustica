@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.util.ARGB;
@@ -649,8 +650,7 @@ public final class RtBlockMaterials {
     }
 
     static List<TextureAtlasSprite> blockSprites() {
-        TextureAtlas atlas = (TextureAtlas) Minecraft.getInstance().getTextureManager()
-                .getTexture(TextureAtlas.LOCATION_BLOCKS);
+        TextureAtlas atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
         List<TextureAtlasSprite> sprites = ((TextureAtlasAccessor) atlas).caustica$sprites();
         return sprites != null ? sprites : List.of();
     }
