@@ -1334,8 +1334,7 @@ public final class RtComposite {
      * Bring the world pipeline + LabPBR atlases up as soon as we're in a world and the block atlas is
      * loaded — <em>before</em> terrain tessellates — so the immutable material snapshot is available to
      * the first worker section. Driven from the client tick ahead of {@link RtTerrain#update}. No-op once
-     * the pipeline exists, while a reload rebuild is pending (the reload path rebuilds against the new
-     * atlas), or until we're in a world with the atlas ready. The heavy {@code _s}/{@code _n} atlases are
+     * the pipeline exists, while a reload is under way or left to {@link #composite}, or until we're in a world with the atlas ready. The heavy {@code _s}/{@code _n} atlases are
      * deliberately not built at the menu — only once a world is entered.
      */
     public void ensureResourcesReady(RtContext ctx) {
@@ -1346,7 +1345,13 @@ public final class RtComposite {
             startWorldPipelinePrewarm(ctx);
             return;
         }
-        if (reloadRebindRequested || blockAlbedoAtlasView() == 0L) {
+        if (blockAlbedoAtlasView() == 0L) {
+            return;
+        }
+        // After a reload composite() does this once the new atlas is there. But without terrain it is not called, and
+        // terrain waits for the materials: so after one while ray tracing was off, nobody would begin.
+        if (reloadRebindRequested && (RtTerrain.currentOrNull() != null || resourceReloadInFlight()
+                || !reloadedAtlasReady())) {
             return;
         }
         try {
