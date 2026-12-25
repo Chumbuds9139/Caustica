@@ -5,6 +5,7 @@ import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.SpriteContentsAccessor;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.ARGB;
@@ -426,8 +427,8 @@ final class RtTerrainOmm {
         float minU = Float.POSITIVE_INFINITY, minV = Float.POSITIVE_INFINITY;
         float maxU = Float.NEGATIVE_INFINITY, maxV = Float.NEGATIVE_INFINITY;
         for (long corner : uv) {
-            float u = Float.intBitsToFloat((int) (corner >>> 32));
-            float v = Float.intBitsToFloat((int) corner);
+            float u = UVPair.unpackU(corner);
+            float v = UVPair.unpackV(corner);
             minU = Math.min(minU, u);
             maxU = Math.max(maxU, u);
             minV = Math.min(minV, v);

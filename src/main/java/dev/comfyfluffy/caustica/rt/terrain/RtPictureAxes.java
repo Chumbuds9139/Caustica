@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.core.Direction;
 
 /** Which way the picture on a quad lies: where its u grows ({@code right}) and where its v does ({@code down}). */
@@ -25,17 +26,16 @@ record RtPictureAxes(Direction right, Direction down) {
         return right != null && down != null ? new RtPictureAxes(right, down) : null;
     }
 
-    /** UVPair.pack. */
     static long uv(float u, float v) {
-        return (long) Float.floatToRawIntBits(u) << 32 | Float.floatToRawIntBits(v) & 0xFFFFFFFFL;
+        return UVPair.pack(u, v);
     }
 
     static float u(long uv) {
-        return Float.intBitsToFloat((int) (uv >>> 32));
+        return UVPair.unpackU(uv);
     }
 
     static float v(long uv) {
-        return Float.intBitsToFloat((int) uv);
+        return UVPair.unpackV(uv);
     }
 
     private static Direction along(float x, float y, float z) {
