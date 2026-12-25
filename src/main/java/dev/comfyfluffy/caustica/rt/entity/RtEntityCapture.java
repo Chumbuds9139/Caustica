@@ -383,8 +383,8 @@ public final class RtEntityCapture implements VertexConsumer {
             pose.transformPosition(p.x(), p.y(), p.z(), scratch);
             long uv = quad.packedUV(i);
             qx[n] = scratch.x; qy[n] = scratch.y; qz[n] = scratch.z;
-            qu[n] = Float.intBitsToFloat((int) (uv >>> 32));
-            qv[n] = Float.intBitsToFloat((int) uv);
+            qu[n] = UVPair.unpackU(uv);
+            qv[n] = UVPair.unpackV(uv);
             qnx[n] = 0f; qny[n] = 0f; qnz[n] = 0f; // no authored normal → emitQuad falls back to geometric
             qcol[n] = color;
             if (++n == 4) {
@@ -453,8 +453,8 @@ public final class RtEntityCapture implements VertexConsumer {
                 position[3 * (to + k)] = q.x[k];
                 position[3 * (to + k) + 1] = q.y[k];
                 position[3 * (to + k) + 2] = q.z[k];
-                uv[2 * (to + k)] = Float.intBitsToFloat((int) (q.uv[k] >>> 32));
-                uv[2 * (to + k) + 1] = Float.intBitsToFloat((int) q.uv[k]);
+                uv[2 * (to + k)] = UVPair.unpackU(q.uv[k]);
+                uv[2 * (to + k) + 1] = UVPair.unpackV(q.uv[k]);
             }
             System.arraycopy(record, 6 * from, record, 6 * to, 24);
             for (int t = 0; t < 2; t++) {

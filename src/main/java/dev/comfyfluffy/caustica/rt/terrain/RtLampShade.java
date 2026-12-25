@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
 import dev.comfyfluffy.caustica.rt.RtCoplanarQuads;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 
 import java.util.List;
@@ -91,13 +92,13 @@ final class RtLampShade {
             return false;
         }
         return !q.cutout || !(q.texture instanceof TextureAtlasSprite sprite)
-                || !RtTerrainOmm.isHole(sprite, corner(q.uv, 32, a, b), corner(q.uv, 0, a, b));
+                || !RtTerrainOmm.isHole(sprite,
+                        at(UVPair.unpackU(q.uv[0]), UVPair.unpackU(q.uv[1]), UVPair.unpackU(q.uv[3]), a, b),
+                        at(UVPair.unpackV(q.uv[0]), UVPair.unpackV(q.uv[1]), UVPair.unpackV(q.uv[3]), a, b));
     }
 
-    /** One texture coordinate at (a, b); u is in the upper half of a packed pair, v in the lower. */
-    private static float corner(long[] uv, int shift, float a, float b) {
-        float from = Float.intBitsToFloat((int) (uv[0] >>> shift));
-        return from + a * (Float.intBitsToFloat((int) (uv[1] >>> shift)) - from)
-                + b * (Float.intBitsToFloat((int) (uv[3] >>> shift)) - from);
+    /** One texture coordinate at (a, b), from those of the corners 0, 1 and 3. */
+    private static float at(float from, float to1, float to3, float a, float b) {
+        return from + a * (to1 - from) + b * (to3 - from);
     }
 }

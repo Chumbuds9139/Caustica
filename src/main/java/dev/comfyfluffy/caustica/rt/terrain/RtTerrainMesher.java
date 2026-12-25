@@ -659,8 +659,8 @@ final class RtTerrainMesher {
                     continue;
                 }
                 for (int k = 0; k < 4; k++) {
-                    u[k] = Float.intBitsToFloat((int) (q.uv[k] >>> 32));
-                    v[k] = Float.intBitsToFloat((int) q.uv[k]);
+                    u[k] = UVPair.unpackU(q.uv[k]);
+                    v[k] = UVPair.unpackV(q.uv[k]);
                 }
                 float own = RtLightCollector.quadPower(q.x, q.y, q.z, u, v, q.sprite, q.materialId, q.emission,
                         q.tr, q.tg, q.tb, materials, place);
@@ -1017,16 +1017,16 @@ final class RtTerrainMesher {
         boolean sideOfPane;
     }
 
-    /** Append one triangle's 3 corner UVs (6 floats) from packed UVPairs. UVPair packs u in the high 32
-     *  bits, v in the low 32 (atlas-space, no sprite remap needed). */
+    /** Append one triangle's 3 corner UVs (6 floats) from packed UVPairs (atlas-space, no sprite remap
+     *  needed). Which half is u depends on the version of the game, so only UVPair takes them apart. */
     private static void addTriUv(Geom g, long pa, long pb, long pc) {
         FloatArrayList c = g.cornerUv;
-        c.add(Float.intBitsToFloat((int) (pa >>> 32)));
-        c.add(Float.intBitsToFloat((int) pa));
-        c.add(Float.intBitsToFloat((int) (pb >>> 32)));
-        c.add(Float.intBitsToFloat((int) pb));
-        c.add(Float.intBitsToFloat((int) (pc >>> 32)));
-        c.add(Float.intBitsToFloat((int) pc));
+        c.add(UVPair.unpackU(pa));
+        c.add(UVPair.unpackV(pa));
+        c.add(UVPair.unpackU(pb));
+        c.add(UVPair.unpackV(pb));
+        c.add(UVPair.unpackU(pc));
+        c.add(UVPair.unpackV(pc));
     }
 
     /** Append one triangle's 3 corner UVs (6 floats) from float u,v pairs (fluid path). */

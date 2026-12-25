@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt;
 
 import java.util.List;
+import net.minecraft.client.model.geom.builders.UVPair;
 
 /**
  * Sorts out the quads of one block model that share a place (the same 4 corners, any winding). A rasterizer
@@ -209,8 +210,8 @@ public final class RtCoplanarQuads {
     }
 
     private static boolean sameUv(long a, long b) {
-        return Math.abs(Float.intBitsToFloat((int) (a >>> 32)) - Float.intBitsToFloat((int) (b >>> 32))) < SAME_UV
-                && Math.abs(Float.intBitsToFloat((int) a) - Float.intBitsToFloat((int) b)) < SAME_UV;
+        return Math.abs(UVPair.unpackU(a) - UVPair.unpackU(b)) < SAME_UV
+                && Math.abs(UVPair.unpackV(a) - UVPair.unpackV(b)) < SAME_UV;
     }
 
     /** Which corner of {@code q} lies where corner {@code k} of {@code other} does. */
