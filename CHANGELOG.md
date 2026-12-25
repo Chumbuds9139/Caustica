@@ -101,6 +101,8 @@
   the rest of the session.
 - **3D Skin Layers and Entity Model Features.** The raised outer layers of players' skins were flat with ray tracing, and
   parts of a resource pack's models that have a texture of their own had the mob's.
+- **EntityCulling and MoreCulling.** With EntityCulling, chests, signs, banners and the like that were behind you or behind
+  a wall had no shadow and no reflection. With MoreCulling, item frames were missing and only their items hung there.
 
 ## 0.5.0 — 2026-12-24
 
