@@ -1066,6 +1066,17 @@ public final class RtAccel {
                 "frame TLAS " + count + " instances");
     }
 
+    /** Mask of the player's own body in first person, which rays to the eye do not meet and all others do. */
+    public static final int MASK_OWN_BODY = 0x01;
+
+    /**
+     * Every triangle has two sides, except those of the own body in first person: rays that start inside it leave it.
+     * The eye sees the ground the feet stand on, where all light would otherwise be stopped by the feet.
+     */
+    static int instanceFlags(int mask) {
+        return mask == MASK_OWN_BODY ? 0 : VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+    }
+
     /** What an instance is, from {@link #kind}: RtEntities.PARTICLE_BIT and ENTITY_BIT; distant terrain has both. */
     public static final int KIND_TERRAIN = 0;
     public static final int KIND_PARTICLES = 1;
@@ -1102,7 +1113,7 @@ public final class RtAccel {
             record.instanceCustomIndex(instance.customIndex())
                     .mask(mask)
                     .instanceShaderBindingTableRecordOffset(instance.sbtRecordOffset())
-                    .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR)
+                    .flags(instanceFlags(mask))
                     .accelerationStructureReference(reference);
         }
     }
