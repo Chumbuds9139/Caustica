@@ -103,6 +103,8 @@
   parts of a resource pack's models that have a texture of their own had the mob's.
 - **EntityCulling and MoreCulling.** With EntityCulling, chests, signs, banners and the like that were behind you or behind
   a wall had no shadow and no reflection. With MoreCulling, item frames were missing and only their items hung there.
+- **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
+  light what is around them.
 
 ## 0.5.0 — 2026-12-24
 
