@@ -3,12 +3,14 @@ package dev.comfyfluffy.caustica.rt;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.rt.terrain.RtDistantHorizonsTerrain;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.MemoryType;
 import java.lang.management.MemoryUsage;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 
 /**
@@ -64,7 +66,8 @@ public final class RtCalibration {
     private int samples;
     private long startNanos;
     private long joinNanos;
-    private Object lastLevel;
+    /** Weak, because a world is large and this outlives it by far. */
+    private WeakReference<ClientLevel> lastLevel = new WeakReference<>(null);
     private long lastFrameNanos;
     private long gcStartMillis;
     private long firstSampleNanos;
@@ -161,8 +164,8 @@ public final class RtCalibration {
         double intervalMs = lastFrameNanos == 0L ? 0.0 : (now - lastFrameNanos) / 1.0e6;
         lastFrameNanos = now;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != lastLevel) {
-            lastLevel = mc.level;
+        if (mc.level != lastLevel.get()) {
+            lastLevel = new WeakReference<>(mc.level);
             joinNanos = now;
         }
         double frameMs = pendingFrame - pendingBlas;
