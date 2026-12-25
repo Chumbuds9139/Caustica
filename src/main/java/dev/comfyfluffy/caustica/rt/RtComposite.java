@@ -4316,6 +4316,7 @@ public final class RtComposite {
 
             boolean hadPrev = fgPrevFrameValid;
             VkCommandBuffer cmd = enc.allocateAndBeginTransientCommandBuffer();
+            RtGpuTimer.alsoTime(cmd);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 if (hadPrev) {
                     // Make the cur source (captured earlier this frame) and last tick's prev-frame

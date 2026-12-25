@@ -19,6 +19,8 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 public final class RtGpuTimer {
     private static final int RING = 4;
     private static final int MAX_QUERIES = 64;
+    /** Caustica's own frame generation. It comes after the frame and is not part of {@code gpu.frame}. */
+    static final String FRAME_GENERATION = "gpu.frameGeneration";
 
     private static long pool;
     private static float periodNanos;
@@ -55,6 +57,13 @@ public final class RtGpuTimer {
         NUMBER[frame] = RtSlowFrames.INSTANCE.frame();
         nextQuery = 0;
         frameCmd = cmd;
+    }
+
+    /** Also time the scopes of another command buffer of this frame, submitted after the one it began with. */
+    public static void alsoTime(VkCommandBuffer cmd) {
+        if (frameCmd != null) {
+            frameCmd = cmd;
+        }
     }
 
     /** End timing for the current frame; scopes recorded after this are not timed. */
@@ -109,6 +118,7 @@ public final class RtGpuTimer {
         if (label.equals("exposure")) return "gpu.exposure";
         if (label.equals("rt bloom")) return "gpu.bloom";
         if (label.equals("map RT to display")) return "gpu.display";
+        if (label.equals("native fg interp")) return FRAME_GENERATION;
         return null;
     }
 
