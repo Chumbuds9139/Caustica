@@ -14,6 +14,45 @@ final class RtDimensionSkyTest {
     private static final int SOUL_SAND = 0x1b4745;
     private static final int BASALT = 0x685f70;
 
+    /** From plains, from the deserts at one end of vanilla's blues and from the frozen peaks at the other. */
+    @Test
+    void theBlueSkiesOfBiomesAreTheAtmospheres() {
+        for (int blue : new int[] {0x78a7ff, 0x6eb1ff, 0x859dff}) {
+            assertSame(RtDimensionSky.NONE, biomeSky(blue));
+        }
+    }
+
+    @Test
+    void theSkyOverAPaleGardenIsGrey() {
+        Float4 sky = biomeSky(0xb9b9b9);
+        assertEquals(0.9f, sky.w(), 1.0e-6f);
+        assertEquals(1f, sky.x(), 0.001f, "as bright as the blue sky it replaces");
+        assertEquals(sky.x(), sky.y(), 1.0e-6f);
+        assertEquals(sky.x(), sky.z(), 1.0e-6f);
+    }
+
+    /** Between plains and a pale garden the sky turns grey step by step. */
+    @Test
+    void aSkyOfAnotherColourComesGradually() {
+        float before = 0f;
+        for (int i = 0; i <= 20; i++) {
+            float t = i / 20f;
+            float share = RtDimensionSky.biomeSky((0x78 + t * (0xb9 - 0x78)) / 255f, (0xa7 + t * (0xb9 - 0xa7)) / 255f,
+                    (0xff + t * (0xb9 - 0xff)) / 255f).w();
+            assertTrue(share >= before && share < before + 0.2f, "step " + i + ": " + before + " to " + share);
+            before = share;
+        }
+        assertEquals(0.9f, before, 1.0e-6f);
+    }
+
+    @Test
+    void aBlackSkyIsDark() {
+        Float4 sky = biomeSky(0);
+        assertEquals(0f, sky.x() + sky.y() + sky.z(), 0f);
+        assertEquals(0.9f, sky.w(), 1.0e-6f);
+        assertTrue(luminance(biomeSky(0x400000)) < 0.1f, "a dark red sky is dark");
+    }
+
     @Test
     void theWastesGlowAsTheyAlwaysDid() {
         Float4 air = air(WASTES, 0f);
@@ -78,6 +117,10 @@ final class RtDimensionSkyTest {
     void noFlashMostOfTheTime() {
         assertSame(RtDimensionSky.NONE, RtDimensionSky.endFlash(-30f, 10f, 0f, 0f));
         assertSame(RtDimensionSky.NONE, RtDimensionSky.endFlash(-30f, 10f, Float.NaN, Float.NaN));
+    }
+
+    private static Float4 biomeSky(int rgb) {
+        return RtDimensionSky.biomeSky((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f);
     }
 
     private static Float4 air(int fog, float density) {

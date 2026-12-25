@@ -391,6 +391,9 @@ void main(inout Payload payload) {
     // Luminance-preserving saturation boost for vivid clean look
     float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
+    // A biome with a sky of its own colour, like the grey one over a pale garden. Nights are the same everywhere.
+    float skyLum = dot(col, float3(0.2126, 0.7152, 0.0722));
+    col = lerp(col, skyLum * worldPush.dimensionSky.xyz, worldPush.dimensionSky.w);
     float up = clamp(dir.y, 0.0, 1.0);
     float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
     col += nightAmbient * (1.0 - day);

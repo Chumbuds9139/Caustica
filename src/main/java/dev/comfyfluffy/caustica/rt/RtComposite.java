@@ -2284,7 +2284,7 @@ public final class RtComposite {
                     selectedPushSlot.hitFaultAddress,
                     // WorldPush.glint: vanilla's enchantment glint this frame.
                     glintPush(),
-                    // WorldPush.dimensionSky: the Nether's air, or the End's sky flash.
+                    // WorldPush.dimensionSky: the biome's sky, the Nether's air, or the End's sky flash.
                     RtDimensionSky.of(level, partialTick),
                     boats.length,
                     boats
