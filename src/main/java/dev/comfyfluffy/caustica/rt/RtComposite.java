@@ -1313,7 +1313,9 @@ public final class RtComposite {
                 return false;
             }
             refreshMaterialBindingsIfNeeded(ctx);
-            sceneCut.frame(Minecraft.getInstance().level, camX, camY, camZ);
+            Minecraft mc = Minecraft.getInstance();
+            sceneCut.frame(mc.level, camX, camY, camZ, mc.gameRenderer.mainCamera().attributeProbe()
+                    .getValue(EnvironmentAttributes.SUN_ANGLE, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false)));
             updateMotion();
             recordFrame(ctx, active, nativeColor);
             if (!loggedActive) {

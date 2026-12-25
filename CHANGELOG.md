@@ -44,6 +44,11 @@
   were framed with the mob that burned.
 - **Cracks on chests, shulker boxes, skulls, banners, bells and the like while you break them.** They had none. And
   the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
+- **No daylight left on the ground after the time of day jumps** (sleeping, `/time set`): the denoisers start afresh, as
+  after a teleport. With the built-in one it took seconds to fade.
+- **The charge around a creeper or wither** glows over the mob and runs along it, as does a breeze's wind. It was a
+  shell of still, partly dark patches with a shadow.
+- **A dying ender dragon breaks up** into holes that grow. It stayed whole until it was gone.
 - **No water inside boats.** The surface of a lake went on through the boat.
 - **Real lightning lights up the world.** When a bolt of a thunderstorm struck, the sky and the ground stayed dark. And
   Minecraft's "Hide Sky Flashes" now also switches off the flashes of the lightning that Caustica adds.

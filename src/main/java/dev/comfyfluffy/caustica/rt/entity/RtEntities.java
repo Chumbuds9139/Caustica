@@ -27,7 +27,6 @@ import net.minecraft.client.resources.model.ModelBakery;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
 import net.minecraft.world.TickRateManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -1761,7 +1760,7 @@ public final class RtEntities {
     /** How far the block there is broken, 0..9, or -1. */
     private static int breakingStage(ClientLevel level, long pos) {
         var progress = level.destructionProgress().isEmpty() ? null : level.destructionProgress().get(pos);
-        return progress == null || progress.isEmpty() ? -1 : Mth.clamp(progress.last().getProgress(), 0, 9);
+        return progress == null || progress.isEmpty() ? -1 : Math.clamp(progress.last().getProgress(), 0, 9);
     }
 
     private static long mix(long h, long v) {

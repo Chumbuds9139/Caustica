@@ -101,6 +101,12 @@ public final class RtEntityCapture implements VertexConsumer {
      * size of the pattern (GLINT_*) in the bits above. world.rchit adds it to the finished surface.
      */
     int currentGlint;
+    /** Mirrors world_common.slang's PRIM_ADDED: a layer that vanilla adds to what is behind it. */
+    static final int PRIM_FLAG_ADDED = 16384;
+    /** Mirrors world_common.slang's PRIM_DISSOLVE. */
+    static final int PRIM_FLAG_DISSOLVE = 8192;
+    /** The slot of the mask that eats holes into the quads that follow as their alpha falls, 0 for none. */
+    int currentDissolve;
     /** Mirror world_common.slang's GLINT_*; an item's pattern has no bits set. */
     static final int GLINT_ENTITY = 1 << 16;
     static final int GLINT_ARMOUR = 2 << 16;
@@ -156,6 +162,7 @@ public final class RtEntityCapture implements VertexConsumer {
         currentPortalFlags = 0;
         currentPrimFlags = 0;
         currentGlint = 0;
+        currentDissolve = 0;
         uvRemap = false;
     }
 
@@ -213,6 +220,7 @@ public final class RtEntityCapture implements VertexConsumer {
         target.currentPortalFlags = currentPortalFlags;
         target.currentPrimFlags = currentPrimFlags;
         target.currentGlint = currentGlint;
+        target.currentDissolve = currentDissolve;
         target.currentEmission = currentEmission;
         target.uvRemap = uvRemap;
         target.uvU0 = uvU0;
@@ -616,9 +624,9 @@ public final class RtEntityCapture implements VertexConsumer {
             prim.add(Float.intBitsToFloat(currentMaterialId));
             // flags lane: portal tags (terrain shading) OR the weather bit (unlit rain/snow in raygen).
             prim.add(Float.intBitsToFloat(currentPortalFlags | currentPrimFlags
-                    | (currentGlint != 0 ? PRIM_FLAG_GLINT : 0)));
+                    | (currentGlint != 0 ? PRIM_FLAG_GLINT : currentDissolve != 0 ? PRIM_FLAG_DISSOLVE : 0)));
             prim.add(opacity); // aux0 = primitive coverage multiplier (read asfloat(aux0) in shaders)
-            prim.add(Float.intBitsToFloat(currentGlint)); // aux1
+            prim.add(Float.intBitsToFloat(currentGlint != 0 ? currentGlint : currentDissolve)); // aux1
             alphaBuckets.add(currentAlphaBucket);
         }
     }
@@ -627,7 +635,7 @@ public final class RtEntityCapture implements VertexConsumer {
     void addGlint(int fromTriangle, int toTriangle, int glint) {
         for (int record = 12 * fromTriangle; record < 12 * toTriangle; record += 12) {
             int flags = Float.floatToRawIntBits(prim.getFloat(record + 9));
-            prim.set(record + 9, Float.intBitsToFloat(flags | PRIM_FLAG_GLINT));
+            prim.set(record + 9, Float.intBitsToFloat(flags & ~PRIM_FLAG_DISSOLVE | PRIM_FLAG_GLINT));
             prim.set(record + 11, Float.intBitsToFloat(glint));
         }
     }

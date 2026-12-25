@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.mixin;
 
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.TextureTransform;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
@@ -24,4 +25,7 @@ public interface RenderSetupAccessor {
 
     @Accessor("pipeline")
     RenderPipeline caustica$pipeline();
+
+    @Accessor("textureTransform")
+    TextureTransform caustica$textureTransform();
 }

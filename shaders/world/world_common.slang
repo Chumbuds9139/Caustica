@@ -751,6 +751,15 @@ public static const uint GLINT_ARMOUR = 2u;
 public static const uint PRIM_LIGHT_PASSES = 64u;
 // Prim.flags (entity prims): drawn in its own colour whatever the light there, as vanilla draws glow ink.
 public static const uint PRIM_FULL_BRIGHT = 4096u;
+// Prim.flags (entity prims): a dying ender dragon, which breaks up into holes. aux1 is the slot of a mask, and the
+// surface is gone where the coverage in aux0 has fallen below the mask's alpha.
+public static const uint PRIM_DISSOLVE = 8192u;
+// Prim.flags (entity prims): the charge around a creeper or wither, which vanilla adds to what is behind it. The
+// brighter it is somewhere, the more rays stop there, and those see its hue at full light.
+public static const uint PRIM_ADDED = 16384u;
+public float addedStrength(float4 texel) {
+    return max(texel.r, max(texel.g, texel.b)) * texel.a;
+}
 // Prim.flags (entity prims): vanilla's overlay texture (OverlayTexture), which its entity shader mixes
 // into the surface colour before lighting. PRIM_OVERLAY_RED is the hurt/death flash (rows 0-7 of the
 // texture: red at alpha 178/255, so the surface keeps 70% of its colour); bits 8-11 hold the white-flash

@@ -88,6 +88,7 @@ public final class RtEntityTextures {
     private final Map<RenderType, Identifier> locationCache = new WeakHashMap<>();
     // GlintSampler texture of 26.x's combined base+glint render types (null for every other render type).
     private final Map<RenderType, Identifier> glintLocationCache = new WeakHashMap<>();
+    private final Map<RenderType, Identifier> dissolveMaskCache = new WeakHashMap<>();
     // Image-view handle → bindless slot, plus the descriptor writes those allocations still owe. The slot
     // identifies a *texture*, not a RenderType, so many render types that differ only by a texture
     // transform we don't replicate (the swirl's scroll) collapse to ONE slot — instead of leaking a slot
@@ -337,6 +338,7 @@ public final class RtEntityTextures {
         unresolved.clear();
         locationCache.clear();
         glintLocationCache.clear();
+        dissolveMaskCache.clear();
         slots.reset();
         atlasSlotCache.clear();
         atlasViewCache.clear();
@@ -353,6 +355,12 @@ public final class RtEntityTextures {
      */
     int glintOf(RenderType renderType) {
         return glint(samplerLocation(renderType, GLINT_SAMPLER, glintLocationCache));
+    }
+
+    /** The slot of the mask by which a render type dissolves (a dying ender dragon), or 0. */
+    int dissolveMaskOf(RenderType renderType) {
+        Identifier mask = samplerLocation(renderType, "DissolveMaskSampler", dissolveMaskCache);
+        return mask == null ? 0 : slotForAtlas(mask);
     }
 
     boolean hasGlintSampler(RenderType renderType) {
