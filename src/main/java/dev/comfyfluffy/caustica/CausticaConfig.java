@@ -874,8 +874,7 @@ public final class CausticaConfig {
              *
              * <p>Caustica cancels vanilla's {@code LevelRenderer}, and vanilla's cloud pass lives inside
              * it, so without this the ray-traced world has no clouds at all. Off restores that
-             * (cloudless) behaviour; the deck also follows the vanilla Clouds video option, so setting
-             * that to OFF hides it regardless of this toggle.
+             * (cloudless) behaviour. The vanilla Clouds video option has no say here.
              */
             public static final BooleanSetting CLOUDS =
                     bool("caustica.rt.clouds", "composite.clouds", true);

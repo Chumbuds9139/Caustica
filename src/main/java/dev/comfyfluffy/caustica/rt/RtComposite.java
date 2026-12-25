@@ -46,6 +46,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3fc;
+import org.joml.Vector4f;
 import org.joml.Vector4fc;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -2747,6 +2748,9 @@ public final class RtComposite {
      * @param shape  x minimum formation thickness (blocks), y maximum formation thickness (blocks),
      *               z shape-evolution time (seconds), w reserved
      */
+    /** Opacity of the Overworld's clouds in vanilla, which the opacity setting stands for. */
+    private static final float CLOUD_ALPHA = 0.8f;
+
     private record CloudPush(Float4 clouds, Float4 anchor, Float4 color, Float4 shape) {
         /** No deck at all: a zeroed coverage/opacity pair short-circuits every cloud path in the shader. */
         static final CloudPush NONE =
@@ -3027,6 +3031,11 @@ public final class RtComposite {
             // Neither the Nether nor the End has a sky to put clouds in; both draw a closed skybox.
             return CloudPush.NONE;
         }
+        Vector4fc color = cloudColor();
+        if (!(color.w() > 0f)) {
+            return CloudPush.NONE; // a dimension that defines no clouds
+        }
+        opacity *= Math.min(1f, color.w() / CLOUD_ALPHA);
         // Weather FILL, kept separate from the player's coverage slider all the way to the shader:
         // rain alone must be able to close the sky completely (the old 0.85/0.15 split topped out
         // short of full cover in a plain rainstorm, and the classic style's threshold then read the
@@ -3098,7 +3107,7 @@ public final class RtComposite {
                         Math.clamp(shadow, 0f, 1f), (float) (deckCentre - cameraY)),
                 new Float4(wrapCloudAnchor(anchorX), wrapCloudAnchor(anchorZ),
                         thickness, cloudViewLimit(deckCentre - (float) cameraY)),
-                cloudColorState(fill),
+                cloudColorState(color, fill),
                 new Float4(minThickness, maxThickness, cloudMorphOffsetBlocks(), 0f));
     }
 
@@ -3148,25 +3157,27 @@ public final class RtComposite {
      * tints cloud colour gets the tint for free. Early-boot frames without a probe fall back to white,
      * which is the Overworld's clear-day value anyway.
      */
-    private static Float4 cloudColorState(float weatherFill) {
-        float r = 1f, g = 1f, b = 1f;
+    private static Float4 cloudColorState(Vector4fc color, float weatherFill) {
+        // Storm darkening happens in clouds.slang (cloudWeatherAlbedo), where every style's shading
+        // term reads it: the albedo is multiplied by 1 - 0.38 * storm there, so the darkening scales
+        // with the same effective weather fill that grows the deck and cannot double-apply here.
+        return new Float4(srgbToLinear(color.x()), srgbToLinear(color.y()), srgbToLinear(color.z()),
+                Math.clamp(weatherFill, 0f, 1f));
+    }
+
+    /** Vanilla's cloud colour here and now. Its alpha is {@link #CLOUD_ALPHA} in the Overworld, 0 where there are none. */
+    private static Vector4fc cloudColor() {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.gameRenderer != null) {
                 float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-                Vector4fc cloud = mc.gameRenderer.mainCamera().attributeProbe()
+                return mc.gameRenderer.mainCamera().attributeProbe()
                         .getValue(EnvironmentAttributes.CLOUD_COLOR, partial);
-                r = srgbToLinear(cloud.x());
-                g = srgbToLinear(cloud.y());
-                b = srgbToLinear(cloud.z());
             }
         } catch (Throwable ignored) {
             // Probe unavailable (early boot / unsupported context): white is the correct default.
         }
-        // Storm darkening happens in clouds.slang (cloudWeatherAlbedo), where every style's shading
-        // term reads it: the albedo is multiplied by 1 - 0.38 * storm there, so the darkening scales
-        // with the same effective weather fill that grows the deck and cannot double-apply here.
-        return new Float4(r, g, b, Math.clamp(weatherFill, 0f, 1f));
+        return new Vector4f(1f, 1f, 1f, CLOUD_ALPHA);
     }
 
     /**
