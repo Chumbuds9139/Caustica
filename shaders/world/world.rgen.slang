@@ -1025,8 +1025,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                             luminance(gathered), seed), path.lobe);
                 }
                 // Not for a path that updates the cache, which learns the light of this surface as such.
-                if (path.scatteredRough && !shadeWithRestir && !path.updatesSharc
-                        && !worldFeature(worldPush, FEATURE_PROBE_EVERY_LAMP)) {
+                if (path.scatteredRough && !shadeWithRestir && !path.updatesSharc) {
                     float chance = saturate(luminance(throughput * shot.light)
                             / max(FAINT_LAMP_SHARE * luminance(light.diffuse + light.specular), 1.0e-20));
                     shot.light = rndf(seed) < chance ? shot.light / chance : float3(0.0, 0.0, 0.0);

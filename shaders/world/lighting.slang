@@ -7,6 +7,7 @@ import world_common;
 import world_core;
 import math;
 import trace;
+import lampsight;
 
 public struct Reservoir {
     public float3 pos;  // light sample point (rebased world space)
@@ -17,6 +18,8 @@ public struct Reservoir {
     public float W;
     public float wSum;
     public float phat;
+    public uint lamp;   // its place in the light list, LAMP_NONE for one from an earlier frame
+    public float sight; // how likely the lamp is seen from here (lampSight): it is picked by phat * sight
     public uint packedLe; // unscaled R11G11B10 source radiance; survives a live intensity change
     public uint age;
     // Runtime-only source receiver used to validate the connection Jacobian before history transfer.
@@ -78,6 +81,8 @@ public Reservoir resEmpty() {
     r.W = 0.0;
     r.wSum = 0.0;
     r.phat = 0.0;
+    r.sight = 1.0;
+    r.lamp = LAMP_NONE;
     r.packedLe = 0u;
     r.age = 0u;
     r.sourcePos = float3(0.0, 0.0, 0.0);
@@ -429,6 +434,7 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     Reservoir r = resEmpty();
     r.sourcePos = hitPos;
     r.sourceNormal = n;
+    uint surface = lampSightFrom(hitPos, n);
     LightGridCell gridCell;
     int3 gridCellCoord;
     float3 gridLookup = hitPos;
@@ -441,20 +447,30 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     bool hasGridCell = findLightGridCell(gridLookup, gridCell, gridCellCoord);
     uint candidateCount = min(max(requestedCandidateCount, 1u), worldPush.risCandidates);
     r.M = float(candidateCount);
-    // Deterministically stratify the proposal mixture. At the default M=8 this schedules exactly six
-    // local and two global candidates, with every lane taking the same branch for a given candidate.
-    // Counts that are not divisible by four use the nearest practical split with at least one global
-    // candidate; M=1 is global-only so the estimator retains full support.
+    // Deterministically stratify the proposal mixture. At the default M=8 this schedules exactly four known, three
+    // local and one global candidate (six local and two global where no lamp is known), with every lane taking the
+    // same branch for a given candidate. Counts that are not divisible by four use the nearest practical split with at
+    // least one global candidate; M=1 is global-only so the estimator retains full support.
+    // Half of the candidates are lamps whose light has got here before. The odds of each count all the ways it could
+    // have come up.
+    KnownLamps known = knownLamps(surface);
+    uint knownCandidateCount = known.count > 0u ? candidateCount / 2u : 0u;
+    float knownProbability = float(knownCandidateCount) / float(candidateCount);
+    uint otherCandidateCount = candidateCount - knownCandidateCount;
     uint globalCandidateCount = hasGridCell
-            ? max(1u, (candidateCount + 2u) / 4u) : candidateCount;
-    uint localCandidateCount = candidateCount - globalCandidateCount;
-    float localProbability = float(localCandidateCount) / float(candidateCount);
+            ? max(1u, (otherCandidateCount + 2u) / 4u) : otherCandidateCount;
+    uint localCandidateCount = otherCandidateCount - globalCandidateCount;
+    float localProbability = float(localCandidateCount) / float(otherCandidateCount);
     for (uint c = 0u; c < candidateCount; c++) {
         uint li;
-        uint globalsBefore = (c * globalCandidateCount) / candidateCount;
-        uint globalsAfter = ((c + 1u) * globalCandidateCount) / candidateCount;
-        bool useLocal = hasGridCell && globalsAfter == globalsBefore;
-        selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+        if (c < otherCandidateCount) {
+            uint globalsBefore = (c * globalCandidateCount) / otherCandidateCount;
+            uint globalsAfter = ((c + 1u) * globalCandidateCount) / otherCandidateCount;
+            bool useLocal = hasGridCell && globalsAfter == globalsBefore;
+            selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+        } else {
+            li = known.pick(rndf(proposalSeed));
+        }
         Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
         // Soft shadows: uniform point on the emitter rectangle (pdf 1/area), or on what is seen of one close by. A
         // lamp that stands off is not that close any more.
@@ -478,8 +494,10 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         if (phat <= 0.0) {
             continue;
         }
-        float sourcePdf = proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability);
-        float w = phat / max(sourcePdf * density, 1.0e-20);
+        float sourcePdf = lerp(proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability), known.chance(li),
+                knownProbability);
+        float sight = lampSight(lampSightPair(surface, sp, lightNormal));
+        float w = phat * sight / max(sourcePdf * density, 1.0e-20);
         r.wSum += w;
         if (rndf(seed) * r.wSum < w) { // weighted reservoir update
             r.pos = sp;
@@ -487,11 +505,13 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
             r.le = le;
             r.area = area;
             r.phat = phat;
+            r.sight = sight;
+            r.lamp = li;
             r.packedLe = lg.le;
             r.age = 0u;
         }
     }
-    r.W = r.phat > 0.0 ? (r.wSum / (r.M * r.phat)) : 0.0;
+    r.W = r.phat > 0.0 ? (r.wSum / (r.M * r.phat * r.sight)) : 0.0;
     return r;
 }
 
@@ -640,7 +660,7 @@ public bool restirValidJacobian(Reservoir source, float3 hitPos, float3 n) {
 // stands for source.M candidates, therefore its resampling weight is pHat_current * W * M. All three
 // factors are bounded before entering the stream; invalid Jacobians and near-zero targets are discarded
 // rather than allowed to manufacture a huge reciprocal weight in finalization.
-public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
+public void restirMerge(inout Reservoir dst, Reservoir source, float maxM, uint surface,
                  float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
                  float rough, bool twoSided, float sss, inout uint seed) {
     float acceptedM = min(source.M, max(0.0, min(maxM, RESTIR_MAX_M) - dst.M));
@@ -652,7 +672,8 @@ public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
             hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss, target);
     if (!(target > 0.0)) return;
     // The source's W belongs to the source's place; here it may at most reach the brightness limit.
-    float w = min(target * sourceW, restirMaxSampleLuminance()) * acceptedM;
+    float sight = lampSight(lampSightPair(surface, source.pos, source.lnrm));
+    float w = min(target * sourceW, restirMaxSampleLuminance()) * sight * acceptedM;
     if (!(w > 0.0)) return;
 
     dst.M = min(dst.M + acceptedM, RESTIR_MAX_M);
@@ -663,6 +684,8 @@ public void restirMerge(inout Reservoir dst, Reservoir source, float maxM,
         dst.le = source.le;
         dst.area = source.area;
         dst.phat = target;
+        dst.sight = sight;
+        dst.lamp = LAMP_NONE;
         dst.packedLe = source.packedLe;
         dst.age = min(source.age + 1u, restirMaxAge());
     }
@@ -749,7 +772,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     result.restir = 1u;
     if (initial.W > 0.0 && initial.phat >= RESTIR_MIN_PHAT) {
         result.W = min(initial.W, min(RESTIR_MAX_W, restirMaxSampleLuminance() / initial.phat));
-        result.wSum = result.W * result.M * initial.phat;
+        result.wSum = result.W * result.M * initial.phat * initial.sight;
     } else {
         result.W = 0.0;
         result.wSum = 0.0;
@@ -757,6 +780,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     }
 
     if (hasPreviousPixel) {
+        uint surface = lampSightFrom(hitPos, n);
         ConstPtr<PackedRestirReservoir> history =
                 ConstPtr<PackedRestirReservoir>(pc.restirPreviousAddr);
         float cameraDistance = length(hitPos - worldPush.camOffset);
@@ -766,7 +790,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
         if (restirLoadCandidate(history[previousIndex], expectedPreviousSurface, n, twoSided,
                 max(0.20, cameraDistance * 0.01), 0.95, candidate)) {
             candidate.M = min(candidate.M, restirTemporalMCap());
-            restirMerge(result, candidate, RESTIR_MAX_M, hitPos, n, v, rd,
+            restirMerge(result, candidate, RESTIR_MAX_M, surface, hitPos, n, v, rd,
                     diffAlb, F0, rough, twoSided, sss, seed);
         }
 
@@ -782,7 +806,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
             if (restirLoadCandidate(history[neighbourIndex], expectedPreviousSurface, n, twoSided,
                     max(1.5, cameraDistance * 0.05), 0.90, candidate)) {
                 candidate.M = min(candidate.M, RESTIR_SPATIAL_M_CAP);
-                restirMerge(result, candidate, RESTIR_MAX_M, hitPos, n, v, rd,
+                restirMerge(result, candidate, RESTIR_MAX_M, surface, hitPos, n, v, rd,
                         diffAlb, F0, rough, twoSided, sss, seed);
             }
         }
@@ -790,7 +814,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
 
     result.M = min(result.M, RESTIR_MAX_M);
     float rawW = result.phat >= RESTIR_MIN_PHAT && result.M > 0.0
-            ? result.wSum / (result.M * result.phat) : 0.0;
+            ? result.wSum / (result.M * result.phat * result.sight) : 0.0;
     float selectedLuminanceW = result.phat >= RESTIR_MIN_PHAT
             ? restirMaxSampleLuminance() / result.phat : 0.0;
     result.W = rawW > 0.0 ? min(rawW, min(RESTIR_MAX_W, selectedLuminanceW)) : 0.0;
@@ -806,6 +830,8 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
 public struct LampShot {
     public float3 light;  // what the receiver returns, free of throughput, if nothing is in the way; 0 = no ray
     public float3 target; // the point on the lamp
+    public uint pair;     // the surface and the lamp, for lampSightLearn
+    public uint lamp;     // as in Reservoir
     public uint info;     // the specular share of `light` per channel, 10-bit UNORM each, and LAMP_SHOT_REUSED
 
     public float3 specularShare() {
@@ -821,6 +847,8 @@ public LampShot aimLamp(Reservoir s, float3 hitPos, float3 n, float3 v, float3 r
     LampShot shot;
     shot.light = float3(0.0, 0.0, 0.0);
     shot.target = s.pos;
+    shot.pair = 0u;
+    shot.lamp = LAMP_NONE;
     shot.info = 0u;
     if (s.W <= 0.0 || s.phat <= 0.0) {
         return shot;
@@ -835,6 +863,8 @@ public LampShot aimLamp(Reservoir s, float3 hitPos, float3 n, float3 v, float3 r
         return shot;
     }
     shot.light = contrib * (s.restir != 0u ? min(s.W, RESTIR_MAX_W) : s.W);
+    shot.pair = lampSightPair(lampSightFrom(hitPos, n), s.pos, s.lnrm);
+    shot.lamp = s.lamp;
     if (splitLobes) {
         uint3 share = uint3(saturate(specPart / max(contrib, 1.0e-20)) * 1023.0 + 0.5);
         shot.info = share.x | (share.y << 10u) | (share.z << 20u);
@@ -861,7 +891,10 @@ public float3 traceLamp(LampShot shot, float3 hitPos, float3 n) {
     float3 toL = shot.target - origin;
     float dist = length(toL);
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
-    float3 shaded = shot.light * frequentVisibility(origin, toL / dist, dist * 0.999).transmittance;
+    float3 arrives = frequentVisibility(origin, toL / dist, dist * 0.999).transmittance;
+    lampSightLearn(lampSightFrom(hitPos, n), shot.pair, shot.lamp, luminance(arrives),
+            asuint(toL.x) + 3u * asuint(toL.y) + 5u * asuint(toL.z));
+    float3 shaded = shot.light * arrives;
     if ((shot.info & LAMP_SHOT_REUSED) != 0u) {
         // Last-line firefly suppression after visibility and target re-evaluation. This catches the case
         // where a capped p-hat was selected but the full RGB contribution at the final receiver is much

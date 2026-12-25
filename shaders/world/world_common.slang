@@ -269,6 +269,8 @@ public struct WorldPush {
     // The sun map (sunmap.slang): what the sun reaches around the camera. Pass A writes it; the fog and surfaces
     // that only bounced light shows read it. 0 = no map, and each of them fires its own shadow ray.
     public uint64_t sunMapAddr;
+    // Which lamps can be seen from where (lampsight.slang). 0 = no table, and lamps are picked as if nothing hid any.
+    public uint64_t lampSightAddr;
     // Entry counts of the three tables the hit shaders index with the instance custom index: x = terrain
     // section table, y = DH/Voxy LOD table, z = entity geometry table, w reserved.
     public uint4    hitTableLimits;
@@ -437,21 +439,18 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 // F8 performance-test probes (RtPerfSweep sets each for one row, they are never settings).
 //   KEEP_SKY_MAPS: the sky cache and the sun map stay as the last frame left them, so the test shows what filling
 //                  them costs.
-//   EVERY_LAMP:    every lamp picked for a surface that only scattered light has reached gets its shadow ray, however
-//                  little it adds (see FAINT_LAMP_SHARE in world.rgen), so the test shows what leaving most of them out saves.
+//   HIDDEN_LAMPS:  lamps are picked without asking which can be seen from the place (see lampsight.slang), so the test
+//                  shows what asking costs. The picture has more grain.
 //   PANES_TWICE:   pass B follows the ways through glass and off it from the first face on, though pass A has done so for
 //                  the guides (see lookBeyond in guides.slang), and the fainter part of a glass or water pixel is worked
 //                  out like the other (see FAINT_SHARE in world.rgen), so the test shows what the two save.
 //   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
 //                  each of them costs.
-//   GLASS_UNASKED: every pane takes the same share of a shadow ray, and none is asked for its colour. What is left of the
-//                  cost is that of stopping at each pane at all.
 //   SHADOWS_IN_TWO: a shadow ray looks for solid blocks first and only asks glass, leaves and plants if there are none.
 //                  Same picture.
-public static const uint FEATURE_PROBE_GLASS_UNASKED = 33554432u;
 public static const uint FEATURE_PROBE_SHADOWS_IN_TWO = 134217728u;
 public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
-public static const uint FEATURE_PROBE_EVERY_LAMP = 536870912u;
+public static const uint FEATURE_PROBE_HIDDEN_LAMPS = 536870912u;
 public static const uint FEATURE_PROBE_PANES_TWICE = 1073741824u;
 public static const uint FEATURE_PROBE_SOLID_SHADOWS = 2147483648u;
 

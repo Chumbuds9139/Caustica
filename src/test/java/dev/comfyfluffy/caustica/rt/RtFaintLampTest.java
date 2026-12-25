@@ -37,8 +37,7 @@ class RtFaintLampTest {
     @Test
     void theCacheAndTheSurfaceInViewKeepEveryRay() throws IOException {
         String raygen = Files.readString(Path.of("shaders/world/world.rgen.slang")).replaceAll("\\s+", " ");
-        assertTrue(raygen.contains("if (path.scatteredRough && !shadeWithRestir && !path.updatesSharc "
-                + "&& !worldFeature(worldPush, FEATURE_PROBE_EVERY_LAMP)) {"));
+        assertTrue(raygen.contains("if (path.scatteredRough && !shadeWithRestir && !path.updatesSharc) {"));
         assertTrue(raygen.contains("shot.light = rndf(seed) < chance ? shot.light / chance : float3(0.0, 0.0, 0.0);"));
     }
 }

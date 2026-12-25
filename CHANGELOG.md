@@ -136,6 +136,9 @@
 
 ### Changes
 
+- **Lamp light is much steadier in houses full of lamps.** Surfaces also tried the lamps behind walls and floors, whose light
+  never gets there, and what the denoiser made of the resulting grain was patches of light that slowly wandered over the
+  blocks. Each surface now learns which lamps reach it and picks those far more often. As bright as before.
 - **Fewer shadow rays toward lamps.** Those of bounced light that hardly adds to a pixel are drawn by lot now, and each one
   fired counts for those that were not: the same picture with less work, most of all in rooms with many lamps.
 - **Less work for what glass and water mirror.** Where it hardly adds to the picture it is worked out by lot, and the light

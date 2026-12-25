@@ -69,7 +69,7 @@ class RtNearLampTest {
     @Test
     void theShaderWeighsThePointByItsDensity() throws IOException {
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang"));
-        assertTrue(lighting.contains("float w = phat / max(sourcePdf * density, 1.0e-20);"));
+        assertTrue(lighting.contains("float w = phat * sight / max(sourcePdf * density, 1.0e-20);"));
         assertTrue(lighting.contains(
                 "if (spread > 0.0 || !nearLampPoint(centre, halfU, halfV, hitPos, onLamp, sp, density)) {"));
     }
