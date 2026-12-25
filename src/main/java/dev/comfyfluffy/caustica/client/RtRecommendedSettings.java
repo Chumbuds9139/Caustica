@@ -87,6 +87,7 @@ public final class RtRecommendedSettings {
         int[] output = targetSize(minecraft);
         return new RtRecommendedProfile.Hardware(rayReconstruction, frameGeneration, RtDeviceBringup.reflexEnabled(),
                 RtDeviceBringup.gpuSmCount(), RtRecommendedProfile.looksLikeLaptop(RtDeviceBringup.gpuName()),
+                RtRecommendedProfile.looksLikeRtx20(RtDeviceBringup.gpuName()),
                 output[0], output[1]);
     }
 
@@ -139,9 +140,9 @@ public final class RtRecommendedSettings {
         toast(minecraft, Component.translatable("caustica.options.rt.recommended.measuring.title"),
                 Component.translatable("caustica.options.rt.recommended.measuring.message"));
         CausticaMod.LOGGER.info("Recommended settings ({}): estimate applied, measuring about a minute of play: GPU '{}', "
-                        + "SMs={}, laptop={}, target output {}x{}, rayReconstruction={}, dlssFrameGeneration={}, "
+                        + "SMs={}, laptop={}, rtx20={}, target output {}x{}, rayReconstruction={}, dlssFrameGeneration={}, "
                         + "reflex={} -> {}",
-                reason, RtDeviceBringup.gpuName(), hardware.smCount(), hardware.laptop(), hardware.outputWidth(),
+                reason, RtDeviceBringup.gpuName(), hardware.smCount(), hardware.laptop(), hardware.rtx20(), hardware.outputWidth(),
                 hardware.outputHeight(), hardware.rayReconstruction(), hardware.dlssFrameGeneration(),
                 hardware.reflex(), profile.describe());
     }
@@ -306,11 +307,9 @@ public final class RtRecommendedSettings {
         // The tier the minute ran at; it stays unless the measurement moves it one step lighter.
         RtRecommendedProfile.Tier measuredTier = measuredEffects != null ? profile.tier() : null;
         RtRecommendedProfile.Tier tier = measuredTier;
-        // Frame generation only where the driver, now that NGX is up, still says it runs (the button may
-        // have been pressed on the title screen, before NGX was up, on the GPU's name alone).
-        NgxLibrary lib = NgxRuntime.INSTANCE.library();
-        boolean frameGeneration = profile.frameGeneration() && (lib != null
-                ? lib.hasDlssg() && lib.dlssgAvailable() : !NgxRuntime.INSTANCE.hasFailed());
+        // Not when NGX turned out not to run (the button may have been pressed on the title screen, before NGX
+        // was up, on the GPU's name alone).
+        boolean frameGeneration = profile.frameGeneration() && !NgxRuntime.INSTANCE.hasFailed();
         boolean fgForBudget = frameGeneration || CausticaConfig.Rt.Fg.ENABLED.value();
         String decision;
         Component message;
@@ -325,7 +324,7 @@ public final class RtRecommendedSettings {
         } else if (slowGpu && (profile.useDlss() || measuredTier != null)) {
             // The TDR guard never let this GPU trace at the configured settings: as light as it goes.
             if (profile.useDlss()) {
-                quality = RtRecommendedProfile.lightestQuality(hardware.outputHeight());
+                quality = RtRecommendedProfile.ULTRA_PERFORMANCE;
             }
             if (measuredTier != null) {
                 tier = RtRecommendedProfile.Tier.LOW;
@@ -366,6 +365,10 @@ public final class RtRecommendedSettings {
         }
         if (frameGeneration) {
             CausticaConfig.Rt.Fg.ENABLED.set(true);
+            if (!RtUpscalerSupport.dlssFrameGenerationSupported()) {
+                // Beside DLSS only Caustica's own engine is left.
+                CausticaConfig.Rt.Fg.NATIVE_ENGINE.set(true);
+            }
         }
         CausticaConfig.Rt.Recommended.PENDING.set(false);
         CausticaConfig.save();

@@ -139,6 +139,10 @@
   DLSS Frame Generation. The sky moves with the turn of the head in generated pictures too (it stood still in them and
   shook), nothing is stretched at the edges of the picture any more, thin things such as fences keep their shape, and the
   pictures are sharper.
+- **"Apply Recommended Settings" suits GeForce RTX 20 and 30 cards.** It turns Caustica's own frame generation on, picks the
+  newest DLSS model there too, and estimates the speed of both generations from published path tracing results instead of
+  a guess. At 1080p it now goes down to DLSS Ultra Performance when a card measures far too slow for Performance.
+- **The F8 test lists what Caustica's own frame generation costs.**
 
 ## 0.5.0 — 2026-12-24
 

@@ -441,7 +441,7 @@ public final class RtPerfSweep {
         for (Map.Entry<String, Double> stage : totals.entrySet()) {
             if (!stage.getKey().equals(REST)) {
                 stages.add(stage);
-                untimed -= stage.getValue();
+                untimed -= stage.getKey().equals(RtGpuTimer.FRAME_GENERATION) ? 0.0 : stage.getValue();
             }
         }
         stages.sort(Map.Entry.<String, Double>comparingByValue().reversed());

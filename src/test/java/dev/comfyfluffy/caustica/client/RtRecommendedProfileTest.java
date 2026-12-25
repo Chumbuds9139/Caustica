@@ -16,11 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RtRecommendedProfileTest {
     private static RtRecommendedProfile.Hardware rtx40(int sms, boolean laptop, int w, int h) {
-        return new RtRecommendedProfile.Hardware(true, true, true, sms, laptop, w, h);
+        return new RtRecommendedProfile.Hardware(true, true, true, sms, laptop, false, w, h);
     }
 
     private static RtRecommendedProfile.Hardware rtx30(int sms, boolean laptop, int w, int h) {
-        return new RtRecommendedProfile.Hardware(true, false, true, sms, laptop, w, h);
+        return new RtRecommendedProfile.Hardware(true, false, true, sms, laptop, false, w, h);
+    }
+
+    private static RtRecommendedProfile.Hardware rtx20(int sms, boolean laptop, int w, int h) {
+        return new RtRecommendedProfile.Hardware(true, false, true, sms, laptop, true, w, h);
     }
 
     @Test
@@ -44,10 +48,39 @@ class RtRecommendedProfileTest {
     }
 
     @Test
-    void ultraPerformanceIsNeverPickedBelow1440p() {
-        assertEquals(PERFORMANCE, RtRecommendedProfile.recommend(rtx30(20, true, 1920, 1080)).dlssQuality());
+    void anRtx2070SuperAt1080p() {
+        RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(rtx20(40, false, 1920, 1080));
+        assertTrue(p.useDlss());
+        assertEquals(PERFORMANCE, p.dlssQuality());
+        assertEquals(Tier.LOW, p.tier());
+        assertEquals(PRESET_F, p.dlssPreset());
+        assertTrue(p.frameGeneration() && p.reflex() && p.sharc());
+        // Fine at Performance: it stays. Far too slow for it: Ultra Performance, where Low has nothing left to give.
+        assertEquals(new RtRecommendedProfile.Choice(PERFORMANCE, Tier.LOW), RtRecommendedProfile.calibrated(
+                new RtRecommendedProfile.Measurement(PERFORMANCE, 1920, 1080, 42.0, 0.7), Tier.LOW, 1920, 1080, true));
+        assertEquals(new RtRecommendedProfile.Choice(ULTRA_PERFORMANCE, Tier.LOW), RtRecommendedProfile.calibrated(
+                new RtRecommendedProfile.Measurement(PERFORMANCE, 1920, 1080, 55.0, 0.7), Tier.LOW, 1920, 1080, true));
+        // The estimate against published path tracing results: behind an RTX 3060, close to the reference.
+        double speed = RtRecommendedProfile.speed(rtx20(40, false, 1920, 1080));
+        assertEquals(0.92, speed, 0.02);
+        assertTrue(speed < RtRecommendedProfile.speed(rtx30(28, false, 1920, 1080)));
+    }
+
+    @Test
+    void ultraPerformanceBelow1440pIsTheLastResort() {
+        // An RTX 2060 and a small laptop RTX 3050 are more than a quarter too slow for Performance.
+        assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.recommend(rtx20(30, false, 1920, 1080)).dlssQuality());
+        assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.recommend(rtx30(20, true, 1920, 1080)).dlssQuality());
+        assertEquals(Tier.STANDARD, RtRecommendedProfile.recommend(rtx30(20, true, 1920, 1080)).tier());
+        // From there the way back to Performance needs the room any sharper mode needs.
+        assertEquals(PERFORMANCE, RtRecommendedProfile.calibratedQuality(
+                new RtRecommendedProfile.Measurement(ULTRA_PERFORMANCE, 1920, 1080, 18.0, 0.6), 1920, 1080, true));
+        assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.calibratedQuality(
+                new RtRecommendedProfile.Measurement(ULTRA_PERFORMANCE, 1920, 1080, 22.0, 0.7), 1920, 1080, true));
+        // Never for the reference, whose screens measured up to 43 ms, nor for a GPU nothing is known of.
+        assertEquals(PERFORMANCE, RtRecommendedProfile.recommend(rtx40(20, true, 1920, 1200)).dlssQuality());
         assertEquals(PERFORMANCE, RtRecommendedProfile.recommend(
-                new RtRecommendedProfile.Hardware(true, false, false, 0, false, 1920, 1200)).dlssQuality());
+                new RtRecommendedProfile.Hardware(true, false, false, 0, false, false, 1920, 1200)).dlssQuality());
     }
 
     @Test
@@ -69,9 +102,9 @@ class RtRecommendedProfileTest {
     void olderRtxCardsGetTheLighterLook() {
         RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(rtx30(82, false, 2560, 1440));
         assertTrue(p.useDlss());
-        assertEquals(BALANCED, p.dlssQuality());
-        assertEquals(UNCHANGED, p.dlssPreset());
-        assertFalse(p.frameGeneration());
+        assertEquals(QUALITY, p.dlssQuality());
+        assertEquals(PRESET_F, p.dlssPreset());
+        assertTrue(p.frameGeneration(), "Caustica's own");
         assertFalse(p.fog());
         assertFalse(p.volumetricClouds());
         assertTrue(p.sharc());
@@ -80,7 +113,7 @@ class RtRecommendedProfileTest {
     @Test
     void withoutRayReconstructionTheUpscalerIsLeftAlone() {
         RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(
-                new RtRecommendedProfile.Hardware(false, false, false, 0, false, 2560, 1440));
+                new RtRecommendedProfile.Hardware(false, false, false, 0, false, false, 2560, 1440));
         assertFalse(p.useDlss());
         assertEquals(UNCHANGED, p.dlssQuality());
         assertEquals(UNCHANGED, p.dlssPreset());
@@ -124,12 +157,13 @@ class RtRecommendedProfileTest {
         RtRecommendedProfile.Measurement slow = new RtRecommendedProfile.Measurement(PERFORMANCE, 2560, 1440,
                 50.0, 0.85);
         assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.calibratedQuality(slow, 2560, 1440, true));
-        // Below 1440p Performance is as light as it goes.
+        // Below 1440p Performance is kept until it is a quarter over the budget.
         RtRecommendedProfile.Measurement slow1080 = new RtRecommendedProfile.Measurement(QUALITY, 1920, 1080,
-                80.0, 0.85);
+                70.0, 0.85);
         assertEquals(PERFORMANCE, RtRecommendedProfile.calibratedQuality(slow1080, 1920, 1080, true));
-        assertEquals(PERFORMANCE, RtRecommendedProfile.lightestQuality(1080));
-        assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.lightestQuality(1440));
+        RtRecommendedProfile.Measurement slower1080 = new RtRecommendedProfile.Measurement(QUALITY, 1920, 1080,
+                80.0, 0.85);
+        assertEquals(ULTRA_PERFORMANCE, RtRecommendedProfile.calibratedQuality(slower1080, 1920, 1080, true));
     }
 
     @Test
@@ -156,7 +190,7 @@ class RtRecommendedProfileTest {
 
     @Test
     void fasterCardsGetASharperModeFirstThenAHeavierTier() {
-        assertEquals(Tier.LOW, RtRecommendedProfile.recommend(rtx30(20, true, 1920, 1080)).tier());
+        assertEquals(Tier.LOW, RtRecommendedProfile.recommend(rtx20(40, false, 1920, 1080)).tier());
         assertEquals(Tier.STANDARD, RtRecommendedProfile.recommend(rtx30(82, false, 2560, 1440)).tier());
         assertEquals(Tier.HIGH, RtRecommendedProfile.recommend(rtx40(46, false, 1920, 1080)).tier());
         assertEquals(Tier.ULTRA, RtRecommendedProfile.recommend(rtx40(76, false, 1920, 1080)).tier());
@@ -170,13 +204,15 @@ class RtRecommendedProfileTest {
     void moreSmsNeverGiveALighterSetup() {
         int[][] screens = {{1920, 1080}, {2560, 1440}, {3840, 2160}, {1280, 720}};
         for (boolean laptop : new boolean[] {true, false}) {
-            for (boolean dlssg : new boolean[] {true, false}) {
+            for (int generation : new int[] {40, 30, 20}) {
+                boolean dlssg = generation == 40;
+                boolean rtx20 = generation == 20;
                 for (int[] screen : screens) {
                     int lastRank = -1;
                     int lastTier = -1;
                     for (int sms = 8; sms <= 200; sms++) {
                         RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(
-                                new RtRecommendedProfile.Hardware(true, dlssg, true, sms, laptop, screen[0], screen[1]));
+                                new RtRecommendedProfile.Hardware(true, dlssg, true, sms, laptop, rtx20, screen[0], screen[1]));
                         int rank = RtRecommendedProfile.rank(p.dlssQuality());
                         int tier = p.tier().ordinal();
                         // The mode never gets lighter; the tier only gets lighter when the mode gets sharper.
@@ -213,9 +249,9 @@ class RtRecommendedProfileTest {
     void anUnknownSpeedLeavesTheCostSettingsAlone() {
         // No SM count and no DLSS-G to go by: the player's values stay.
         assertNull(RtRecommendedProfile.recommend(
-                new RtRecommendedProfile.Hardware(true, false, false, 0, false, 1920, 1080)).tier());
+                new RtRecommendedProfile.Hardware(true, false, false, 0, false, false, 1920, 1080)).tier());
         assertNull(RtRecommendedProfile.recommend(
-                new RtRecommendedProfile.Hardware(false, false, false, 0, false, 2560, 1440)).tier());
+                new RtRecommendedProfile.Hardware(false, false, false, 0, false, false, 2560, 1440)).tier());
         // DLSS-G alone counts as the reference.
         assertEquals(Tier.STANDARD, RtRecommendedProfile.recommend(rtx40(0, false, 1920, 1080)).tier());
     }
@@ -228,13 +264,15 @@ class RtRecommendedProfileTest {
         assertEquals(Tier.STANDARD, RtRecommendedProfile.recommend(rtx40(48, false, 2560, 1440)).tier());
         int[][] screens = {{1920, 1080}, {2560, 1440}, {3840, 2160}, {1280, 720}, {2560, 1600}};
         for (boolean laptop : new boolean[] {true, false}) {
-            for (boolean dlssg : new boolean[] {true, false}) {
+            for (int generation : new int[] {40, 30, 20}) {
+                boolean dlssg = generation == 40;
+                boolean rtx20 = generation == 20;
                 for (int[] screen : screens) {
                     for (int sms = 1; sms <= 200; sms++) {
                         RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(
-                                new RtRecommendedProfile.Hardware(true, dlssg, true, sms, laptop, screen[0], screen[1]));
+                                new RtRecommendedProfile.Hardware(true, dlssg, true, sms, laptop, rtx20, screen[0], screen[1]));
                         if (p.tier() == Tier.LOW) {
-                            assertEquals(RtRecommendedProfile.lightestQuality(screen[1]), p.dlssQuality(),
+                            assertEquals(screen[1] >= 1440 ? ULTRA_PERFORMANCE : PERFORMANCE, p.dlssQuality(),
                                     "sms=" + sms + " " + screen[0] + "x" + screen[1]);
                         }
                     }
@@ -292,10 +330,10 @@ class RtRecommendedProfileTest {
         assertEquals(new RtRecommendedProfile.Choice(PERFORMANCE, Tier.STANDARD),
                 RtRecommendedProfile.calibrated(way, Tier.HIGH, 1920, 1080, true));
         // Low is as light as it goes.
-        assertEquals(new RtRecommendedProfile.Choice(PERFORMANCE, Tier.LOW),
+        assertEquals(new RtRecommendedProfile.Choice(ULTRA_PERFORMANCE, Tier.LOW),
                 RtRecommendedProfile.calibrated(way, Tier.LOW, 1920, 1080, true));
         // Without a tier, only the mode moves.
-        assertEquals(new RtRecommendedProfile.Choice(PERFORMANCE, null),
+        assertEquals(new RtRecommendedProfile.Choice(ULTRA_PERFORMANCE, null),
                 RtRecommendedProfile.calibrated(way, null, 1920, 1080, true));
     }
 
@@ -321,5 +359,18 @@ class RtRecommendedProfileTest {
         assertTrue(RtRecommendedProfile.looksLikeLaptop("NVIDIA GeForce RTX 2060 with Max-Q Design"));
         assertFalse(RtRecommendedProfile.looksLikeLaptop("NVIDIA GeForce RTX 4090"));
         assertFalse(RtRecommendedProfile.looksLikeLaptop(null));
+    }
+
+    @Test
+    void theFirstRayTracingCards() {
+        for (String name : new String[] {"NVIDIA GeForce RTX 2070 SUPER", "NVIDIA GeForce RTX 2060",
+                "NVIDIA GeForce RTX 2080 Ti", "NVIDIA GeForce RTX 2060 with Max-Q Design", "NVIDIA TITAN RTX",
+                "Quadro RTX 4000"}) {
+            assertTrue(RtRecommendedProfile.looksLikeRtx20(name), name);
+        }
+        for (String name : new String[] {"NVIDIA GeForce RTX 2050", "NVIDIA GeForce RTX 3060",
+                "NVIDIA GeForce RTX 4050 Laptop GPU", "NVIDIA RTX 2000 Ada Generation", "NVIDIA RTX A2000", null}) {
+            assertFalse(RtRecommendedProfile.looksLikeRtx20(name), name);
+        }
     }
 }

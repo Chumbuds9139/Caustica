@@ -98,7 +98,8 @@ public final class RtFrameStats {
                     "gpu.upscale",
                     "gpu.exposure",
                     "gpu.bloom",
-                    "gpu.display"
+                    "gpu.display",
+                    "gpu.frameGeneration"
             },
             new String[] {"sectionsSnapshotted", "sectionCopies", "terrainBuildsCompleted",
                     "terrainMaterialEpochRejects", "terrainStaleGroupResults", "terrainOvertakenBuildsShown",

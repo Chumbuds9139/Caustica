@@ -45,6 +45,9 @@ class RtPerfSweepTest {
                 Map.of("gpu.bloom", 1.0, "gpu.dlssRr", 6.5, RtPerfSweep.REST, 10.0), 2);
         assertEquals("dlssRr 3.25, bloom 0.50, not timed on its own 1.25", stages);
         assertTrue(RtPerfSweep.report(List.of(), false, null, stages, null).contains(stages));
+        // Generated pictures come after the frame: they take nothing from its rest.
+        assertEquals("dlssRr 3.25, frameGeneration 0.60, not timed on its own 1.75", RtPerfSweep.stageMeans(
+                Map.of("gpu.frameGeneration", 1.2, "gpu.dlssRr", 6.5, RtPerfSweep.REST, 10.0), 2));
         assertEquals(null, RtPerfSweep.stageMeans(Map.of(), 0), "no frame measured");
     }
 
