@@ -55,6 +55,10 @@ public static const uint CULL_HAND_LIGHT = 0xD4u; // bit 5 clear so LOD (0x23) s
 // carries PAYLOAD_VIEWMODEL, which is how "ignore the player's own shadow when shading the viewmodel" is
 // enforced without threading a flag through every lighting and fog call site.
 public static const uint CULL_VIEWMODEL_SHADOW = 0xD0u; // bit 5 clear so LOD (0x23) stays excluded
+// Rays that can meet the first-person player's own body, which the eye does not see. They leave it through its inside:
+// the ground the feet stand on lies within the model, and was a black rectangle to whoever looked down. Its instance
+// is the only one whose triangles have a back (RtAccel.instanceFlags), so nothing else is hollow.
+public static const uint RAY_FLAGS_SECONDARY = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 public static const uint TERRAIN_BUCKETS = 4u;
 public static const uint SBT_RADIANCE = 0u;
 public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
@@ -115,7 +119,7 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
                     bool showCelestial, bool rayInWater, float rayConeWidth, float rayConeSpread) {
     payload = makeRadiancePayload(radianceFlags(showCelestial, rayInWater, gv_cheapMedia),
             packHalf2(float2(rayConeWidth, rayConeSpread)));
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+    TraceRay(topLevelAS, RAY_FLAGS_SECONDARY, cullMask,
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
@@ -215,7 +219,7 @@ public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tm
     if (!rayTraceable(ro, rd)) {
         return; // hitT stays negative: the same "nothing there" the guide miss reports
     }
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+    TraceRay(topLevelAS, RAY_FLAGS_SECONDARY, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
@@ -226,7 +230,7 @@ public void traceBeyondGlass(uint cullMask, float3 ro, float3 rd, bool rayInWate
     if (!rayTraceable(ro, rd)) {
         return;
     }
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+    TraceRay(topLevelAS, RAY_FLAGS_SECONDARY, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, 0.0, rd, 10000.0), payload);
 }
 
@@ -237,7 +241,7 @@ public void traceSunRay(float3 ro, float tmin, float3 rd, float tmax, float widt
     if (!rayTraceable(ro, rd)) {
         return;
     }
-    TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_SECONDARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+    TraceRay(topLevelAS, RAY_FLAGS_SECONDARY, CULL_SECONDARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
@@ -357,7 +361,7 @@ public VisibilityResult frequentVisibilityCulled(float3 origin, float3 dir, floa
 // memory for the ray and read back after it, and no shader is called for what it meets. alpha.slang answers for
 // each triangle, as it does for the any-hit shaders.
 VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
     query.TraceRayInline(topLevelAS, worldFeature(worldPush, FEATURE_PROBE_SOLID_SHADOWS)
             ? RAY_FLAG_CULL_NON_OPAQUE : RAY_FLAG_NONE, cullMask, ray);
     VisibilityResult result;
@@ -407,7 +411,7 @@ public VisibilityResult visibilityCulled(float3 origin, float3 dir, float tmax, 
     // closest shader worth executing. The lightweight guide miss clears the flags sentinel so this path
     // needs only ordinary TraceRay and no invocation-reorder capability.
     TraceRay(topLevelAS,
-            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+            RAY_FLAGS_SECONDARY | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
             cullMask, SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,
             makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
     VisibilityResult result;

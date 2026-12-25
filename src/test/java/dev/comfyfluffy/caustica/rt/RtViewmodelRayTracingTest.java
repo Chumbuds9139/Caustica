@@ -115,7 +115,7 @@ final class RtViewmodelRayTracingTest {
         // The shadow trace must not clobber the surface it is shading, or the swap would only survive the
         // first occlusion query of the pass.
         assertTrue(trace.contains("TraceRay(topLevelAS,\n"
-                        + "            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,\n"
+                        + "            RAY_FLAGS_SECONDARY | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,\n"
                         + "            cullMask, SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,\n"
                         + "            makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);"),
                 "visibilityCulled must trace into its own local payload so the caller's payload survives");

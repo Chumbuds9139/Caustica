@@ -108,7 +108,7 @@ public final class RtEntities {
     // (shadows / GI / reflections, CULL_SECONDARY); bit 1 = the primary camera ray (CULL_PRIMARY); bit 3 is
     // reserved for the ray-traced first-person viewmodel, which the camera reaches through its own
     // overlay trace (CULL_VIEWMODEL in trace.slang) — see MASK_ALL for why that reservation matters.
-    private static final int MASK_SECONDARY = 0x01;
+    private static final int MASK_SECONDARY = RtAccel.MASK_OWN_BODY;
     private static final int MASK_PRIMARY = 0x02;
     /**
      * Default mask: visible to every ray (terrain and ordinary entities use this).
