@@ -47,11 +47,11 @@ layout(push_constant) uniform Push {
     int height;
     int reset;         // 1 = discard history everywhere (FOV change, rebase jump, toggle, first frame)
     float maxFrames;   // accumulation window cap: alpha never falls below 1 / maxFrames
-    // How much closer (positive) a static surface got along the view axis since the previous frame,
-    // i.e. the camera's forward travel projected on the previous view direction. Used to predict
-    // what a surviving surface's PREVIOUS view depth should have been, so ordinary movement is not
-    // mistaken for a disocclusion. Zero when the camera did not move.
-    float camForwardDelta;
+    // The view depth a still surface had in the previous frame, from where it is in this one: the place in the picture
+    // (-1 to 1) times xy, plus z, all times its depth now, plus w. Used to predict what a surviving surface's PREVIOUS
+    // view depth should have been, so walking and turning are not mistaken for a disocclusion. See
+    // RtSvgfDenoiser.previousDepth.
+    vec4 previousDepth;
 } pc;
 
 // Matches the viewZ the tracer writes for sky/miss pixels (RtComposite.NRD_DENOISING_RANGE):
@@ -198,10 +198,11 @@ void main() {
             frac.x * frac.y);
     ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
 
-    // A static surface seen at view depth z now was at z + camForwardDelta last frame (the camera
-    // moved camForwardDelta towards it). Predicting this is what lets the depth gate stay tight
-    // enough to catch real disocclusion while ignoring the camera's own motion.
-    float expectedZPrev = z + pc.camForwardDelta;
+    // Predicting the depth of a static surface is what lets the depth gate stay tight enough to catch real
+    // disocclusion while ignoring the camera's own motion, turns included: what is to the side of the picture comes
+    // closer or goes farther along the view axis as that axis turns, by a tenth in a frame of a quick look around.
+    vec2 ndc = (vec2(pix) + 0.5) / vec2(pc.width, pc.height) * 2.0 - 1.0;
+    float expectedZPrev = z * (dot(pc.previousDepth.xy, ndc) + pc.previousDepth.z) + pc.previousDepth.w;
 
     vec3 histColor = vec3(0.0);
     vec2 histMoments = vec2(0.0);
