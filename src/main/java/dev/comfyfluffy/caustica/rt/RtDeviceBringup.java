@@ -20,7 +20,9 @@ import org.lwjgl.vulkan.VkDeviceCreateInfo;
 import org.lwjgl.vulkan.VkDeviceQueueCreateInfo;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructurePropertiesKHR;
+import org.lwjgl.vulkan.VkPhysicalDeviceDynamicRenderingFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
+import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelineFeaturesKHR;
@@ -33,7 +35,6 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
-import org.lwjgl.vulkan.VkPhysicalDeviceVulkan13Features;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDevicePresentIdFeaturesKHR;
@@ -47,9 +48,11 @@ import java.util.Set;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRDynamicRendering.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayQuery.VK_KHR_RAY_QUERY_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRShaderIntegerDotProduct.VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME;
 import static org.lwjgl.vulkan.NVLowLatency2.VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPresentId.VK_KHR_PRESENT_ID_EXTENSION_NAME;
@@ -86,13 +89,15 @@ public final class RtDeviceBringup {
      * {@code ray_query} lets fragment shaders (the world-overlay pass, e.g. block outline) issue inline
      * {@code rayQueryEXT} occlusion tests against the same TLAS the ray-tracing pipeline traces, without a
      * dedicated raygen dispatch. Same RTX-GPU support floor as the rest of this list.
+     * {@code dynamic_rendering} is how the world-overlay pass draws. 26.3 needs it itself and 26.4 no longer does.
      */
     public static final List<String> RT_EXTENSIONS = List.of(
             VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
             VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
             VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME,
-            VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            VK_KHR_RAY_QUERY_EXTENSION_NAME,
+            VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
 
     /**
      * OPTIONAL RT extensions: enabled only when the selected device supports them AND the gate is on, but
@@ -158,8 +163,12 @@ public final class RtDeviceBringup {
             new VulkanPNextStruct(VkPhysicalDeviceOpacityMicromapFeaturesEXT.class);
     private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT =
             new VulkanPNextStruct(VkPhysicalDevicePresentIdFeaturesKHR.class);
-    private static final VulkanPNextStruct VK13_FEATURES_STRUCT =
-            new VulkanPNextStruct(VkPhysicalDeviceVulkan13Features.class);
+    private static final VulkanPNextStruct DYNAMIC_RENDERING_FEATURES_STRUCT =
+            new VulkanPNextStruct(VkPhysicalDeviceDynamicRenderingFeatures.class);
+    // Not VkPhysicalDeviceVulkan13Features: that may not stand beside the structs of its single features, and the
+    // game's own request holds some of those.
+    private static final VulkanPNextStruct INTEGER_DOT_PRODUCT_FEATURES_STRUCT =
+            new VulkanPNextStruct(VkPhysicalDeviceShaderIntegerDotProductFeatures.class);
     private static final VulkanPNextStruct MUTABLE_DESCRIPTOR_TYPE_FEATURES_STRUCT =
             new VulkanPNextStruct(VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT.class);
 
@@ -183,6 +192,8 @@ public final class RtDeviceBringup {
             POSITION_FETCH_FEATURES_STRUCT, "rayTracingPositionFetch");
     private static final VulkanFeature RAY_QUERY_FEATURE = new VulkanFeature(
             RAY_QUERY_FEATURES_STRUCT, "rayQuery");
+    private static final VulkanFeature DYNAMIC_RENDERING_FEATURE = new VulkanFeature(
+            DYNAMIC_RENDERING_FEATURES_STRUCT, "dynamicRendering");
     private static final VulkanFeature SER_EXT_FEATURE = new VulkanFeature(
             SER_EXT_FEATURES_STRUCT, "rayTracingInvocationReorder");
     private static final VulkanFeature SER_NV_FEATURE = new VulkanFeature(
@@ -208,7 +219,7 @@ public final class RtDeviceBringup {
     private static final VulkanFeature SHADER_INT8_FEATURE = new VulkanFeature(
             VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderInt8");
     private static final VulkanFeature SHADER_INTEGER_DOT_PRODUCT_FEATURE = new VulkanFeature(
-            VK13_FEATURES_STRUCT, "shaderIntegerDotProduct");
+            INTEGER_DOT_PRODUCT_FEATURES_STRUCT, "shaderIntegerDotProduct");
 
     private static final List<VulkanFeature> REQUIRED_RT_FEATURES = List.of(
             BUFFER_DEVICE_ADDRESS_FEATURE,
@@ -220,7 +231,8 @@ public final class RtDeviceBringup {
             ACCELERATION_STRUCTURE_FEATURE,
             RAY_TRACING_PIPELINE_FEATURE,
             POSITION_FETCH_FEATURE,
-            RAY_QUERY_FEATURE);
+            RAY_QUERY_FEATURE,
+            DYNAMIC_RENDERING_FEATURE);
 
     private enum SerBackend {
         NONE("none", null, "world_primary.rgen.spv", "world.rgen.spv"),
@@ -539,6 +551,9 @@ public final class RtDeviceBringup {
         }
         if (support.xess) {
             supported.add(EXTMutableDescriptorType.VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
+            if (support.xessIntDot) {
+                supported.add(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+            }
         }
         return supported;
     }
@@ -604,10 +619,14 @@ public final class RtDeviceBringup {
                             EXTMutableDescriptorType.VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
             if (queryXess) {
                 // findOrCreate dedups each struct by sType (the VK10/VK12 ones merge into the
-                // chain's existing structs; EXT + VK13 are created fresh when missing).
+                // chain's existing structs; the others are created fresh when missing).
                 SHADER_STORAGE_IMAGE_WRITE_WITHOUT_FORMAT_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
                 MUTABLE_DESCRIPTOR_TYPE_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
                 SHADER_INT8_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
+            boolean queryIntDot = queryXess
+                    && physicalDevice.hasDeviceExtension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+            if (queryIntDot) {
                 SHADER_INTEGER_DOT_PRODUCT_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
             WIDE_LINES_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
@@ -636,7 +655,7 @@ public final class RtDeviceBringup {
                     WIDE_LINES_FEATURE.get(available),
                     xessRequired,
                     xessRequired && SHADER_INT8_FEATURE.get(available),
-                    xessRequired && SHADER_INTEGER_DOT_PRODUCT_FEATURE.get(available));
+                    xessRequired && queryIntDot && SHADER_INTEGER_DOT_PRODUCT_FEATURE.get(available));
         }
     }
 
