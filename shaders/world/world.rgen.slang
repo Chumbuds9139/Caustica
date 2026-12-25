@@ -63,9 +63,13 @@ bool fullMedia(PathFlags path) {
 // Russian roulette on deeper bounces: a path goes on by the chance of the light it can still bring, and those that do
 // count for the others. Where the eye sees clearly along it, in a mirror or through a window, it is spared until little
 // is left of that light, because there every path that ends early is a black dot in the picture.
-bool survivesRoulette(bool seenClearly, inout float3 throughput, inout uint seed) {
+float rouletteChance(bool seenClearly, float3 throughput) {
     float most = max(throughput.r, max(throughput.g, throughput.b));
-    float chance = clamp(seenClearly ? 4.0 * most : most, 0.02, 1.0);
+    return clamp(seenClearly ? 4.0 * most : most, 0.02, 1.0);
+}
+
+bool survivesRoulette(bool seenClearly, inout float3 throughput, inout uint seed) {
+    float chance = rouletteChance(seenClearly, throughput);
     if (rndf(seed) > chance) {
         return false;
     }
@@ -139,8 +143,10 @@ bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pi
 //
 // If it adds more, it is worked out in full by lot, with its share of the pixel as the chance. The light in the cache
 // stands in for it either way, and a path that is drawn only brings what differs from that, counted for those that were
-// not drawn. On average that is the exact light, without more noise to be seen. In a corridor of glass, whose panes mirror
-// each other's rooms, working all of it out took 5 ms of a 40 ms frame on an RTX 4050 (F8, 2026-12-26).
+// not drawn. On average that is the exact light, without more noise to be seen. Behind further panes the chance is no
+// better than that of any path as faint (see survivesRoulette), however bright the room is that they mirror. In a hall of
+// glass, working all of it out took 5 ms of a 40 ms frame on an RTX 4050, and 4 ms with the share alone as the chance
+// (F8, 2026-12-26).
 static const float FAINT_SHARE = 0.08;
 
 // A lamp that shines on a surface only scattered light has reached is, to the eye, a small part of what bounces into a
@@ -849,19 +855,23 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     sharcCached += payloadEmittedLight();
                 }
                 float3 cachedLight = throughput * sharcCached * worldPush.sharcParams.y;
-                float share = blurred ? 0.0 : saturate(luminance(cachedLight) * float(samplesPerPixel())
-                        / max(luminance(light.diffuse + light.specular), 1.0e-20));
-                if (share < FAINT_SHARE || rndf(seed) >= share) {
+                float share = blurred ? 0.0 : luminance(cachedLight) * float(samplesPerPixel())
+                        / max(luminance(light.diffuse + light.specular), 1.0e-20);
+                float chance = share < FAINT_SHARE ? 0.0
+                        : min(share, path.firstBounce > 1 ? rouletteChance(true, throughput) : 1.0);
+                // No more of the cached light than can be taken back from what the pixel has already.
+                float standIn = chance > 0.0 ? min(1.0, 1.0 / max(share * (1.0 / chance - 1.0), 1.0e-6)) : 1.0;
+                if (rndf(seed) >= chance) {
                     sharcDebugHit(sharcVisits);
-                    light.add(cachedLight, path.lobe);
+                    light.add(cachedLight * standIn, path.lobe);
                     // The surfaces before learn it too. This is how light spreads over any number of bounces.
                     if (path.updatesSharc) {
                         sharcBringBack(worldPush, sharcState, sharcCached, throughput);
                     }
                     break;
                 }
-                light.add(cachedLight * (1.0 - 1.0 / share), path.lobe);
-                throughput /= share;
+                light.add(cachedLight * standIn * (1.0 - 1.0 / chance), path.lobe);
+                throughput /= chance;
             }
         }
 

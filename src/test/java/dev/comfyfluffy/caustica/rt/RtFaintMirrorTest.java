@@ -15,17 +15,19 @@ class RtFaintMirrorTest {
     void theLightIsExactOnAverageAndNeverNegative() {
         Random random = new Random(5);
         double seenThrough = 2.0;
-        for (double cached : new double[] {0.2, 0.5, 1.5, 6.0}) {
+        for (double roulette : new double[] {0.1, 0.31, 1.0}) for (double cached : new double[] {0.2, 0.5, 1.5, 6.0}) {
             for (double exact : new double[] {0.0, 0.1, 1.0, 3.0}) {
-                double share = Math.min(cached / seenThrough, 1.0);
+                double share = cached / seenThrough;
+                double chance = Math.min(Math.min(share, roulette), 1.0);
+                double standIn = Math.min(1.0, 1.0 / Math.max(share * (1.0 / chance - 1.0), 1.0e-6));
                 double sum = 0.0;
                 int count = 1_000_000;
                 for (int i = 0; i < count; i++) {
-                    double pixel = seenThrough + cached;
-                    if (random.nextDouble() < share) {
-                        pixel = seenThrough + cached * (1.0 - 1.0 / share) + exact / share;
+                    double pixel = seenThrough + cached * standIn;
+                    if (random.nextDouble() < chance) {
+                        pixel = seenThrough + cached * standIn * (1.0 - 1.0 / chance) + exact / chance;
                     }
-                    assertTrue(pixel >= 0.0);
+                    assertTrue(pixel >= -1.0e-9);
                     sum += pixel;
                 }
                 assertEquals(seenThrough + exact, sum / count, 0.05, cached + " in the cache for " + exact);
@@ -36,7 +38,9 @@ class RtFaintMirrorTest {
     @Test
     void theShaderDoesTheSame() throws IOException {
         String raygen = Files.readString(Path.of("shaders/world/world.rgen.slang")).replaceAll("\\s+", " ");
-        assertTrue(raygen.contains("if (share < FAINT_SHARE || rndf(seed) >= share) {"));
-        assertTrue(raygen.contains("light.add(cachedLight * (1.0 - 1.0 / share), path.lobe); throughput /= share;"));
+        assertTrue(raygen.contains("min(1.0, 1.0 / max(share * (1.0 / chance - 1.0), 1.0e-6))"));
+        assertTrue(raygen.contains("if (rndf(seed) >= chance) {"));
+        assertTrue(raygen.contains(
+                "light.add(cachedLight * standIn * (1.0 - 1.0 / chance), path.lobe); throughput /= chance;"));
     }
 }
