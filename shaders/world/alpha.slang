@@ -250,7 +250,13 @@ public RayAnswer atEntity(WorldPushConstants pc, RayCandidate hit) {
             return rayGoesOn();
         }
     } else if (stochasticAlpha) {
-        if (alphaDitherThreshold(pc, hit, pid) >= clamp(texel.a * primCoverage, 0.0, 1.0)) {
+        float coverage = (epr.flags & PRIM_ADDED) != 0u ? addedStrength(texel) : texel.a;
+        if (alphaDitherThreshold(pc, hit, pid) >= clamp(coverage * primCoverage, 0.0, 1.0)) {
+            return rayGoesOn();
+        }
+    } else if ((epr.flags & PRIM_DISSOLVE) != 0u) {
+        float mask = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(epr.aux1, pc.debugViewPacked))].SampleLevel(uv, 0.0).a;
+        if (texel.a < ENTITY_ALPHA_CUTOFF || asfloat(epr.aux0) < mask) {
             return rayGoesOn();
         }
     } else if (texel.a * primCoverage < ENTITY_ALPHA_CUTOFF) {

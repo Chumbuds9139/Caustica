@@ -294,6 +294,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             euvCoord = entityParallax.uv;
         }
         float4 entityTexel = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(texSlot, pc.debugViewPacked))].SampleLevel(euvCoord, entityLod);
+        bool added = (pr.flags & PRIM_ADDED) != 0u;
+        if (added) {
+            entityTexel.rgb /= max(1.0e-3, addedStrength(float4(entityTexel.rgb, 1.0)));
+        }
         float3 entityRgb = srgbToLinear(entityTexel.rgb);
         float3 baseAlbedo = entityRgb * pr.tint.rgb;
         // The flash of a hurt mob and the glint are part of the surface's colour, for the light that falls on it, and
@@ -315,7 +319,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         Surface surface = evaluateMaterial(pc, header, euvCoord, entityLod, albedo, n,
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2], vdir,
                 header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE, entityRgb);
-        if (seenByEye && (header.features & (MATERIAL_FEATURE_SPEC_EMISSION | MATERIAL_FEATURE_HEURISTIC_EMISSION)) == 0u) {
+        if (seenByEye && added) {
+            surface.emission = 0.0; // it comes with PRIM_FULL_BRIGHT
+        } else if (seenByEye && (header.features & (MATERIAL_FEATURE_SPEC_EMISSION | MATERIAL_FEATURE_HEURISTIC_EMISSION)) == 0u) {
             surface.emission = min(surface.emission,
                     GLOW_SEEN * pr.normal.w * pr.normal.w * ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint.w);
         }

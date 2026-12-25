@@ -15,8 +15,23 @@ class RtSceneCutTest {
     private final Object nether = new Object();
 
     private boolean frame(Object world, double x, double y, double z) {
-        cut.frame(world, x, y, z);
+        cut.frame(world, x, y, z, 0.0);
         return cut.now();
+    }
+
+    private boolean sun(double degrees) {
+        cut.frame(overworld, 0.0, 64.0, 0.0, degrees);
+        return cut.now();
+    }
+
+    @Test
+    void anotherTimeOfDayIsACutAndThePassingDayIsNone() {
+        sun(359.0);
+        assertFalse(sun(0.5), "past midnight or noon");
+        assertFalse(sun(4.5));
+        assertTrue(sun(184.5));
+        assertFalse(sun(184.5), "only the frame after the jump");
+        assertTrue(sun(90.0));
     }
 
     @Test

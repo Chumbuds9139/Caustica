@@ -1,5 +1,7 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
+import com.mojang.renderpearl.api.pipeline.BlendFactor;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -7,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
+import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -44,6 +47,7 @@ import net.minecraft.client.renderer.gizmos.DrawableGizmoPrimitives;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -308,6 +312,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // A layer drawn unlit (glowing eyes) or a body brighter than its surroundings (a blaze) shines.
         capture.currentEmission = Math.max(unlitLayerGlow(renderType), glow.of(lightCoords));
         capture.currentGlint = RtEntityTextures.INSTANCE.glintOf(renderType);
+        capture.currentDissolve = RtEntityTextures.INSTANCE.dissolveMaskOf(renderType);
         int from = capture.idx.size();
         try {
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
@@ -315,6 +320,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         } finally {
             capture.currentEmission = 0.0f;
             capture.currentGlint = 0;
+            capture.currentDissolve = 0;
         }
         // Glowing eyes and the like have no outline of their own.
         outline(from, renderType != null && renderType.outline().isPresent() ? outlineColor : 0);
@@ -385,6 +391,11 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         long materialStart = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         boolean stochasticAlpha = isTranslucent(renderType);
         capture.currentAlphaBucket = alphaBucket(renderType);
+        boolean added = stochasticAlpha && isAdded(renderType);
+        if (added) {
+            capture.currentPrimFlags |= RtEntityCapture.PRIM_FLAG_ADDED | RtEntityCapture.PRIM_FLAG_LIGHT_PASSES
+                    | RtEntityCapture.PRIM_FLAG_FULL_BRIGHT;
+        }
         // End-portal block entities draw their night-sky quad through this path; tag it so
         // world.rchit shades it procedurally instead of sampling the flat end_portal texture.
         if (isEndPortal(renderType)) {
@@ -430,10 +441,10 @@ public final class RtEntityCollector implements SubmitNodeCollector {
                     if (packedLayer) {
                         capture.setUvRemap(u0, v0, u1, v1);
                     } else {
-                        capture.clearUvRemap();
+                        scrollTexture(renderType);
                     }
                 } else {
-                    capture.clearUvRemap();
+                    scrollTexture(renderType);
                 }
             }
         } finally {
@@ -457,6 +468,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             }
         }
         int color = tintedColor == 0 ? -1 : tintedColor; // vanilla uses 0 as the no-tint sentinel in some submit paths
+        if (added) {
+            // How dark the colour is says how little light the layer adds: how seldom a ray stops there.
+            int brightest = Math.max(1, Math.max(ARGB.red(color), Math.max(ARGB.green(color), ARGB.blue(color))));
+            capture.currentOpacity = brightest / 255.0f;
+            color = ARGB.color(ARGB.alpha(color), ARGB.red(color) * 255 / brightest,
+                    ARGB.green(color) * 255 / brightest, ARGB.blue(color) * 255 / brightest);
+        }
         int vertStart = capture.verts.size();
         int idxStart = capture.idx.size();
         int uvStart = capture.uvList.size();
@@ -687,6 +705,28 @@ public final class RtEntityCollector implements SubmitNodeCollector {
      *  function. Cutout/solid have none. Drives stochastic entity transparency in world.rahit. */
     private static boolean isTranslucent(RenderType renderType) {
         return renderType != null && renderType.hasBlending();
+    }
+
+    /** Is it added to what is behind, as light is? The charge of a creeper or wither. */
+    private static boolean isAdded(RenderType renderType) {
+        for (ColorTargetState target : ((RenderTypeAccessor) renderType).caustica$nonOitPipeline().getColorTargetStates()) {
+            if (target != null && target.blendFunction().isPresent()) {
+                return target.blendFunction().get().color().destFactor() == BlendFactor.ONE;
+            }
+        }
+        return false;
+    }
+
+    /** The texture of a charge and of a breeze's wind runs over the model. */
+    private void scrollTexture(RenderType renderType) {
+        Object setup = ((RenderTypeAccessor) renderType).caustica$state();
+        TextureTransform transform = ((RenderSetupAccessor) setup).caustica$textureTransform();
+        if (transform instanceof TextureTransform.OffsetTextureTransform) {
+            Matrix4f offset = transform.createMatrix();
+            capture.setUvRemap(offset.m30(), offset.m31(), offset.m30() + 1.0f, offset.m31() + 1.0f);
+        } else {
+            capture.clearUvRemap();
+        }
     }
 
     /** Classify one vanilla submission for the entity BLAS geometry split. */

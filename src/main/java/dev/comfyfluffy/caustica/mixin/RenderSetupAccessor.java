@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.mixin;
 
 import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.TextureTransform;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
@@ -19,4 +20,7 @@ import java.util.Map;
 public interface RenderSetupAccessor {
     @Accessor("textures")
     Map<String, ?> caustica$textures();
+
+    @Accessor("textureTransform")
+    TextureTransform caustica$textureTransform();
 }
