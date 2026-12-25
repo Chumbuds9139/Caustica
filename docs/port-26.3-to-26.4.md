@@ -36,6 +36,9 @@ published checksum file could not be fetched while porting, so compare it agains
 | Source and flowing fluids (`WATER`/`FLOWING_WATER`), `Fluid.isSame` | One fluid per type with a `SOURCE` property; `isSame` removed | Identity comparison (`==`), equivalent now |
 | `SoundType` on block states | Data-driven `BlockSoundSet` keys (`BlockSoundSets.METAL`, …) | Metal/glass classification compares keys. Ice, packed ice, blue ice and frosted ice moved from the glass sound to their own sets, so the ice sets now also map to the glass profile (see below) |
 | `Mth.clamp` | removed | `Math.clamp` |
+| `UVPair.pack` puts u in the upper half | v in the upper half; same names and types, so nothing fails to compile | Only `UVPair` packs and unpacks. Before, every block showed the picture at the mirrored place of the atlas |
+| `TextureManager.getTexture(LOCATION_BLOCKS)` is the `TextureAtlas` | It is a plain `TextureHandle`; the atlas comes from `AtlasManager.getAtlasOrThrow(AtlasIds.BLOCKS)` | `RtBlockMaterials.blockSprites()`. Before, a `ClassCastException` stopped ray tracing at the start |
+| The game asks for `VK_KHR_dynamic_rendering` and `VK_KHR_push_descriptor` | It draws with `VkRenderPass` and asks for neither | `RtDeviceBringup` asks for dynamic rendering (the world overlay draws with it); push descriptors were asked for already, for DLSS |
 | `Level.isDebug()`, debug-world block synthesis in `SectionCopy` | removed (the debug world's chunks hold real blocks) | The snapshot's debug branch is removed, as in vanilla |
 | Fabric `submitItem(…, MeshView, …)` | `submitItem(…, Mesh, …)` | Override signature updated |
 
@@ -115,8 +118,13 @@ The sweep skips mixins whose target is in another mod: `DistantHorizonsLodBuffer
 against DH 3.4.1-26.4, see below. Caustica has no mixins or reflection into Sodium (it only uses Sodium's
 config API, compiled against 0.9.4) or Xaero's Minimap.
 
-Not covered, because it needs a ray-tracing GPU and a real client: whether the hooks run at the right
-moment, everything visual, DLSS/FSR/XeSS/NRD and frame generation, and how the 26.4 builds of Sodium and
+In the real 26.4 client on a CPU Vulkan driver (no DLSS, XeSS or NRD there), pictures of ray tracing beside
+vanilla's found the last three rows of the API table above. Checked that way since: terrain, water, glass, the new blocks,
+items, frostbite and particle of 26.4, held items, item frames, signs, glow outlines, name tags, block outline, world
+border, cracks, Nether and End, resource reload, switching ray tracing off and on, and leaving and joining a world; no
+Vulkan validation errors of Caustica's.
+
+Not covered, because it needs a ray-tracing GPU: DLSS/FSR/XeSS/NRD and frame generation, HDR, speed, and how the 26.4 builds of Sodium and
 Xaero's Minimap behave in game; only their mixins were checked against Caustica's (Voxy has no 26.4
 build yet).
 
