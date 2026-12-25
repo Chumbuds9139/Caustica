@@ -43,8 +43,8 @@ public final class RtEntityTextures {
     /**
      * Never fewer than this many entity texture slots, whatever the config says. Every distinct texture
      * an entity, block entity or glyph uses takes a slot, a texture Minecraft re-creates (a skin that
-     * finishes downloading, a re-registered dynamic texture) takes a new one, and slots are only reclaimed
-     * by the next resource reload. On a busy server (player skins, player heads, maps, banners, name tags)
+     * finishes downloading, a re-registered dynamic texture) takes a new one, and slots of textures that still
+     * exist are only reclaimed by the next resource reload. On a busy server (player skins, player heads, maps, banners, name tags)
      * the old default of 256 filled within minutes, after which every new texture silently fell back to
      * slot 0 and was drawn as the whole block atlas squeezed onto the model: multicoloured noise on heads,
      * mobs, armour and decorations. Configs written by earlier versions still carry that 256.
@@ -266,7 +266,13 @@ public final class RtEntityTextures {
                 owner -> owner instanceof GpuTextureView view && isDead(view), fallbackView);
         if (retired > 0) {
             generation++;
-            atlasViewCache.values().removeIf(RtEntityTextures::isDead);
+            atlasViewCache.entrySet().removeIf(entry -> {
+                boolean dead = isDead(entry.getValue());
+                if (dead) {
+                    atlasSlotCache.remove(entry.getKey());
+                }
+                return dead;
+            });
             if (!loggedRetirement) {
                 loggedRetirement = true;
                 CausticaMod.LOGGER.info("RT entity textures: {} texture(s) were destroyed while in use by the "

@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -12,9 +13,11 @@ import java.util.function.IntSupplier;
  * writes those allocations still owe, and the capacity limit. Deliberately free of Minecraft and Vulkan
  * types so the allocation policy itself is unit-testable — see {@code RtBindlessSlotTableTest}.
  *
- * <p>Slots are <b>append-only</b>: once issued, a slot's handle never changes, so the update-after-bind
- * writes {@link #drainPending} produces can never disturb a frame still in flight. Freeing happens only
- * wholesale, via {@link #reset}, at a pipeline-rebuild / resource-epoch boundary.
+ * <p>Slots are <b>append-only</b> as long as there are new ones: once issued, a slot's handle never changes, so
+ * the update-after-bind writes {@link #drainPending} produces can never disturb a frame still in flight. When all are
+ * taken, the slots of textures destroyed {@link #REST_FRAMES} ago go round again: mods that re-create a texture all
+ * the time, or a server full of maps, would run out of them within one session. Everything else is freed wholesale,
+ * via {@link #reset}, at a pipeline-rebuild / resource-epoch boundary.
  *
  * <p>Two allocation modes, because "which texture is this?" has two different answers depending on how
  * the texture's lifetime works:
@@ -37,12 +40,21 @@ final class RtBindlessSlotTable {
     record Write(int slot, long handle) {
     }
 
+    /** How long the slot of a destroyed texture rests: longer than any frame in flight and any mesh that names it. */
+    static final int REST_FRAMES = 120;
+
+    /** The slot of a destroyed texture, and the frame its texture was found destroyed in. */
+    private record Resting(int slot, long since) {
+    }
+
     private final Map<Long, Integer> byHandle = new HashMap<>();
     // Identity, not equals: two distinct texture objects that happen to compare equal are still two
     // different images as far as the descriptor set is concerned.
     private final Map<Object, Integer> byOwner = new IdentityHashMap<>();
     private final Map<Integer, Object> owners = new HashMap<>(); // byOwner the other way round
     private final List<Write> pending = new ArrayList<>();
+    private final ArrayDeque<Resting> resting = new ArrayDeque<>();
+    private long frame;
     // Evaluated per allocation rather than captured, so lowering the configured maximum at runtime stops
     // handing out new slots immediately without invalidating the ones already in use.
     private final IntSupplier limit;
@@ -90,16 +102,16 @@ final class RtBindlessSlotTable {
     }
 
     private int allocate(long handle, Object owner) {
-        if (nextSlot >= limit.getAsInt()) {
+        int slot = nextSlot < limit.getAsInt() ? nextSlot++ : rested();
+        if (slot == 0) {
             if (!warnedFull) {
                 warnedFull = true;
                 dev.comfyfluffy.caustica.CausticaMod.LOGGER.warn("RT entity textures: all {} bindless slots are in "
-                        + "use; further entity textures fall back to the block atlas until the next resource "
-                        + "reload (raise entities.textures.max-textures)", limit.getAsInt());
+                        + "use; further entity textures fall back to the block atlas until some of the others are "
+                        + "gone (raise entities.textures.max-textures)", limit.getAsInt());
             }
             return 0; // full: fall back to slot 0 without caching, so a later reset can retry
         }
-        int slot = nextSlot++;
         byHandle.put(handle, slot); // a re-created texture re-points its handle at the newer slot
         if (owner != null) {
             byOwner.put(owner, slot);
@@ -109,11 +121,20 @@ final class RtBindlessSlotTable {
         return slot;
     }
 
+    /** The slot of the texture that was destroyed first, if that was long enough ago, or 0. */
+    private int rested() {
+        Resting first = resting.peek();
+        if (first == null || frame - first.since < REST_FRAMES || first.slot >= limit.getAsInt()) {
+            return 0;
+        }
+        return resting.poll().slot;
+    }
+
     /**
-     * Stop describing textures whose owner has been destroyed. Each such slot keeps its number (geometry
-     * captured earlier may still carry it) but its descriptor is re-pointed at {@code fallbackHandle}, so
-     * nothing can sample an image that no longer exists. The slot is not handed out again before
-     * {@link #reset}; a replacement texture simply takes a fresh slot through {@link #perOwner}.
+     * Once per frame: stop describing textures whose owner has been destroyed. Each such slot keeps its number
+     * (geometry captured earlier may still carry it) but its descriptor is re-pointed at {@code fallbackHandle}, so
+     * nothing can sample an image that no longer exists. A replacement texture takes a fresh slot through
+     * {@link #perOwner}; this one is handed out again only when there are no fresh ones left.
      *
      * <p>This is the one deliberate exception to "a slot's handle never changes": the old handle is about
      * to dangle, and a frame still in flight that reads the slot is better served by the fallback than by
@@ -122,6 +143,7 @@ final class RtBindlessSlotTable {
      * @return how many slots were re-pointed
      */
     int retireDeadOwners(java.util.function.Predicate<Object> dead, long fallbackHandle) {
+        frame++;
         if (byOwner.isEmpty()) {
             return 0;
         }
@@ -142,6 +164,7 @@ final class RtBindlessSlotTable {
             if (fallbackHandle != 0L) {
                 pending.add(new Write(slot, fallbackHandle));
             }
+            resting.add(new Resting(slot, frame));
             retired++;
         }
         return retired;
@@ -177,6 +200,7 @@ final class RtBindlessSlotTable {
         byOwner.clear();
         owners.clear();
         pending.clear();
+        resting.clear();
         nextSlot = 1;
         warnedFull = false;
     }
