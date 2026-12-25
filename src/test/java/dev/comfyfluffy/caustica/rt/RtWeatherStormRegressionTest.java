@@ -110,7 +110,7 @@ final class RtWeatherStormRegressionTest {
         assertFalse(java.contains("0.22f * storm") || java.contains("stormDarkening"),
                 "the CPU cloud colour must not darken a second time: clouds.slang already does it");
         // The CPU helper still decides the fill lane, which the shader multiplies by the density cap.
-        assertTrue(java.contains("private static Float4 cloudColorState(float weatherFill)"),
+        assertTrue(java.contains("private static Float4 cloudColorState(Vector4fc color, float weatherFill)"),
                 "cloudColorState must only resolve the colour and the fill lane, not the storm look");
     }
 
@@ -158,7 +158,7 @@ final class RtWeatherStormRegressionTest {
                 "cloudStormAmount must be the smoothstep of that fill");
         assertTrue(java.contains("float storm = smoothstep(0f, 1f, effectiveFill);"),
                 "the Java slab must smoothstep the same effective fill");
-        assertTrue(java.contains("cloudColorState(fill),"),
+        assertTrue(java.contains("cloudColorState(color, fill),"),
                 "the uncapped fill must travel in cloudColor.w");
     }
 

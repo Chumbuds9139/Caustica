@@ -46,6 +46,7 @@
   the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
 - **Mobs in colourful noise after a long time.** Each texture that the game or a mod made anew took one of 4096 places until
   the next reload of the resource packs. The places of textures that are gone are used again now.
+- **No black clouds in dimensions without clouds.** Dimensions of data packs and mods that define no clouds had black ones.
 - **The grey sky over pale gardens.** It was as blue as everywhere else. Biomes of other mods and data packs that have a sky
   of another colour get it as well.
 - **Second Nethers and Ends, and other dimensions without a sky,** as servers and data packs have them, look like what

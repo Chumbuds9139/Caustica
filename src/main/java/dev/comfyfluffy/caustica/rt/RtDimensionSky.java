@@ -52,7 +52,7 @@ final class RtDimensionSky {
      * of vanilla's biomes are up to 0.05 away, the grey of a pale garden 0.53.
      */
     private static final float OTHER_HUE_FROM = 0.1f;
-    private static final float OTHER_HUE_FULL = 0.4f;
+    private static final float OTHER_HUE_FULL = 0.3f;
     /** Some of the atmosphere always stays, above all the glow around a low sun. */
     private static final float OTHER_HUE_SHARE = 0.9f;
 
