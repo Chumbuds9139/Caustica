@@ -100,6 +100,17 @@ final class RtWeatherStormRegressionTest {
      * {@code 1 - 0.22 * storm}: at full storm the two stacked to roughly half brightness, so a
      * thunderhead read as a black smear rather than a heavy lid.
      */
+    /** Its disc is hidden in rain, so wet ground must not show it as a white spot either. */
+    @Test
+    void theSunsHighlightSpreadsUnderAClosedSky() throws IOException {
+        String raygen = Files.readString(Path.of("shaders/world/world.rgen.slang"));
+
+        assertTrue(raygen.contains("float glossy = exactSpecular ? 0.0 : sunGlossAlpha(worldPush, rough);"));
+        assertTrue(raygen.contains("float D = ggxD(ndh, glossy);"));
+        assertTrue(Files.readString(Path.of("shaders/world/fog.slang")).contains(
+                "return lerp(alpha, max(alpha, OVERCAST_SUN_ALPHA), fogRain(push));"));
+    }
+
     @Test
     void stormDarkeningIsAppliedOnceInTheShader() throws IOException {
         String clouds = Files.readString(CLOUDS);
