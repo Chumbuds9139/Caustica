@@ -378,12 +378,6 @@ VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
             : worldFeature(worldPush, FEATURE_PROBE_SOLID_SHADOWS) ? RAY_FLAG_CULL_NON_OPAQUE : RAY_FLAG_NONE,
             cullMask, ray);
     while (query.Proceed()) {
-        if (query.CandidateGeometryIndex() == BUCKET_TRANSLUCENT
-                && (query.CandidateInstanceID() & (ENTITY_BIT | PARTICLE_BIT)) == 0u
-                && worldFeature(worldPush, FEATURE_PROBE_GLASS_UNASKED)) {
-            result.transmittance *= 0.86;
-            continue;
-        }
         RayCandidate hit;
         hit.instance = query.CandidateInstanceID();
         hit.geometry = query.CandidateGeometryIndex();

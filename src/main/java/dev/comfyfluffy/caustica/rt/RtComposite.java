@@ -331,10 +331,9 @@ public final class RtComposite {
     private static final int FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216;
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets them through perfProbes, never a setting.
-    static final int FEATURE_PROBE_GLASS_UNASKED = 33554432;
     static final int FEATURE_PROBE_KEEP_SKY_MAPS = 67108864;
     static final int FEATURE_PROBE_SHADOWS_IN_TWO = 134217728;
-    static final int FEATURE_PROBE_EVERY_LAMP = 536870912;
+    static final int FEATURE_PROBE_HIDDEN_LAMPS = 536870912;
     static final int FEATURE_PROBE_PANES_TWICE = 1073741824;
     static final int FEATURE_PROBE_SOLID_SHADOWS = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
@@ -343,6 +342,8 @@ public final class RtComposite {
     private static final long SKY_CACHE_BYTES = 256L * 128L * 16L;
     // The sun map's: sunmap.slang's SUN_MAP_LEVELS grids of SUN_MAP_SIZE x SUN_MAP_SIZE sunrays, two uints each.
     private static final long SUN_MAP_BYTES = 3L * 256L * 256L * 8L;
+    // lampsight.slang's LAMP_SIGHT_ELEMENTS, and KNOWN_LAMP_LISTS of KNOWN_LAMPS each, all of them uints.
+    static final long LAMP_SIGHT_BYTES = (1048576L + 65536L * 16L) * 4L;
 
     // ---- Dimension ids (WorldPush.dimension). Mirrors world_common.slang's DIMENSION_* constants.
     // The Overworld runs the atmosphere march and the sun/moon cycle; the Nether and the End have no
@@ -823,6 +824,8 @@ public final class RtComposite {
     private RtBuffer skyCache;
     // What the sun reaches around the camera (shaders/world/sunmap.slang): written and read the same way.
     private RtBuffer sunMap;
+    /** Which lamps can be seen from where. It belongs to the world and not to the picture, so it outlives a resize. */
+    private RtBuffer lampSight;
     // Camera clouds at half resolution (FEATURE_HALF_RES_CAMERA_CLOUDS): one float4 per 2x2 block of the
     // render, written by pass A and read by pass B's camera-ray misses, ordered by the same barrier. The
     // misses also mark which tiles saw sky, which the next frame's pass A reads to skip the rest.
@@ -1841,6 +1844,13 @@ public final class RtComposite {
                 "sky cache for bounced light");
         sunMap = ctx.createBuffer(SUN_MAP_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
                 "sun map");
+        if (lampSight == null) {
+            RtBuffer table = ctx.createBuffer(LAMP_SIGHT_BYTES,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT, false,
+                    "lamps seen from where");
+            ctx.submitSync(cmd -> VK10.vkCmdFillBuffer(cmd, table.handle, 0L, table.size, 0));
+            lampSight = table;
+        }
         long cloudTexels = Math.multiplyExact((long) (renderW + 1) / 2, (long) (renderH + 1) / 2);
         // Tiles of 16 x 16 blocks (CAMERA_CLOUD_TILE in world_common.slang), one uint each in the sky masks.
         long cloudTiles = (long) (((renderW + 1) / 2 + 15) / 16) * (((renderH + 1) / 2 + 15) / 16);
@@ -2294,6 +2304,8 @@ public final class RtComposite {
                     cameraCloudsAddress,
                     // WorldPush.sunMapAddr: pass A fills it, pass B's fog and bounced surfaces read it.
                     sunMap != null ? sunMap.deviceAddress : 0L,
+                    // WorldPush.lampSightAddr: pass B's shadow rays write it, and it reads it to pick lamps.
+                    lampSight != null ? lampSight.deviceAddress : 0L,
                     selectedPushSlot.tableLimits,
                     // WorldPush.hitFaultAddr: written by the hit shaders, read back and cleared above when
                     // this ring slot is selected again.
@@ -3490,6 +3502,10 @@ public final class RtComposite {
         if (sunMap != null) {
             sunMap.destroy();
             sunMap = null;
+        }
+        if (lampSight != null) {
+            lampSight.destroy();
+            lampSight = null;
         }
         if (cameraClouds != null) {
             cameraClouds.destroy();

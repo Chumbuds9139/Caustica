@@ -224,19 +224,24 @@ public final class RtPerfSweep {
         // lanterns. Following all rays inside the main shaders is 2 to 8 ms slower than calling a shader for each. The pack's
         // PBR maps cost bounced light nothing. The sun map saves bounced light 0.8 ms, now that shadow rays are cheap.
         // Among large panes of glass in the Nether the lamps' shadow rays cost 5.5 ms.
-        // Answered on 2026-12-26: the light cache from the first bounce on instead of the second makes no difference.
+        // Answered on 2026-12-26: the light cache from the first bounce on instead of the second makes no difference, and
+        // drawing the shadow rays toward the lamps of bounced light that hardly adds to a pixel by lot saves 0.2 to 0.5 ms.
+        // Of the 5 ms that panes of glass cost the shadow rays there, asking each for its colour is one and stopping at
+        // each the rest.
         // The way they were before the first pass handed over the ways through them, and before the light cache answered
         // for what can hardly be seen in them.
         tests.add(new Variant("probe: glass and water worked out as before",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_TWICE));
-        // Same picture. The shadow rays toward the lamps of bounced light that hardly adds to a pixel are drawn by lot.
-        tests.add(new Variant("every lamp of bounced light with a shadow ray, as before",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_EVERY_LAMP));
+        // The same light with more grain, among lamps behind walls.
+        tests.add(new Variant("lamps picked without asking which can be seen, as before",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_HIDDEN_LAMPS));
+        // Now that surfaces know which lamps reach them, half as many may do.
+        if (ris > 4) {
+            tests.add(new Variant("RIS candidates " + ris + " -> 4", () -> CausticaConfig.Rt.Lights.RIS_CANDIDATES.set(4)));
+        }
         // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
         tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));
-        tests.add(new Variant("probe: shadow rays pass glass without asking for its colour",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_GLASS_UNASKED));
         tests.add(new Variant("shadow rays look for solid blocks first",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SHADOWS_IN_TWO));
         // Rooms full of signs, frames and heads.
