@@ -40,7 +40,6 @@ import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
@@ -2960,12 +2959,6 @@ public final class RtComposite {
     }
 
     /**
-     * Map the client level's dimension onto the shader's sky model. Uses {@code level.dimension()} —
-     * the dimension's {@code ResourceKey}, which is what the server actually tells the client it is in —
-     * rather than sniffing dimension type flags, so a datapack dimension that merely reuses the Nether's
-     * or the End's type still renders as the Overworld unless it really is that dimension.
-     */
-    /**
      * WorldPush.cloudBufferAddr for this frame, or 0 when the half-resolution camera clouds are off. The
      * buffer holds two halves of one texel per 2x2 render block: pass A writes one while it reads last
      * frame's from the other, and pass B reads the one just written. Two per-tile sky masks follow, which
@@ -2988,18 +2981,19 @@ public final class RtComposite {
         return cameraClouds.deviceAddress | (cameraCloudsParity ? 1L : 0L) | (historyValid ? 2L : 0L);
     }
 
+    /**
+     * The shader's sky model for a dimension. Like vanilla it goes by the sky of the dimension's type, not by its name:
+     * servers have second Nethers and Ends, and data packs dimensions without a sky, under names of their own.
+     */
     private static int dimensionId(ClientLevel level) {
         if (level == null) {
             return DIMENSION_OVERWORLD;
         }
-        var dimension = level.dimension();
-        if (Level.NETHER.equals(dimension)) {
-            return DIMENSION_NETHER;
-        }
-        if (Level.END.equals(dimension)) {
-            return DIMENSION_END;
-        }
-        return DIMENSION_OVERWORLD;
+        return switch (level.dimensionType().skybox()) {
+            case NONE -> DIMENSION_NETHER;
+            case END -> DIMENSION_END;
+            case OVERWORLD -> DIMENSION_OVERWORLD;
+        };
     }
 
     /**

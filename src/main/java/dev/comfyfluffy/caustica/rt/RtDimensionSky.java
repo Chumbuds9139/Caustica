@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.EndFlashState;
 import net.minecraft.world.attribute.EnvironmentAttributes;
-import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.DimensionType;
 import org.joml.Vector3fc;
 
 /**
@@ -45,13 +45,14 @@ final class RtDimensionSky {
             return NONE;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (Level.NETHER.equals(level.dimension())) {
+        DimensionType.Skybox sky = level.dimensionType().skybox();
+        if (sky == DimensionType.Skybox.NONE) {
             Vector3fc fog = mc.gameRenderer.mainCamera().attributeProbe()
                     .getValue(EnvironmentAttributes.FOG_COLOR, partialTick);
             return netherAir(fog.x(), fog.y(), fog.z(), CausticaConfig.Rt.Composite.FOG_ENABLED.value()
                     ? CausticaConfig.Rt.Composite.FOG_DENSITY.value() : 0f);
         }
-        EndFlashState flash = Level.END.equals(level.dimension()) ? level.endFlashState() : null;
+        EndFlashState flash = sky == DimensionType.Skybox.END ? level.endFlashState() : null;
         if (flash == null) {
             return NONE;
         }
