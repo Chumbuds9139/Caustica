@@ -14,9 +14,11 @@ import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 import dev.comfyfluffy.caustica.rt.entity.RtViewmodel;
 import dev.comfyfluffy.caustica.rt.overlay.RtWorldOverlay;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.FirstPersonHandsAndItemsRenderer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.PostChain;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -52,6 +54,10 @@ public abstract class GameRendererMixin {
 	@Shadow
 	@Final
 	private RenderTarget mainRenderTarget;
+
+	@Shadow
+	@Final
+	private List<PostChain> appliedPostEffects;
 
 	/**
 	 * Vanilla's own viewmodel submitter, driven directly by {@code caustica$captureViewmodelForRt} so the
@@ -138,6 +144,15 @@ public abstract class GameRendererMixin {
 			index = 3)
 	private GpuTextureView caustica$redirectScreenEffectsDepthToOverlay(GpuTextureView depthTextureView) {
 		return RtUiOverlay.redirectDepth(depthTextureView);
+	}
+
+	/** Vanilla draws name tags, outlines and the hand into the picture that a creeper's green view, for example, filters. */
+	@Inject(method = "applyPostEffects", at = @At("HEAD"))
+	private void caustica$filterTheOverlayToo(CallbackInfo ci) {
+		if (!this.appliedPostEffects.isEmpty()) {
+			RtComposite.INSTANCE.showMainTarget();
+			RtUiOverlay.mergeIntoPicture();
+		}
 	}
 
 	// Safety net only: the primary end-of-window is caustica$endWorldScaleBeforeHand

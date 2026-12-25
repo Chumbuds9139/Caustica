@@ -270,11 +270,11 @@ public final class RtUiOverlay {
     }
 
     /**
-     * Vanilla blurs all that lies behind a menu in one go: the world, the HUD, name tags. The blur works on the main
-     * target, so bring there what the overlay holds up to now, and let the menu itself start on an empty one. The HDR
-     * picture is another image, which no blur reaches; there the HUD stays in the overlay.
+     * Vanilla blurs all that lies behind a menu in one go: the world, the HUD, name tags. The same goes for the filters
+     * a mob's view can have. They work on the main target, so bring there what the overlay holds up to now, and let what
+     * follows start on an empty one. The HDR picture is another image, which the blur does not reach; there it stays.
      */
-    public static void mergeBeforeBlur() {
+    public static void mergeIntoPicture() {
         if (!usedThisFrame || overlay == null || RtComposite.INSTANCE.isHdrPresentActive()) {
             return;
         }

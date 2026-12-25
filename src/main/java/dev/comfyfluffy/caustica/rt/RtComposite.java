@@ -3676,6 +3676,11 @@ public final class RtComposite {
                 && hdrDisplayImage != null;
     }
 
+    /** Show the main target instead of the HDR picture: this frame has something done to it that only works there. */
+    public void showMainTarget() {
+        hdrWrittenThisFrame = false;
+    }
+
     /**
      * DLSS-FG: the PQ-encoded HDR backbuffer (view/image), valid only right after {@link #presentHdr} has run
      * this frame (it's the same image {@code presentHdr} just composited UI into and blitted to the

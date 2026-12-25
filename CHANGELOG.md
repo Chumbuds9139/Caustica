@@ -89,6 +89,8 @@
   parts of a resource pack's models that have a texture of their own had the mob's.
 - **EntityCulling and MoreCulling.** With EntityCulling, chests, signs, banners and the like that were behind you or behind
   a wall had no shadow and no reflection. With MoreCulling, item frames were missing and only their items hung there.
+- **The view of a creeper, spider or enderman** (spectator mode) also filters name tags and glow outlines, which floated
+  beside the mobs. With HDR on, the filters did nothing at all.
 - **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
   light what is around them.
 
