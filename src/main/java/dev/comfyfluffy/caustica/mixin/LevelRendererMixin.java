@@ -1,7 +1,9 @@
 package dev.comfyfluffy.caustica.mixin;
 
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.comfyfluffy.caustica.client.VanillaRenderController;
 import dev.comfyfluffy.caustica.compat.DistantHorizonsCompat;
 import dev.comfyfluffy.caustica.rt.entity.RtEntities;
@@ -9,6 +11,7 @@ import dev.comfyfluffy.caustica.rt.overlay.RtGizmoFeature;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.concurrent.BlockingQueue;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.SectionOcclusionGraph;
 import net.minecraft.client.renderer.ViewArea;
@@ -37,6 +40,10 @@ public abstract class LevelRendererMixin {
 
 	@Shadow
 	private ViewArea viewArea;
+
+	@Shadow
+	@Final
+	private GameRenderer gameRenderer;
 
 	/** Blocks that have landed; see {@link RtEntities#blockSettled}. */
 	@Shadow
@@ -96,6 +103,10 @@ public abstract class LevelRendererMixin {
 		// Said by the method that is skipped. The outlines of the last frame it drew would stay on the screen.
 		this.currentFrameRendersEntityOutline = false;
 		this.caustica$passOnWhatIsToldOnce();
+		// The skipped method also leaves the world's fog and light for the hand and what it holds, which are drawn
+		// next. Without it they were lit like an item in the inventory, from below.
+		RenderSystem.setShaderFog(fogBuffer);
+		this.gameRenderer.lighting().setupFor(Lighting.Entry.LEVEL);
 		// DH services its upload queue from a hook inside the frame graph being cancelled here.
 		DistantHorizonsCompat.pumpRenderThreadTasks();
 		ci.cancel();
