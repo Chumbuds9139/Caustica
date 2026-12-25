@@ -698,7 +698,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // authoritative semantic available here; glass-model roughness/IOR are profile-independent.
         boolean transmissive = q.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT;
         float emission = itemSpriteEmission(sprite);
-        capture.currentAlphaBucket = alphaBucket(q.materialInfo().layer(), false);
+        capture.currentAlphaBucket = alphaBucket(q.materialInfo().layer(), false, sprite);
         setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
                 transmissive, false, emission > 0.0f);
         capture.currentOpacity = 1.0f;
@@ -708,7 +708,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // Held/displayed portal blocks (endermen, block displays in 26.1+) render as baked quads with
         // the portal sprite; tag them for the procedural portal branches.
         tagPortalSubmission(capture, portalFlagsForSprite(sprite));
-        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers), emission);
+        // What the model itself lets glow, glows all over; with Continuity, that is what a pack's _e textures show.
+        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers),
+                Math.max(emission, q.materialInfo().lightEmission() / 15.0f));
     }
 
     /** Resolve block-atlas geometry through the same immutable material snapshot as terrain. */
@@ -809,11 +811,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         return RtAccel.ENTITY_BUCKET_OPAQUE;
     }
 
-    private static int alphaBucket(ChunkSectionLayer layer, boolean stochasticAlpha) {
-        if (stochasticAlpha || layer == ChunkSectionLayer.TRANSLUCENT) {
+    /**
+     * @param item the texture of an item's quad, or null. Vanilla leaves out what is transparent on every item, also
+     *             where the layer says that nothing is: Continuity puts glowing parts on a block with the block's layer.
+     */
+    private static int alphaBucket(ChunkSectionLayer layer, boolean stochasticAlpha, TextureAtlasSprite item) {
+        if (stochasticAlpha || layer != ChunkSectionLayer.SOLID) {
             return RtAccel.ENTITY_BUCKET_ANY_HIT;
         }
-        return layer == ChunkSectionLayer.SOLID
+        return item == null || item.contents().transparency().isOpaque()
                 ? RtAccel.ENTITY_BUCKET_OPAQUE : RtAccel.ENTITY_BUCKET_ANY_HIT;
     }
 
@@ -1577,7 +1583,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         boolean transmissive = quad.chunkLayer() == ChunkSectionLayer.TRANSLUCENT;
         boolean stochasticAlpha = itemMesh && !transmissive && quad.itemRenderType() != null
                 && quad.itemRenderType().hasBlending();
-        capture.currentAlphaBucket = alphaBucket(quad.chunkLayer(), stochasticAlpha);
+        capture.currentAlphaBucket = alphaBucket(quad.chunkLayer(), stochasticAlpha, itemMesh ? sprite : null);
         float emission = state == null && itemMesh ? itemSpriteEmission(sprite) : 0.0f;
         if (state != null) {
             setBlockSpriteMaterial(sprite, state, transmissive, stochasticAlpha);
