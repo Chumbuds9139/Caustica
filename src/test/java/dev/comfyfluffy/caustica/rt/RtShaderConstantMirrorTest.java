@@ -211,6 +211,12 @@ final class RtShaderConstantMirrorTest {
         assertEquals(slang.size(), java.size(), "a viewmodel geometry flag exists on only one side");
         assertEquals(slang.get("ENTITY_GEOM_VIEWMODEL"), java.get("GEOM_FLAG_VIEWMODEL"),
                 "ENTITY_GEOM_VIEWMODEL and RtViewmodel.GEOM_FLAG_VIEWMODEL must be the same value");
+
+        Map<String, Long> entities = scan(Files.readString(REPO_ROOT.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntities.java")),
+                Pattern.compile("static\\s+final\\s+int\\s+(CRACK_SHIFT)\\s*=\\s*(\\d+)\\s*;"));
+        assertEquals(slangConstants("ENTITY_CRACK_").get("ENTITY_CRACK_SHIFT"), entities.get("CRACK_SHIFT"),
+                "ENTITY_CRACK_SHIFT and RtEntities.CRACK_SHIFT must be the same value");
     }
 
     @Test
