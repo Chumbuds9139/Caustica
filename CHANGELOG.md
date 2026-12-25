@@ -58,6 +58,13 @@
 - **The outline of glowing things has their shape.** Dropped items, display entities and falling blocks had none at all,
   nor had mobs that are invisible besides. A sword in the hand, armour and the like stood in a plain box, and flames
   were framed with the mob that burned.
+- **Real lightning lights up the world.** When a bolt of a thunderstorm struck, the sky and the ground stayed dark. And
+  Minecraft's "Hide Sky Flashes" now also switches off the flashes of the lightning that Caustica adds.
+- **No remains of the old place after a teleport.** DLSS Ray Reconstruction never heard that the picture had changed
+  altogether, and nothing that remembers earlier frames noticed a change of dimension or world near the same coordinates.
+- **Fog directionality below 0** makes fog glow on the side away from the light. It only made it darker.
+- **Screenshots with HDR** have the HUD, and a new world gets its picture in the list of worlds.
+- **HDR sliders.** Paper white and peak brightness went up to twice what the setting takes; the upper half did nothing.
 - **Depth of field works like a lens.** It took the depth buffer's values for distances: everything beyond a few
   blocks was blurred, near things were not, and a larger f-number blurred more. Now the aperture, focal length and
   focal distance do what they say, the blur is round and does not bleed over what is in focus, and automatic focus

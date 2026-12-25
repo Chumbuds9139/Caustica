@@ -183,12 +183,6 @@ public final class RtNrdDenoiser {
     private static final float NRD_PROJECTION_NEAR = 0.05f;
     /** Shim status for "a parameter was rejected"; see native/nrd_shim/nrd_shim.cpp. */
     private static final int NRDSHIM_ERR_INVALID_ARGUMENT = -2;
-    /**
-     * Camera jump (in blocks, squared below) beyond which history cannot be reprojected at all: a
-     * teleport, respawn or dimension change. Ordinary movement — including a terrain rebase, which
-     * is compensated rather than reset — must never reach this.
-     */
-    private static final float TELEPORT_JUMP_BLOCKS = 64.0f;
     /** Frame-rate estimate bounds for the accumulation-time conversion. */
     private static final float MIN_FPS = 10.0f;
     private static final float MAX_FPS = 300.0f;
@@ -341,17 +335,9 @@ public final class RtNrdDenoiser {
                 return false;
             }
 
-            // A teleport/respawn is the only camera discontinuity left: a rebase is compensated
-            // below by re-expressing the previous camera against the CURRENT anchor, so ordinary
-            // movement never invalidates history.
+            // Ordinary movement never invalidates history: a rebase is compensated below by re-expressing
+            // the previous camera against the CURRENT anchor, and a teleport arrives as requestReset().
             boolean jumped = projectionChanged || lastWidth != renderWidth || lastHeight != renderHeight;
-            if (hasPrev && !jumped) {
-                double dx = camWorldX - prevCamWorldX;
-                double dy = camWorldY - prevCamWorldY;
-                double dz = camWorldZ - prevCamWorldZ;
-                jumped = dx * dx + dy * dy + dz * dz
-                        > (double) TELEPORT_JUMP_BLOCKS * TELEPORT_JUMP_BLOCKS;
-            }
             boolean useHistory = hasPrev && !jumped;
 
             try (Arena arena = Arena.ofConfined()) {
@@ -552,6 +538,11 @@ public final class RtNrdDenoiser {
         // calls this whenever the NRD path is (re)selected or the resolution changes.
         failed = false;
         appliedAccumulatedFrames = -1;
+    }
+
+    /** Start over on the next frame: the last one shows somewhere else (teleport, another world). */
+    public void requestReset() {
+        hasPrev = false;
     }
 
     public void destroy() {

@@ -296,7 +296,7 @@
 	"caustica.options.rt.fogDistance": "Fog Distance",
 	"caustica.options.rt.fogDistance.tooltip": "How far the fog reaches. Shorter keeps nearby light shafts strong without hiding the horizon.",
 	"caustica.options.rt.fogAnisotropy": "Fog Directionality",
-	"caustica.options.rt.fogAnisotropy.tooltip": "Higher makes fog glow toward the light, for stronger sun shafts; 0 glows evenly.",
+	"caustica.options.rt.fogAnisotropy.tooltip": "Higher makes fog glow toward the light, for stronger sun shafts; 0 glows evenly, and below 0 it glows on the side away from the light.",
 	"caustica.options.rt.fogBiomeTint": "Biome Fog Tint",
 	"caustica.options.rt.fogBiomeTint.tooltip": "How much fog takes on the biome's colour, like green in swamps and grey in storms.",
 	"caustica.options.rt.fogHeightFalloff": "Valley Fog",

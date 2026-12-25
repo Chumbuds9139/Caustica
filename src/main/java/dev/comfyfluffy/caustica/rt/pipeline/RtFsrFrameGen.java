@@ -258,7 +258,7 @@ public final class RtFsrFrameGen {
         return seg;
     }
 
-    /** Request a temporal reset on the next generate (e.g. after a teleport/rebase jump). */
+    /** Request a temporal reset on the next generate (a teleport, another world). */
     public void requestReset() {
         resetRequested = true;
     }
