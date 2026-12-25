@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.compat.ModelPartMods;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
@@ -73,6 +74,7 @@ import org.joml.Vector3f;
 import dev.comfyfluffy.caustica.rt.material.RtMaterials;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -517,6 +519,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         try {
             if (directTemplate != null) {
                 directCubeCounts = cuboidEmitter.emit(directTemplate, poseStack, capture, color);
+            } else if (ModelPartMods.mayHaveOwnTextures(model.root())) {
+                captureOwnTextured(model, poseStack, lightCoords, overlayCoords, color, stochasticAlpha);
             } else {
                 model.renderToBuffer(poseStack, capture, lightCoords, overlayCoords, color);
             }
@@ -570,6 +574,27 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             } finally {
                 RtFrameStats.FRAME.endStage("entity.capture.submit.parity", parityStart);
             }
+        }
+    }
+
+    /** Capture a model of a resource pack, whose parts may have textures of their own. */
+    private void captureOwnTextured(Model<?> model, PoseStack poseStack, int lightCoords, int overlayCoords, int color,
+                                    boolean stochasticAlpha) {
+        List<ModelPart> ownTextured = new ArrayList<>();
+        cuboidEmitter.ownTextured(model.root(), ownTextured);
+        // The model draws the others. That also moves its parts, so it comes first.
+        for (ModelPart part : ownTextured) {
+            part.skipDraw = true;
+        }
+        try {
+            model.renderToBuffer(poseStack, capture, lightCoords, overlayCoords, color);
+        } finally {
+            for (ModelPart part : ownTextured) {
+                part.skipDraw = false;
+            }
+        }
+        if (!ownTextured.isEmpty()) {
+            cuboidEmitter.emitOwnTextured(model.root(), poseStack, capture, color, stochasticAlpha);
         }
     }
 
