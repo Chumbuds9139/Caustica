@@ -92,6 +92,9 @@
 - **The view of a creeper, spider or enderman** (spectator mode) also filters name tags and glow outlines, which floated
   beside the mobs. With HDR on, the filters did nothing at all.
 - **The crosshair of the debug screen (F3)** was missing with HDR.
+- **Things vanilla keeps out of sight** are no longer drawn: the firework rocket that pushes a gliding player, a snowball or
+  pearl right in front of the thrower's eyes, a falling block that has landed, displays beyond the range set for them.
+- **Freecam**: the player is seen from the free camera, and the camera itself has no body in mirrors and shadows.
 - **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
   light what is around them.
 
