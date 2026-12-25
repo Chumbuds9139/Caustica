@@ -4,6 +4,8 @@
 
 ### Fixes
 
+- **The hand and what it holds are lit right.** They had the light of an item in the inventory, which comes from another
+  side: an arm in daylight was about half as bright as in vanilla. Fog of water, lava and blindness reaches them too.
 - **Powder snow and barriers in Voxy's terrain.** Distant powder snow was a pit in the mountain side, and invisible barrier
   blocks were walls.
 - **Switching ray tracing off shows the world.** Vanilla drew the sky and nothing else, also when ray tracing had stopped
