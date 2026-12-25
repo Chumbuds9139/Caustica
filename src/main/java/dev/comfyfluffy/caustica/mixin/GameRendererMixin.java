@@ -62,16 +62,13 @@ public abstract class GameRendererMixin {
 	private FirstPersonHandsAndItemsRenderer firstPersonHandsAndItemsRenderer;
 
 	// The picture of a new world in the list of worlds is taken once vanilla has drawn enough of its terrain. While
-	// ray tracing draws the world that never happens, and the world stayed without one. (An HDR picture is not in
-	// the target that is read here.)
+	// ray tracing draws the world that never happens, and the world stayed without one.
 	@Redirect(method = "takeAutoScreenshot",
 			at = @At(value = "INVOKE",
 					target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;countRenderedSections()I"))
 	private int caustica$countShownSections(LevelExtractor extractor) {
-		if (!VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame()) {
-			return extractor.countRenderedSections();
-		}
-		return RtComposite.INSTANCE.isHdrPresentActive() ? 0 : RtTerrain.settledSections();
+		return VanillaRenderController.INSTANCE.wasWorldSkippedThisFrame()
+				? RtTerrain.settledSections() : extractor.countRenderedSections();
 	}
 
 	// Reset the UI overlay's per-frame clear latch at the very start of the frame (before the world, hand,

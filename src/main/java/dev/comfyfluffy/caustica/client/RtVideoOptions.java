@@ -1752,8 +1752,8 @@ public final class RtVideoOptions {
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.hdrPaperWhite.tooltip")),
             (caption, nits) -> Options.genericValueLabel(caption,
                     Component.translatable("caustica.options.value.nits", nits)),
-            new OptionInstance.IntRange(80, 1000),
-            Math.clamp(Math.round(setting.value()), 80, 1000),
+            new OptionInstance.IntRange(80, 500),
+            Math.clamp(Math.round(setting.value()), 80, 500),
             nits -> setting.set(nits.floatValue()));
     }
 
@@ -1764,8 +1764,8 @@ public final class RtVideoOptions {
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.hdrPeak.tooltip")),
             (caption, nits) -> Options.genericValueLabel(caption,
                     Component.translatable("caustica.options.value.nits", nits)),
-            new OptionInstance.IntRange(80, 10000),
-            Math.clamp(Math.round(setting.value()), 80, 10000),
+            new OptionInstance.IntRange(80, 5000),
+            Math.clamp(Math.round(setting.value()), 80, 5000),
             nits -> setting.set(nits.floatValue()));
     }
 

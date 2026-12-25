@@ -233,7 +233,8 @@ public struct WorldPush {
     // Haze density is spatially uniform so it cannot thicken at every roof edge.
     public float4   underwaterEffects;
     // Lightning state, trailing to preserve the established WorldPush offsets: xyz = strike position
-    // in terrain-rebased world blocks, w = momentary flash intensity (0 when inactive).
+    // in terrain-rebased world blocks, w = momentary flash intensity (0 when inactive, negative for a bolt of the
+    // game itself, which the sky must not draw).
     public float4   lightning;
     // Ray-traced first-person viewmodel overlay. x = the largest distance from the eye any captured hand
     // vertex reached this frame in blocks, which is what bounds the overlay trace's tmax; 0 = no viewmodel

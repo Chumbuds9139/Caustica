@@ -891,11 +891,12 @@ public float3 nightVisionIrradiance(float3 origin, float3 n, inout uint seed) {
 // extra visibility query only runs for a few frames per storm. The smooth radius falloff prevents an
 // inverse-square singularity while keeping terrain close to the strike dramatically illuminated.
 public float3 lightningIrradiance(float3 origin, float3 hitPos, float3 n, bool twoSided) {
-    float intensity = clamp(worldPush.lightning.w, 0.0, 5.0);
+    float intensity = min(abs(worldPush.lightning.w), 5.0);
     if (intensity <= 1.0e-4) {
         return float3(0.0, 0.0, 0.0);
     }
-    float3 toLight = worldPush.lightning.xyz - hitPos;
+    // From a point on the bolt well above the ground: at its foot, flat ground would get no light at all.
+    float3 toLight = worldPush.lightning.xyz + float3(0.0, 10.0, 0.0) - hitPos;
     float distanceSquared = dot(toLight, toLight);
     if (distanceSquared < 1.0e-4) {
         return float3(0.0, 0.0, 0.0);

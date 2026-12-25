@@ -86,6 +86,11 @@ public final class RtDlssRr {
         return initialized && !failed && !isNull(feature);
     }
 
+    /** Drop the frames so far on the next evaluate: what they show is somewhere else (teleport, another world). */
+    public void requestReset() {
+        resetHistory = true;
+    }
+
     /**
      * Record a DLSS-RR evaluation: denoise + upscale the noisy path-traced color (at render res) using
      * the guide buffers, writing the display-res result into {@code out}. {@code jitterX/jitterY} is the

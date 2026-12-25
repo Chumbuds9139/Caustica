@@ -111,8 +111,8 @@ final class RtDenoiserShaderRegressionTest {
         assertTrue(composite.contains("camX, camY, camZ,")
                         && composite.contains("terrain.blockX, terrain.blockY, terrain.blockZ,"),
                 "RtComposite must pass the absolute camera position and the terrain anchor");
-        assertTrue(denoiser.contains("TELEPORT_JUMP_BLOCKS"),
-                "only a real teleport may drop REBLUR's history");
+        assertTrue(composite.contains("if (sceneCut.now()) {\n                        RtNrdDenoiser.INSTANCE.requestReset();"),
+                "only a real cut may drop REBLUR's history");
     }
 
     /**
@@ -162,8 +162,8 @@ final class RtDenoiserShaderRegressionTest {
                 "an FOV change must not restart accumulation; the motion vectors already carry it");
         assertFalse(composite.contains("prevProjection"),
                 "no leftover projection snapshot should remain to tempt a future reset");
-        assertTrue(composite.contains("boolean svgfReset = !svgfHasHistory;"),
-                "only a genuine absence of history may restart SVGF");
+        assertTrue(composite.contains("boolean svgfReset = !svgfHasHistory || sceneCut.now();"),
+                "only a genuine absence of history, or a history of another place, may restart SVGF");
     }
 
     /**

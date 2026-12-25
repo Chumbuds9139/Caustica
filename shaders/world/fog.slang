@@ -159,6 +159,14 @@ FogVolume fogSunlit(WorldPush push, float3 originBlock, float3 dir, float d, flo
     return v;
 }
 
+// How much of the light that arrives at an angle of `cosT` to the view goes to the eye: a lobe towards the light, or
+// away from it when the slider is below zero. The other half of the directions gets what lies at right angles, which
+// stands in for the light that is scattered more than once.
+float fogPhase(WorldPush push, float cosT) {
+    float g = push.fogParams.y;
+    return hg(saturate(g < 0.0 ? -cosT : cosT), abs(g));
+}
+
 // The light the fog scatters along `dir` per unit it scatters at all, where the sun reaches it.
 //
 // Storm is a STATE: the weather lane that erases the sun disc also dims the shafts, so the fog never argues
@@ -168,7 +176,7 @@ FogVolume fogSunlit(WorldPush push, float3 originBlock, float3 dir, float d, flo
 // Forward peak toward the sun, same convention as the SSS term: the ray direction and the light direction align
 // when the eye looks INTO the light, and the shafts open up there.
 float3 fogSunColor(WorldPush push, float3 dir) {
-    float phase = hg(saturate(dot(dir, push.lightDir.xyz)), push.fogParams.y);
+    float phase = fogPhase(push, dot(dir, push.lightDir.xyz));
     return fogTintNow(push) * phase * push.lightRadiance.xyz * (1.0 - FOG_RAIN_SUN_DIM * fogRain(push));
 }
 
@@ -282,7 +290,7 @@ public float3 fogEmitterScatter(WorldPush push, float3 originBlock, float3 dir, 
     float pathT = exp(-sigmaT * (s + dist));
     float dTau = sigmaT * d;
     float I = dTau < 1.0e-4 ? d : (1.0 - exp(-dTau)) / sigmaT;
-    float phase = hg(saturate(dot(dir, wi)), push.fogParams.y);
+    float phase = fogPhase(push, dot(dir, wi));
     float3 scatter = fogTintNow(push) * (sigmaS * profile) * phase * le * geom * I * pathT;
     float lum = luminance(scatter);
     if (lum > FOG_MAX_SCATTER_LUMINANCE) {

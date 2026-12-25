@@ -6,6 +6,7 @@
 	"client": [
 		"BlockModelRenderStateMixin",
 		"BlockModelResolverMixin",
+		"ClientLevelAccessor",
 		"ClientLevelMixin",
 		"DirectoryListerMixin",
 		"FirstPersonHandsAndItemsRendererMixin",
@@ -26,6 +27,7 @@
 		"ParticleEngineAccessor",
 		"RenderSetupAccessor",
 		"RenderTypeAccessor",
+		"ScreenshotMixin",
 		"TextureAtlasAccessor",
 		"ParticleGroupAccessor",
 		"SpriteContentsAccessor",

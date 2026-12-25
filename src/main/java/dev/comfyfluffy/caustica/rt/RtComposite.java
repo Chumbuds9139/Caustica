@@ -890,13 +890,8 @@ public final class RtComposite {
     private int fgBackbufferCopyW = -1;
     private int fgBackbufferCopyH = -1;
     private boolean fgReset = true;
-    // DLSS-G cut bookkeeping (see noteDlssFgCuts). The feature carries a temporal history of its own,
-    // which has to be told about a cut the way the upscalers' histories are.
+    // DLSS-G cut bookkeeping (see noteDlssFgCuts).
     private java.lang.ref.WeakReference<ClientLevel> fgDlssLevel = new java.lang.ref.WeakReference<>(null);
-    private double prevDlssFgCamX;
-    private double prevDlssFgCamY;
-    private double prevDlssFgCamZ;
-    private boolean dlssFgCamValid;
     private long fgDlssLastUseFrame = -1;
     // DLSS-G black-frame watchdog (see RtFgWatchdog). Each evaluation downsamples its generated frame and
     // the real frame into two tiny owned RGBA8 images and copies them into one slot of a host-visible
@@ -1050,6 +1045,7 @@ public final class RtComposite {
     private float mvCamDeltaY;
     private float mvCamDeltaZ;
     private boolean mvHasPrev;
+    private final RtSceneCut sceneCut = new RtSceneCut();
     private float previousWaterWaveTime;
     private boolean waterWaveTimeValid;
     private long atlasSampler;
@@ -1179,19 +1175,6 @@ public final class RtComposite {
             CausticaMod.LOGGER.info("RT failure latch cleared by render-state invalidation; retrying RT");
         }
     }
-
-    // Previous captured camera position, for the FSR discontinuity reset (teleport / respawn /
-    // world change jumps FSR's reprojection history cannot survive).
-    private double prevFsrCamX;
-    private double prevFsrCamY;
-    private double prevFsrCamZ;
-    private boolean fsrCamValid;
-
-    // Same discontinuity bookkeeping for XeSS (its temporal history is equally jump-fragile).
-    private double prevXessCamX;
-    private double prevXessCamY;
-    private double prevXessCamZ;
-    private boolean xessCamValid;
 
     /** Capture the frame's camera for the next composite. Called from GameRendererMixin. */
     public void captureFrame(Matrix4f projection, Matrix4fc viewRotation, double cameraX, double cameraY, double cameraZ) {
@@ -1330,6 +1313,7 @@ public final class RtComposite {
                 return false;
             }
             refreshMaterialBindingsIfNeeded(ctx);
+            sceneCut.frame(Minecraft.getInstance().level, camX, camY, camZ);
             updateMotion();
             recordFrame(ctx, active, nativeColor);
             if (!loggedActive) {
@@ -2145,7 +2129,8 @@ public final class RtComposite {
                     CausticaConfig.Rt.Composite.LIGHTNING_STRIKES_PER_MINUTE.value(),
                     CausticaConfig.Rt.Composite.LIGHTNING_INTENSITY.value(),
                     CausticaConfig.Rt.Composite.LIGHTNING_SOUND_ENABLED.value(),
-                    CausticaConfig.Rt.Composite.LIGHTNING_SOUND_VOLUME.value(), System.nanoTime());
+                    CausticaConfig.Rt.Composite.LIGHTNING_SOUND_VOLUME.value(),
+                    Minecraft.getInstance().options.hideLightningFlash().get(), System.nanoTime());
             SkyPush sky = skyPush(dimension, weather);
             // Two lanes, resolved together from the same weather + camera state the sky above used.
             CloudPush clouds = cloudState(dimension, weather, camY);
@@ -2393,6 +2378,9 @@ public final class RtComposite {
             if (nrdPath && gViewZ != null && nrdDiffOut != null) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "NRD denoise");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.nrd")) {
+                    if (sceneCut.now()) {
+                        RtNrdDenoiser.INSTANCE.requestReset();
+                    }
                     // The camera goes in as ABSOLUTE world coordinates plus the terrain anchor the
                     // signals live in. That pair is what lets the denoiser compensate a rebase
                     // instead of seeing it as a teleport (see RtNrdDenoiser): the old code passed
@@ -2429,6 +2417,9 @@ public final class RtComposite {
             if (rrPath && RtDlssRr.INSTANCE.ensureFeature(cmd.address(), renderW, renderH, displayW, displayH)) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "DLSS-RR evaluate");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dlssRr")) {
+                    if (sceneCut.now()) {
+                        RtDlssRr.INSTANCE.requestReset();
+                    }
                     rrDone = RtDlssRr.INSTANCE.evaluate(cmd.address(), output, gDepth, gMotion, gAlbedo,
                             gSpecAlbedo, gNormal, gSpecMotion, rrOutput, renderW, renderH, displayW, displayH,
                             -jitterX, -jitterY, frameViewRotation, frameProjection);
@@ -2451,11 +2442,11 @@ public final class RtComposite {
                 RtImage momentsIn = svgfWriteToPing ? svgfMomentsPong : svgfMomentsPing;
                 RtImage momentsOut = svgfWriteToPing ? svgfMomentsPing : svgfMomentsPong;
                 // Only a genuine absence of history restarts accumulation: the first frame after
-                // (re)allocation, which includes a resolution change. Camera movement does not,
+                // (re)allocation, which includes a resolution change, or a cut. Camera movement does not,
                 // and neither does an FOV change -- the motion vectors are built against the
                 // previous frame's projection, so a zoom arrives as ordinary screen displacement
                 // that the reprojection follows and the geometry gate validates.
-                boolean svgfReset = !svgfHasHistory;
+                boolean svgfReset = !svgfHasHistory || sceneCut.now();
                 // How far the camera travelled ALONG THE VIEW AXIS since the previous frame. The
                 // reprojection gate uses it to predict what a static surface's previous view depth
                 // should have been; without it, walking forward changes every nearby surface's
@@ -2555,22 +2546,9 @@ public final class RtComposite {
             if (!rrDone && fsrPath && RtFsrUpscaler.INSTANCE.ensureFeature(displayW, displayH)) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "FSR upscale");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.fsr")) {
-                    // Camera discontinuity (teleport / respawn / world change): FSR is a temporal
-                    // upscaler like the others — a jump bigger than the NRD rebase threshold leaves
-                    // its reprojection history pointing at a world that no longer matches, reading
-                    // as smear until it decays. Drop the history on the jump frame.
-                    if (fsrCamValid) {
-                        double fdx = camX - prevFsrCamX;
-                        double fdy = camY - prevFsrCamY;
-                        double fdz = camZ - prevFsrCamZ;
-                        if (fdx * fdx + fdy * fdy + fdz * fdz > 32.0 * 32.0) {
-                            RtFsrUpscaler.INSTANCE.requestReset();
-                        }
+                    if (sceneCut.now()) {
+                        RtFsrUpscaler.INSTANCE.requestReset();
                     }
-                    prevFsrCamX = camX;
-                    prevFsrCamY = camY;
-                    prevFsrCamZ = camZ;
-                    fsrCamValid = true;
                     // Vertical FOV from the (unjittered) level projection, for FSR's depth heuristic.
                     // abs(): Minecraft's Vulkan projection carries the NDC y-flip (negative m11),
                     // which would hand FSR a negative FOV.
@@ -2589,19 +2567,9 @@ public final class RtComposite {
             if (!rrDone && xessPath && RtXessUpscaler.INSTANCE.ensureFeature(displayW, displayH)) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "XeSS upscale");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.xess")) {
-                    // Camera discontinuity reset, same rule as the FSR path above.
-                    if (xessCamValid) {
-                        double xdx = camX - prevXessCamX;
-                        double xdy = camY - prevXessCamY;
-                        double xdz = camZ - prevXessCamZ;
-                        if (xdx * xdx + xdy * xdy + xdz * xdz > 32.0 * 32.0) {
-                            RtXessUpscaler.INSTANCE.requestReset();
-                        }
+                    if (sceneCut.now()) {
+                        RtXessUpscaler.INSTANCE.requestReset();
                     }
-                    prevXessCamX = camX;
-                    prevXessCamY = camY;
-                    prevXessCamZ = camZ;
-                    xessCamValid = true;
                     // XeSS takes the applied image-space jitter as-is (no negation — see
                     // RtXessUpscaler.evaluate), unlike FSR/DLSS which take the negated offsets.
                     // EXCEPT when a temporal denoiser just ran: its output is already the integral
@@ -3600,11 +3568,9 @@ public final class RtComposite {
         fgPrevFrameH = -1;
         fgPrevFrameFormat = Integer.MIN_VALUE;
         fgPrevFrameValid = false;
-        nativeFgCamValid = false;
         fgNativeLastUseFrame = -1;
         fgNativeSeededTick = false;
         fgDlssLevel = new java.lang.ref.WeakReference<>(null);
-        dlssFgCamValid = false;
         fgDlssLastUseFrame = -1;
         if (worldPipeline != null) {
             worldPipeline.destroy();
@@ -4216,6 +4182,9 @@ public final class RtComposite {
             if (!RtFsrFrameGen.INSTANCE.ensureFeature(swapW, swapH, renderW, renderH, fmt)) {
                 throw new IllegalStateException("FSR FG feature not ready (ensureFeature failed)");
             }
+            if (sceneCut.now()) {
+                RtFsrFrameGen.INSTANCE.requestReset();
+            }
             ensureFgInterp(ctx, count, swapW, swapH, fmt);
             if (fgInterp.length != count) {
                 throw new IllegalStateException("FSR FG interp targets mismatch: " + fgInterp.length + " != " + count);
@@ -4338,21 +4307,9 @@ public final class RtComposite {
                 fgPrevFrameValid = false;
             }
             fgNativeLastUseFrame = frameCounter;
-            // Camera discontinuity (teleport / respawn / world change): the previous frame depicts a
-            // different world; drop it so nothing of the old one leaks into the blend (same 32-block
-            // rule the upscaler resets use).
-            if (nativeFgCamValid) {
-                double ndx = camX - prevNativeFgCamX;
-                double ndy = camY - prevNativeFgCamY;
-                double ndz = camZ - prevNativeFgCamZ;
-                if (ndx * ndx + ndy * ndy + ndz * ndz > 32.0 * 32.0) {
-                    fgPrevFrameValid = false;
-                }
+            if (sceneCut.now()) {
+                fgPrevFrameValid = false; // the previous frame depicts another place: nothing of it may leak into the blend
             }
-            prevNativeFgCamX = camX;
-            prevNativeFgCamY = camY;
-            prevNativeFgCamZ = camZ;
-            nativeFgCamValid = true;
 
             boolean hadPrev = fgPrevFrameValid;
             VkCommandBuffer cmd = enc.allocateAndBeginTransientCommandBuffer();
@@ -4437,11 +4394,6 @@ public final class RtComposite {
         return fgInterp[index - 1];
     }
 
-    // Native FG camera-jump bookkeeping (see fgInterpolateNative).
-    private double prevNativeFgCamX;
-    private double prevNativeFgCamY;
-    private double prevNativeFgCamZ;
-    private boolean nativeFgCamValid;
     // Set when the current tick seeded the previous-frame history: every fgInterpolate index of
     // this tick returns null so the presenter duplicates the real frame (no blend against garbage).
     private boolean fgNativeSeededTick;
@@ -4459,9 +4411,8 @@ public final class RtComposite {
     }
 
     /**
-     * Tell DLSS-G about cuts before this frame's evaluate. A camera jump of more than 32 blocks (teleport,
-     * respawn; the rule the upscaler resets use) or a gap of more than two frames without frame generation
-     * (loading screen, menu) resets its history; it never did before. A new world also gets a new feature
+     * Tell DLSS-G about cuts before this frame's evaluate. A {@link RtSceneCut} or a gap of more than two frames
+     * without frame generation (loading screen, menu) resets its history; it never did before. A new world also gets a new feature
      * outright: every generated frame has been seen to come out black, alternating with the real frames,
      * from one world change on and through every later one, leaving the server and coming back included,
      * which is what a history stuck on a bad input looks like. A fresh feature has no history to be stuck in.
@@ -4478,7 +4429,6 @@ public final class RtComposite {
                 CausticaMod.LOGGER.info("DLSS-FG: the world changed; frame generation starts over with a fresh feature");
             }
             fgDlssLevel = new java.lang.ref.WeakReference<>(level);
-            dlssFgCamValid = false;
             fgReset = true;
             fgWatchdog.clearEscalation();
         }
@@ -4486,18 +4436,9 @@ public final class RtComposite {
             fgReset = true;
         }
         fgDlssLastUseFrame = frameCounter;
-        if (dlssFgCamValid) {
-            double dx = camX - prevDlssFgCamX;
-            double dy = camY - prevDlssFgCamY;
-            double dz = camZ - prevDlssFgCamZ;
-            if (dx * dx + dy * dy + dz * dz > 32.0 * 32.0) {
-                fgReset = true;
-            }
+        if (sceneCut.now()) {
+            fgReset = true;
         }
-        prevDlssFgCamX = camX;
-        prevDlssFgCamY = camY;
-        prevDlssFgCamZ = camZ;
-        dlssFgCamValid = true;
     }
 
     /**

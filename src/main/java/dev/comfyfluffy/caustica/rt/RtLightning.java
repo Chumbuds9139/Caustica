@@ -1,8 +1,11 @@
 package dev.comfyfluffy.caustica.rt;
 
+import dev.comfyfluffy.caustica.mixin.ClientLevelAccessor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.Random;
@@ -12,7 +15,8 @@ import java.util.Random;
  * instead it publishes a short-lived strike position and pulse envelope to the ray-tracing shaders.
  * The sky shader draws the jagged bolt and flash, the shading pass uses the position as a local point
  * light, and the client plays distance-delayed positional thunder for each strike. Strike timing follows
- * a randomized arrival process whose expected rate is configured as strikes per minute.
+ * a randomized arrival process whose expected rate is configured as strikes per minute. A real bolt of the game
+ * flashes the same way; it is an entity and draws itself.
  */
 final class RtLightning {
     private static final long FLASH_DURATION_NANOS = 180_000_000L;
@@ -22,7 +26,10 @@ final class RtLightning {
     // anything else without liquid precipitation) are common near a storm's edge, so a single draw would
     // silently delete most bolts in mixed terrain.
     private static final int STRIKE_ATTEMPTS = 8;
+    /** Above the reach of a strike's light on the ground, for a flash whose bolt is gone already. */
+    private static final double OUT_OF_REACH = 4096.0;
 
+    /** {@code intensity} is negative for a bolt of the game itself, which the sky shader must not draw a second time. */
     record State(double x, double y, double z, float intensity) {
         static final State NONE = new State(0.0, 0.0, 0.0, 0.0f);
     }
@@ -36,7 +43,36 @@ final class RtLightning {
 
     State update(ClientLevel level, double cameraX, double cameraY, double cameraZ, float rain,
                  boolean enabled, float strikesPerMinute, float configuredIntensity,
-                 boolean soundEnabled, float soundVolume, long nowNanos) {
+                 boolean soundEnabled, float soundVolume, boolean hideFlashes, long nowNanos) {
+        State real = level == null || configuredIntensity <= 0.0f ? null
+                : realStrike(level, cameraX, cameraY, cameraZ, configuredIntensity);
+        State own = scheduled(level, cameraX, cameraY, cameraZ, rain, enabled, strikesPerMinute, configuredIntensity,
+                soundEnabled, soundVolume, nowNanos);
+        return real != null ? real : hideFlashes ? State.NONE : own;
+    }
+
+    /**
+     * The flash of a real lightning bolt, or null. Like in vanilla the sky lights up wherever the bolt is, and not at
+     * all while the player hides sky flashes.
+     */
+    private static State realStrike(ClientLevel level, double cameraX, double cameraY, double cameraZ, float intensity) {
+        if (((ClientLevelAccessor) level).caustica$skyFlashTime() <= 0) {
+            return null;
+        }
+        Entity nearest = null;
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity instanceof LightningBolt && (nearest == null || entity.distanceToSqr(cameraX, cameraY, cameraZ)
+                    < nearest.distanceToSqr(cameraX, cameraY, cameraZ))) {
+                nearest = entity;
+            }
+        }
+        return nearest != null ? new State(nearest.getX(), nearest.getY(), nearest.getZ(), -intensity)
+                : new State(cameraX, cameraY + OUT_OF_REACH, cameraZ, -intensity);
+    }
+
+    private State scheduled(ClientLevel level, double cameraX, double cameraY, double cameraZ, float rain,
+                            boolean enabled, float strikesPerMinute, float configuredIntensity,
+                            boolean soundEnabled, float soundVolume, long nowNanos) {
         if (!enabled || level == null || rain < 0.08f || configuredIntensity <= 0.0f) {
             nextStrikeNanos = 0L;
             flashStartedNanos = -1L;

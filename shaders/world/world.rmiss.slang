@@ -309,9 +309,12 @@ float3 celestialDiscs(WorldPush worldPush, float3 dir, float sunUp, float day, f
 }
 
 float3 addLightning(WorldPush worldPush, float3 col, float3 dir, bool rayInWater) {
-    float flash = clamp(worldPush.lightning.w, 0.0, 5.0);
+    float flash = min(abs(worldPush.lightning.w), 5.0);
     if (!rayInWater && flash > 1.0e-4) {
         col += float3(2.5, 3.2, 4.8) * flash;
+        if (worldPush.lightning.w < 0.0) {
+            return col; // a bolt of the game, which is in the scene itself
+        }
         float2 bolt = lightningBoltCoverage(WorldRayOrigin(), dir, worldPush.lightning.xyz);
         col += (float3(48.0, 58.0, 72.0) * bolt.x + float3(4.0, 6.0, 10.0) * bolt.y) * flash;
     }

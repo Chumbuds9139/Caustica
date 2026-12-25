@@ -676,7 +676,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
             // Same analytic held-item light as surfaces. Billboards are two-sided receivers; bias
             // the shadow origin toward the light's side, exactly like the celestial NEE above does.
             // Night vision's fill too, unweighted: vanilla particles take the lightmap floor with no per-face shade.
-            if (worldPush.handLight.w > 0.0 || worldPush.lightning.w > 0.0 || worldPush.nightVision.w > 0.0) {
+            if (worldPush.handLight.w > 0.0 || worldPush.lightning.w != 0.0 || worldPush.nightVision.w > 0.0) {
                 float3 toHand = worldPush.handLight.xyz - hitPos;
                 float3 handOrigin = hitPos + (dot(n, toHand) >= 0.0 ? n : -n) * SURF_BIAS;
                 float3 particleSpecialIrr = handLightIrradiance(handOrigin, hitPos, n, true)

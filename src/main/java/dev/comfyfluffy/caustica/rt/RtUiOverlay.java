@@ -235,6 +235,10 @@ public final class RtUiOverlay {
             return;
         }
         usedThisFrame = false;
+        compositeOverMain();
+    }
+
+    private static void compositeOverMain() {
         RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         if (main == null || main.getColorTextureView() == null) {
             return;
@@ -252,6 +256,16 @@ public final class RtUiOverlay {
             compositeFailed = true;
             org.slf4j.LoggerFactory.getLogger("Caustica")
                     .error("UI overlay composite failed; disabling overlay", t);
+        }
+    }
+
+    /**
+     * Before a screenshot, which is read from the main target between two frames. With HDR that has the world, but the
+     * HUD was only put on the HDR picture.
+     */
+    public static void completeMainTarget() {
+        if (preparedThisFrame() && RtComposite.INSTANCE.isHdrPresentActive()) {
+            compositeOverMain();
         }
     }
 

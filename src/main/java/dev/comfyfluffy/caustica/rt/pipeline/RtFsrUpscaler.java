@@ -77,8 +77,7 @@ public final class RtFsrUpscaler {
     /**
      * Discard FSR's internal temporal history on the next dispatch. Called by the composite on
      * camera discontinuities (teleport / respawn / world change): the reprojection history is
-     * meaningless across a jump and smears until it decays on its own otherwise — the NRD and TAA
-     * stages already reset on the same events, FSR was the only temporal stage that didn't.
+     * meaningless across a jump and smears until it decays on its own otherwise.
      */
     public void requestReset() {
         resetAccumulation = true;

@@ -354,7 +354,7 @@
 	"caustica.options.rt.fogDistance": "霧距離",
 	"caustica.options.rt.fogDistance.tooltip": "霧影響的距離。越短近處光束越明顯，遠景也不會被遮住。",
 	"caustica.options.rt.fogAnisotropy": "霧散射方向性",
-	"caustica.options.rt.fogAnisotropy.tooltip": "越高霧越朝光源方向發亮，光束越明顯；0 則均勻發光。",
+	"caustica.options.rt.fogAnisotropy.tooltip": "越高霧越朝光源方向發亮，光束越明顯；0 則均勻發光，低於 0 則是背光的那一側較亮。",
 	"caustica.options.rt.fogBiomeTint": "生態域霧色",
 	"caustica.options.rt.fogBiomeTint.tooltip": "霧染上生態域顏色的程度，例如沼澤偏綠、雷雨偏灰。",
 	"caustica.options.rt.fogHeightFalloff": "山谷霧",
