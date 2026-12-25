@@ -496,7 +496,9 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         }
         float sourcePdf = lerp(proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability), known.chance(li),
                 knownProbability);
-        float sight = lampSight(lampSightPair(surface, sp, lightNormal));
+        // A known lamp was seen from here, so the table need not be asked. Each candidate may be weighed its own way, as
+        // long as its light is divided by the same.
+        float sight = c < otherCandidateCount ? lampSight(lampSightPair(surface, sp, lightNormal)) : 1.0;
         float w = phat * sight / max(sourcePdf * density, 1.0e-20);
         r.wSum += w;
         if (rndf(seed) * r.wSum < w) { // weighted reservoir update
