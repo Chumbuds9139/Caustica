@@ -95,6 +95,8 @@
 - **Things vanilla keeps out of sight** are no longer drawn: the firework rocket that pushes a gliding player, a snowball or
   pearl right in front of the thrower's eyes, a falling block that has landed, displays beyond the range set for them.
 - **Freecam**: the player is seen from the free camera, and the camera itself has no body in mirrors and shadows.
+- **First-person Model**: your own body and hands are there. Before, the mod took the usual hand away and nothing took its
+  place.
 - **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
   light what is around them.
 
