@@ -130,6 +130,9 @@
   place.
 - **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
   light what is around them.
+- **Frame generation comes back after an error.** One error, for example when DLSS was set up anew for another quality mode,
+  switched it off for the rest of the session without a word, and half the frames were gone. Now it is tried again, and the
+  F8 test says when it has stopped.
 
 ### Changes
 

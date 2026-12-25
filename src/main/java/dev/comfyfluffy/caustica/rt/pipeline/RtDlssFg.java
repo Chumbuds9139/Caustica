@@ -144,7 +144,7 @@ public final class RtDlssFg {
             return true;
         } catch (Throwable t) {
             failed = true;
-            CausticaMod.LOGGER.error("DLSS-FG setup failed; frame generation disabled", t);
+            CausticaMod.LOGGER.error("DLSS-FG setup failed", t);
             return false;
         }
     }
@@ -192,7 +192,7 @@ public final class RtDlssFg {
             return true;
         } catch (Throwable t) {
             failed = true;
-            CausticaMod.LOGGER.error("DLSS-FG evaluate failed; frame generation disabled", t);
+            CausticaMod.LOGGER.error("DLSS-FG evaluate failed", t);
             return false;
         }
     }
@@ -204,6 +204,14 @@ public final class RtDlssFg {
     public void releaseFeature() {
         if (((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
             releaseFeature(device);
+        }
+    }
+
+    /** After an error: from a clean start, with a feature of its own. */
+    public void tryAgain() {
+        if (failed) {
+            failed = false;
+            releaseFeature();
         }
     }
 
