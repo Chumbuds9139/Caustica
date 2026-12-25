@@ -871,8 +871,8 @@ public final class RtEntities {
             // and still draws the framed item, worn armour, held items and name tags (server holograms
             // are invisible armour stands). Skipping them here dropped all of that. The one exception is
             // your own invisible body in first person (a spectator, or an invisibility potion), which
-            // keeps out of reflections and shadows as before.
-            if (firstPersonSelf && entity.isInvisible()) {
+            // keeps out of reflections and shadows as before. The camera of a replay is a spectator as well.
+            if (firstPersonSelf && (entity.isInvisible() || entity.isSpectator())) {
                 continue;
             }
             int mask = firstPersonSelf ? MASK_SECONDARY : MASK_ALL;
