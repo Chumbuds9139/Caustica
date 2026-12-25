@@ -398,7 +398,7 @@ public final class RtEntityTextures {
     }
 
     /** Recover the resource Identifier of {@code renderType}'s primary texture (Sampler0), or null. */
-    private Identifier textureLocation(RenderType renderType) {
+    Identifier textureLocation(RenderType renderType) {
         return samplerLocation(renderType, "Sampler0", locationCache);
     }
 

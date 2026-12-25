@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.compat.GlowingTextures;
 import dev.comfyfluffy.caustica.compat.ModelPartMods;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
@@ -117,7 +118,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     // Vanilla draws beacon (and end gateway) beams unlit at full brightness: block light 15.
     private static final float BEACON_BEAM_EMISSION = 1.0f;
     // Layers vanilla draws unlit over a mob: enderman, spider and copper golem eyes, a warden's heart.
-    private static final float UNLIT_LAYER_EMISSION = 1.0f;
+    static final float UNLIT_LAYER_EMISSION = 1.0f;
     private static final float ENERGY_SWIRL_EMISSION = 0.5f; // covers a whole creeper, blended in vanilla
     private static final float LIGHTNING_EMISSION = 2.0f;
     // The flames of a burning entity are the block atlas's animated fire, its two sprites by turns.
@@ -140,6 +141,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private final IntArrayList layerTriangles = new IntArrayList();
     private Model<?> layeredModel;
     private int layeredOrder;
+    private boolean onlyGlowing; // what a resource pack lets glow is under way
 
     private RtEntityCapture capture;
     private RtBoatHull boatHull; // of the entity being captured; null for all but boats afloat
@@ -320,6 +322,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         try {
             captureModel(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, uvMapping,
                     order);
+            captureGlowingTexture(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor,
+                    uvMapping, order);
         } finally {
             capture.currentEmission = 0.0f;
             capture.currentGlint = 0;
@@ -327,6 +331,35 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         // Glowing eyes and the like have no outline of their own.
         outline(from, renderType != null && renderType.outline().isPresent() ? outlineColor : 0);
+    }
+
+    /** What a resource pack lets glow on this model: a layer over it, like the eyes of a spider. */
+    private <S> void captureGlowingTexture(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
+                                           int lightCoords, int overlayCoords, int tintedColor, UvMapping uvMapping,
+                                           int order) {
+        if (uvMapping instanceof TextureAtlasSprite) {
+            return; // the whole atlas is its texture
+        }
+        Identifier glowing = GlowingTextures.glowOf(RtEntityTextures.INSTANCE.textureLocation(renderType));
+        if (glowing == null) {
+            return;
+        }
+        int layers = layerTriangles.size();
+        int below = layeredOrder;
+        capture.currentEmission = UNLIT_LAYER_EMISSION;
+        capture.currentGlint = 0;
+        capture.currentDissolve = 0;
+        onlyGlowing = true;
+        try {
+            captureModel(model, state, poseStack, RenderTypes.eyes(glowing), lightCoords, overlayCoords, tintedColor,
+                    uvMapping, order + 1);
+        } finally {
+            onlyGlowing = false;
+        }
+        if (model == layeredModel && layers <= layerTriangles.size()) {
+            layerTriangles.size(layers);
+            layeredOrder = below;
+        }
     }
 
     private <S> void captureOutlineOnly(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
@@ -595,7 +628,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             }
         }
         if (!ownTextured.isEmpty()) {
-            cuboidEmitter.emitOwnTextured(model.root(), poseStack, capture, color, stochasticAlpha);
+            cuboidEmitter.emitOwnTextured(model.root(), poseStack, capture, color, stochasticAlpha, onlyGlowing);
         }
     }
 

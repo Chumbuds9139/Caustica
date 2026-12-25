@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.comfyfluffy.caustica.compat.GlowingTextures;
 import dev.comfyfluffy.caustica.compat.ModelPartMods;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import java.util.Arrays;
@@ -113,9 +114,9 @@ final class RtCuboidEmitter {
         }
     }
 
-    /** Draw the parts of a posed model that have a texture of their own, and only those. */
+    /** Draw the parts of a posed model that have a texture of their own, and only those, or what glows on them. */
     void emitOwnTextured(ModelPart part, PoseStack poseStack, RtEntityCapture capture, int color,
-                         boolean stochasticAlpha) {
+                         boolean stochasticAlpha, boolean onlyGlowing) {
         if (ModelPartMods.isHidden(part)) {
             return;
         }
@@ -123,6 +124,9 @@ final class RtCuboidEmitter {
         part.translateAndRotate(poseStack);
         ModelPartAccessor access = (ModelPartAccessor) (Object) part;
         Identifier texture = part.skipDraw ? null : ModelPartMods.textureOf(part);
+        if (onlyGlowing) {
+            texture = GlowingTextures.glowOf(texture);
+        }
         if (texture != null) {
             int modelSlot = capture.currentTexSlot, modelMaterial = capture.currentMaterialId;
             capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForTexture(texture);
@@ -134,7 +138,7 @@ final class RtCuboidEmitter {
             capture.currentMaterialId = modelMaterial;
         }
         for (ModelPart child : access.caustica$children().values()) {
-            emitOwnTextured(child, poseStack, capture, color, stochasticAlpha);
+            emitOwnTextured(child, poseStack, capture, color, stochasticAlpha, onlyGlowing);
         }
         poseStack.popPose();
     }
