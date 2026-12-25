@@ -20,8 +20,10 @@ import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
+import net.minecraft.client.resources.model.ModelBakery;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -51,6 +53,7 @@ import dev.comfyfluffy.caustica.rt.RtGpuExecutor.GraphicsUseWaiter;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor.TrackedGraphicsUse;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 
@@ -314,6 +317,7 @@ public final class RtEntities {
         float[] verts = new float[0];
         int size;
         float anchorX, anchorY, anchorZ;
+        RtBoatHull boatHull;
     }
 
     private long retainedGeometryBytes;
@@ -324,6 +328,7 @@ public final class RtEntities {
     // Persistent per-block-entity geometry, keyed by BlockPos.asLong(). Built once and reused every frame.
     private final Map<Long, BeEntry> beCache = new HashMap<>();
     private final List<BeCandidate> beCandidates = new ArrayList<>();
+    private final List<WorldPushData.BoatHull> boatHulls = new ArrayList<>();
     private final ArrayDeque<BeCandidate> beCandidatePool = new ArrayDeque<>();
     // Beacons and end gateways past the per-frame square, which vanilla still draws.
     private final FarBlockEntitySearch<BlockEntity> farBeSearch = new FarBlockEntitySearch<>();
@@ -749,6 +754,7 @@ public final class RtEntities {
      */
     public FrameEntities beginFrame(RtContext ctx, List<RtAccel.Instance> base, int rbx, int rby, int rbz,
                                     double camX, double camY, double camZ, Matrix4f projection, Matrix4f viewRotation) {
+        boatHulls.clear();
         if (!enabled()) {
             return new FrameEntities(base, List.of(), List.of(), 0L, 0, null);
         }
@@ -873,6 +879,7 @@ public final class RtEntities {
                 } finally {
                     RtFrameStats.FRAME.endStage("entity.capture.rigidReuse", reuseStart);
                 }
+                addBoatHull(prev, rbx, rby, rbz);
                 curVerts.put(id, prev); // unchanged: next frame's motion is measured against the same mesh
                 build.logicalCount++;
                 RtFrameStats.FRAME.count("entitiesCaptured", 1);
@@ -959,7 +966,10 @@ public final class RtEntities {
             boolean unchanged = prev != null && prev.size == capture.verts.size()
                     && prev.anchorX == ix && prev.anchorY == iy && prev.anchorZ == iz
                     && positionsBitwiseEqual(prev.verts, capture.verts.elements(), prev.size);
-            curVerts.put(id, storeEntityPrev(prev, capture.verts, ix, iy, iz));
+            EntityPrev stored = storeEntityPrev(prev, capture.verts, ix, iy, iz);
+            stored.boatHull = collector.boatHull();
+            addBoatHull(stored, rbx, rby, rbz);
+            curVerts.put(id, stored);
             // Rigid reuse first: a pose that is a rigid transform of the entity's last-built mesh
             // re-references that AS through the instance transform — no upload, no refit.
             boolean reused;
@@ -988,6 +998,17 @@ public final class RtEntities {
         Int2ObjectOpenHashMap<EntityPrev> oldPrev = prevVerts;
         prevVerts = curVerts;
         curVerts = oldPrev;
+    }
+
+    private void addBoatHull(EntityPrev boat, int rbx, int rby, int rbz) {
+        if (boat.boatHull != null && boatHulls.size() < WorldPushData.BOATS_CAPACITY) {
+            boatHulls.add(boat.boatHull.at(boat.anchorX - rbx, boat.anchorY - rby, boat.anchorZ - rbz));
+        }
+    }
+
+    /** The rooms inside the boats that are afloat this frame (see {@link RtBoatHull}). */
+    public WorldPushData.BoatHull[] boatHulls() {
+        return boatHulls.toArray(WorldPushData.BoatHull[]::new);
     }
 
     /**
@@ -1552,6 +1573,7 @@ public final class RtEntities {
             if (build.full() || build.count - firstBlockEntity >= maxBlockEntities()) {
                 break;
             }
+            crackSlot = 0;
             if (reuseEnabled && reuseStaticBe(ctx, build, beDispatcher, level, candidate, partial, now,
                     textureGeneration, rbx, rby, rbz)) {
                 continue;
@@ -1637,7 +1659,7 @@ public final class RtEntities {
         if (((now + (candidate.posKey ^ (candidate.posKey >>> 32))) % BE_REVALIDATE_FRAMES) == 0L) {
             return false;
         }
-        if (be.isRemoved() || !be.hasLevel()) {
+        if (be.isRemoved() || !be.hasLevel() || breakingStage(level, candidate.posKey) >= 0) {
             return false;
         }
         try {
@@ -1735,6 +1757,12 @@ public final class RtEntities {
         }
     }
 
+    /** How far the block there is broken, 0..9, or -1. */
+    private static int breakingStage(ClientLevel level, long pos) {
+        var progress = level.destructionProgress().isEmpty() ? null : level.destructionProgress().get(pos);
+        return progress == null || progress.isEmpty() ? -1 : Math.clamp(progress.last().getProgress(), 0, 9);
+    }
+
     private static long mix(long h, long v) {
         h ^= v;
         h *= 0xBF58476D1CE4E5B9L;
@@ -1752,7 +1780,8 @@ public final class RtEntities {
                                    BlockEntity be, float partial, long now, int rbx, int rby, int rbz) {
         long key = be.getBlockPos().asLong();
         BeEntry entry = beCache.get(key);
-        boolean late = System.nanoTime() - beCaptureStart > BE_CAPTURE_NANOS;
+        int breaking = breakingStage(Minecraft.getInstance().level, key);
+        boolean late = breaking < 0 && System.nanoTime() - beCaptureStart > BE_CAPTURE_NANOS;
         if (entry == null) {
             if (beBuildsThisFrame >= (late ? Math.min(BE_BUILDS_WHEN_LATE, beBuildsPerFrame()) : beBuildsPerFrame())) {
                 return;
@@ -1774,15 +1803,19 @@ public final class RtEntities {
             // far outside their section) lists; this path has no such split, so pass it through.
             var renderer = beDispatcher.getRenderer(be);
             boolean globallyRendered = renderer != null && renderer.shouldRenderOffScreen();
-            BlockEntityRenderState state = beDispatcher.tryExtractRenderState(be, partial, null, globallyRendered);
+            resetPoseStack(blockEntityPoseStack);
+            BlockEntityRenderState state = beDispatcher.tryExtractRenderState(be, partial, breaking < 0 ? null
+                    : new ModelFeatureRenderer.CrumblingOverlay(breaking, blockEntityPoseStack.last()), globallyRendered);
             if (state == null) {
                 return; // distance-culled or no renderer
             }
             collector.begin(capture, false);
             collector.glow().clear();
             // Identity pose ⇒ block-local mesh; world placement is the per-frame instance transform in emitBe.
-            resetPoseStack(blockEntityPoseStack);
             beDispatcher.submit(state, blockEntityPoseStack, collector, cameraState);
+            if (collector.cracked()) {
+                crackSlot = RtEntityTextures.INSTANCE.slotFor(ModelBakery.DESTROY_TYPES.get(breaking));
+            }
         } catch (Throwable t) {
             throw new RuntimeException("RT block-entity capture failed", t); // propagate to composite() (see entity path)
         } finally {
@@ -1865,6 +1898,11 @@ public final class RtEntities {
         entry.lastEmitFrame = now;
     }
 
+    /** Texture slot of the cracks on the block entity being emitted, 0 for none... */
+    private int crackSlot;
+    /** ...and where it stands among the flags of the geometry table. Mirrors ENTITY_CRACK_SHIFT. */
+    private static final int CRACK_SHIFT = 8;
+
     /** When this frame began to capture block entities, and how long it may before what can wait has to. */
     private long beCaptureStart;
     private static final long BE_CAPTURE_NANOS = 3_000_000L;
@@ -1915,8 +1953,9 @@ public final class RtEntities {
         if (entry.prevVerts != null && entry.prevVerts.length == size && entry.meshHash != hash) {
             disp = buildDisp(capture.verts.elements(), size, entry.prevVerts, 0f, 0f, 0f);
         }
-        appendCapture(ctx, build, new Motion(uploadDisp(ctx, build, disp), 0f, 0f, 0f), entry.animId,
-                ENTITY_BIT, MASK_ALL, translationTransform(entry.bx - rbx, entry.by - rby, entry.bz - rbz));
+        appendCapture(ctx, build, capture, new Motion(uploadDisp(ctx, build, disp), 0f, 0f, 0f), entry.animId,
+                ENTITY_BIT, MASK_ALL, translationTransform(entry.bx - rbx, entry.by - rby, entry.bz - rbz),
+                crackSlot << CRACK_SHIFT);
         if (entry.prevVerts == null || entry.prevVerts.length != size) {
             entry.prevVerts = new float[size];
         }
@@ -2019,7 +2058,7 @@ public final class RtEntities {
         // passes null ⇒ dispAddr 0 ⇒ no MV. The disp buffer is a per-frame transient, so a BE that stops
         // animating reverts to MV 0 next frame.
         long dispAddr = uploadDisp(ctx, build, disp);
-        writeTableEntry(build, e.primAddr, e.indexAddr, e.uvAddr, dispAddr, 0f, 0f, 0f, e.bucketTris, 0,
+        writeTableEntry(build, e.primAddr, e.indexAddr, e.uvAddr, dispAddr, 0f, 0f, 0f, e.bucketTris, crackSlot << CRACK_SHIFT,
                 "block entity cache");
         // Block-local mesh placed by a translate-only instance transform (blockPos − rebase), like terrain.
         float[] xform = {1, 0, 0, e.bx - rbx, 0, 1, 0, e.by - rby, 0, 0, 1, e.bz - rbz};
@@ -2324,7 +2363,7 @@ public final class RtEntities {
             if (cap != capture) {
                 throw new IllegalStateException("Entity refit only accepts the shared capture");
             }
-            appendPackedEntity(ctx, build, motion, entityId, instanceBit, mask, instanceTransform);
+            appendPackedEntity(ctx, build, motion, entityId, instanceBit, mask, instanceTransform, geomFlags);
             return;
         }
         int asInput = org.lwjgl.vulkan.KHRAccelerationStructure.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -2368,7 +2407,7 @@ public final class RtEntities {
 
     /** Pack one changed entity's four logical geometry regions into its retired ring slot's backing. */
     private void appendPackedEntity(RtContext ctx, FrameBuild build, Motion motion, int entityId,
-                                    int instanceBit, int mask, float[] instanceTransform) {
+                                    int instanceBit, int mask, float[] instanceTransform, int geomFlags) {
         sanitizePositions(capture.verts.elements(), capture.verts.size());
         int asInput = org.lwjgl.vulkan.KHRAccelerationStructure.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
         int storage = org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -2437,7 +2476,7 @@ public final class RtEntities {
         }
 
         writeTableEntry(build, primAddr, indexAddr, uvAddr, motion.dispAddr,
-                motion.rigidX, motion.rigidY, motion.rigidZ, packed.bucketTris(), 0, "entity mesh");
+                motion.rigidX, motion.rigidY, motion.rigidZ, packed.bucketTris(), geomFlags, "entity mesh");
         addEntityInstance(build, new RtAccel.Instance(instanceTransform, accel.deviceAddress,
                 instanceBit | (build.count & 0x3FFFFF), mask, RtAccel.SBT_ENTITY_OFFSET));
 

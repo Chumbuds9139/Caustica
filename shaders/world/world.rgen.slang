@@ -466,6 +466,15 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         // face we are on comes from the geometry (payloadDielectricEntering), so a stray or missing
         // face cannot desync the medium for the rest of the path.
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
+            // No water stands inside a boat: the ray goes on as if it had met nothing.
+            if (material == MATERIAL_WATER && path.freeLayers < MAX_FREE_LAYERS
+                    && insideBoat(pc.worldPushAddr, hitPos)) {
+                path.freeLayers = path.freeLayers + 1u;
+                bounce--;
+                ro = hitPos + rd * SURF_BIAS;
+                rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
+                continue;
+            }
             // Whatever the eye looks through, it should see something behind it. The first two faces, one pane or
             // the surface of a pool, count as bounces like any other hit; further ones do not, or three windows in
             // a row and a stack of slime blocks were black. Neither do they for the light that falls on what is behind

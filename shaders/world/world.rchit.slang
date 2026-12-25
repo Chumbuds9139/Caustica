@@ -319,11 +319,17 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             surface.emission = min(surface.emission,
                     GLOW_SEEN * pr.normal.w * pr.normal.w * ConstPtr<WorldPush>(pc.worldPushAddr)[0].glint.w);
         }
+        float3 faceNormal = n;
         // A column side wall is real geometry the normal map knows nothing about: it wins over the
         // mapped normal, which is authored for the face the column stands on.
         n = entityParallax.wall ? entityParallax.normal : surface.normal;
 
         payload.albedo = half3(albedo * surface.ao);
+        uint cracks = g.flags >> ENTITY_CRACK_SHIFT;
+        if (cracks != 0u) {
+            payload.albedo = half3(underCracks(pc, cracks, frac(hit.origin + hit.dir * hit.t), faceNormal,
+                    float3(payload.albedo), rayCone, hit.t));
+        }
         payload.normal = half3(n);
         payload.hitT = RayTCurrent();
         // Per-vertex motion vector: interpolate the captured per-vertex displacement with the same

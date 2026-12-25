@@ -2113,6 +2113,7 @@ public final class RtComposite {
             // not a block-atlas sprite — see ModelBakery.BREAKING_LOCATIONS/DESTROY_TYPES), so any newly
             // resolved slot rides along with the uploadPending() call right below.
             BreakEntry[] breaking = breakingEntries(terrain);
+            WorldPushData.BoatHull[] boats = RtEntities.INSTANCE.boatHulls();
             // Dimension + weather drive the sky model and the celestial light, so both are resolved
             // together, once, from the same level and partial tick.
             int dimension = dimensionId(level);
@@ -2283,7 +2284,9 @@ public final class RtComposite {
                     // WorldPush.glint: vanilla's enchantment glint this frame.
                     glintPush(),
                     // WorldPush.dimensionSky: the Nether's air, or the End's sky flash.
-                    RtDimensionSky.of(level, partialTick)
+                    RtDimensionSky.of(level, partialTick),
+                    boats.length,
+                    boats
             ).write(push);
             MemoryUtil.memCopy(MemoryUtil.memAddress(push), pushBuf.mapped, WORLD_PUSH_SIZE);
             int flushBytes = Math.max(WORLD_PUSH_SIZE, READY_MASK_OFFSET + readyMaskBytes);

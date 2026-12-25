@@ -533,8 +533,7 @@ public Surface evaluateMaterial(WorldPushConstants pc, MaterialHeader header, fl
 // in the same rebased space the breaking list was pushed in, nudges it into the solid block along
 // -normal to get the block's integer coordinate, then decal-projects the local [0,1] position onto
 // whichever axis pair the normal is most aligned with (same idea as vanilla's
-// SheetedDecalTextureGenerator) and multiply-blends the matching destroy-stage crack texture in,
-// mirroring vanilla's crumbling blend (DST_COLOR*SRC_COLOR, doubled).
+// SheetedDecalTextureGenerator) and blends the matching destroy-stage crack texture in.
 float3 applyBreaking(WorldPushConstants pc, RayCandidate hit, float3 albedo, uint rayCone, float3 n) {
     ConstPtr<WorldPush> pcRef = ConstPtr<WorldPush>(pc.worldPushAddr);
     uint breakCount = pcRef[0].breakCount;
@@ -546,17 +545,24 @@ float3 applyBreaking(WorldPushConstants pc, RayCandidate hit, float3 albedo, uin
     for (uint bi = 0u; bi < breakCount; ++bi) {
         int4 ps = pcRef[0].breaking[bi].posSlot;
         if (all(ps.xyz == blockPos)) {
-            float3 local = hitPos - float3(blockPos);
-            float3 an = abs(n);
-            float2 decalUv = (an.x >= an.y && an.x >= an.z) ? local.zy
-                           : (an.y >= an.z) ? local.xz
-                           : local.xy;
-            float decalLod = rayConeUnitUvLod(rayCone, hit.t, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(ps.w, pc.debugViewPacked))]));
-            float3 crack = srgbToLinear(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(ps.w, pc.debugViewPacked))].SampleLevel(decalUv, decalLod).rgb);
-            return clamp(crack * albedo, 0.0, 1.0);
+            return underCracks(pc, uint(ps.w), hitPos - float3(blockPos), n, albedo, rayCone, hit.t);
         }
     }
     return albedo;
+}
+
+// A colour with the cracks of that texture slot over it, at a place given within the block. Vanilla multiplies the two
+// as they show on the display and doubles the result, so a crack has a dark bottom and a bright edge.
+public float3 underCracks(WorldPushConstants pc, uint textureSlot, float3 local, float3 n, float3 albedo,
+                          uint rayCone, float hitT) {
+    float3 an = abs(n);
+    float2 decalUv = (an.x >= an.y && an.x >= an.z) ? local.zy
+                   : (an.y >= an.z) ? local.xz
+                   : local.xy;
+    float decalLod = rayConeUnitUvLod(rayCone, hitT, texSizePx(entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(textureSlot, pc.debugViewPacked))]));
+    float4 crack = entityAlbedoTex[NonUniformResourceIndex(safeTextureSlot(textureSlot, pc.debugViewPacked))].SampleLevel(decalUv, decalLod);
+    float3 blended = srgbToLinear(saturate(2.0 * crack.rgb * linearToSrgb(saturate(albedo))));
+    return lerp(albedo, blended, crack.a);
 }
 
 // Distant Horizons / Voxy mini-material shading defaults. The coarse VBO retains only a one-byte

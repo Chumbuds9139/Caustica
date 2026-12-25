@@ -82,6 +82,13 @@ public struct BreakEntry {
     public int4 posSlot;
 };
 
+// The room inside a boat: three rows that take a rebased point to 0..1 along each of its edges.
+public struct BoatHull {
+    public float4 x;
+    public float4 y;
+    public float4 z;
+};
+
 // Compact persistent ReSTIR ABI. Positions are camera-relative so a terrain-origin rebase cannot
 // invalidate otherwise-stationary history. `meta` packs M:16, age:8, the low seven bits of the
 // light-hierarchy generation, and the two-sided receiver bit; M==0 is the invalid sentinel. Its std430
@@ -281,7 +288,25 @@ public struct WorldPush {
     // share of the view that one block of it hides (0 = volumetric fog is off).
     // End: xyz = the direction of the sky flash, as long as the flash looks strong (0..1); w = how strong its light is.
     public float4   dimensionSky;
+    // Boats afloat, the nearest first where there are too many entities.
+    public uint     boatCount;
+    public BoatHull boats[16];
 };
+
+// Whether a point of the water's surface lies inside a boat, where there is no water (RtBoatHull).
+public bool insideBoat(uint64_t worldPushAddr, float3 rebased) {
+    ConstPtr<WorldPush> push = ConstPtr<WorldPush>(worldPushAddr);
+    uint count = push[0].boatCount;
+    for (uint i = 0u; i < count; i++) {
+        BoatHull hull = push[0].boats[i];
+        float4 p = float4(rebased, 1.0);
+        float3 at = float3(dot(hull.x, p), dot(hull.y, p), dot(hull.z, p));
+        if (all(at >= 0.0) && all(at <= 1.0)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Which lookup refused its index (x of the record at WorldPush.hitFaultAddr). Mirrored by RtComposite's log.
 public static const uint HIT_FAULT_TERRAIN_INSTANCE = 1u;
@@ -1014,6 +1039,8 @@ public struct EntityGeom {
 // and POM only runs on opaque geometry), and it marks the hit payload so shadow rays from it ignore the
 // player. Mirrored by RtViewmodel.GEOM_FLAG_VIEWMODEL and pinned by RtShaderConstantMirrorTest.
 public static const uint ENTITY_GEOM_VIEWMODEL = 1u;
+// Above the flags: the slot of the cracks that a chest, a skull or a bell shows while it is being broken, or 0.
+public static const uint ENTITY_CRACK_SHIFT = 8u;
 
 // TLAS instance-custom-index encoding + terrain geometry buckets (shared by rahit/rchit).
 public static const uint ENTITY_BIT = 0x800000u;

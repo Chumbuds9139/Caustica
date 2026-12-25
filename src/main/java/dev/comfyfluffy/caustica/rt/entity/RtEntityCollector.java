@@ -135,6 +135,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private int layeredOrder;
 
     private RtEntityCapture capture;
+    private RtBoatHull boatHull; // of the entity being captured; null for all but boats afloat
+    private boolean cracked;     // the block entity being captured shows the cracks of a block being broken
     private boolean profileDynamicEntity;
     private final RtEntityCapture parityCapture = new RtEntityCapture();
     private final RtCuboidEmitter cuboidEmitter = new RtCuboidEmitter();
@@ -189,11 +191,23 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             this.pendingOrder = 0;
             this.flameSubmittedThisEntity = false;
             this.layeredModel = null;
+            this.boatHull = null;
+            this.cracked = false;
             capture.currentGlint = 0;
             this.discardedSubmissions = 0;
             capture.currentEmission = 0.0f;
         }
         this.glow.clear();
+    }
+
+    /** The room inside the boat captured last, or null; cleared by the next {@link #begin}. */
+    RtBoatHull boatHull() {
+        return boatHull;
+    }
+
+    /** Whether what was captured last shows cracks; cleared by the next {@link #begin}. */
+    boolean cracked() {
+        return cracked;
     }
 
     /** What the entity about to be captured claims to shine with; cleared by the next {@link #begin}. */
@@ -448,9 +462,10 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         int uvStart = capture.uvList.size();
         int primStart = capture.prim.size();
 
-        // Water mask detection: boat's water cutout (water_patch) uses RenderType waterMask - skip it entirely
-        // to avoid black rectangle covering the real wood floor (depth/stencil mask for vanilla).
+        // The lid that keeps the water out of a boat in the game's own rendering. It has no colour and would lie on the
+        // planks as a black rectangle; the shaders only need to know the room under it.
         if (isWaterMask(renderType)) {
+            boatHull = RtBoatHull.under(model.root(), poseStack);
             return;
         }
 
@@ -565,8 +580,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public <S> void submitCrumblingOverlay(Model<? super S> model, S state, PoseStack poseStack,
                                            RenderType renderType, int lightCoords, int overlayCoords,
                                            int tintedColor, ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
-        // Block-breaking stages over entity models are transient raster effects with no RT equivalent;
-        // the model itself is captured through the normal submitModel path. Mirrors submitShadow.
+        // The cracks are not geometry of their own: the shader draws them on the model (RtEntities.crackSlot).
+        cracked = true;
     }
 
     /** Capture a list of baked quads (items / block models), each textured from its sprite's atlas. */

@@ -293,6 +293,9 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
     // Shadow rays tint sunlight by the biome water color, then keep walking so submerged terrain is lit by colored
     // transmission.
     if (bucket == BUCKET_WATER) {
+        if (insideBoat(pc.worldPushAddr, hit.origin + hit.dir * hit.t)) {
+            return rayGoesOn();
+        }
         TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
         return rayGoesOnTinted(lerp(float3(1.0, 1.0, 1.0), pr.tint.rgb, WATER_SHADOW_TINT), true);
     }

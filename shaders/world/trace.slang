@@ -133,6 +133,7 @@ public void tracePrimarySurface(uint cullMask, float3 ro, float tmin, float3 rd,
     TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
     traceBeyondTerrainBackFaces(ro, rd, tmax, rayInWater);
+    traceBeyondBoatWater(ro, rd, tmax, rayInWater);
 }
 
 // One sky-cache texel (world_primary.rgen): a ray nothing can stop (cull mask 0) through the radiance
@@ -189,6 +190,19 @@ void traceBeyondTerrainBackFaces(float3 ro, float3 rd, float tmax, bool rayInWat
                 SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE,
                 makeRay(ro, next, rd, tmax), payload);
     }
+}
+
+// The same for the water inside a boat, which is not there for the eye (insideBoat): one more trace from just beyond it.
+void traceBeyondBoatWater(float3 ro, float3 rd, float tmax, bool rayInWater) {
+    if (payload.hitT < 0.0 || payloadMaterial() != MATERIAL_WATER
+            || !insideBoat(pc.worldPushAddr, ro + rd * payload.hitT)) {
+        return;
+    }
+    float next = min(payload.hitT + 5.0e-5 + payload.hitT * 2.4e-7, tmax);
+    payload = makeRadiancePayload(radianceFlags(true, rayInWater, false), payload.rayCone);
+    TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_PRIMARY,
+            SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE,
+            makeRay(ro, next, rd, tmax), payload);
 }
 
 // Auxiliary RR probes deliberately use ordinary TraceRay. They are one-off, incoherent rays whose

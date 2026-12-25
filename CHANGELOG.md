@@ -58,6 +58,9 @@
 - **The outline of glowing things has their shape.** Dropped items, display entities and falling blocks had none at all,
   nor had mobs that are invisible besides. A sword in the hand, armour and the like stood in a plain box, and flames
   were framed with the mob that burned.
+- **Cracks on chests, shulker boxes, skulls, banners, bells and the like while you break them.** They had none. And
+  the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
+- **No water inside boats.** The surface of a lake went on through the boat.
 - **Real lightning lights up the world.** When a bolt of a thunderstorm struck, the sky and the ground stayed dark. And
   Minecraft's "Hide Sky Flashes" now also switches off the flashes of the lightning that Caustica adds.
 - **No remains of the old place after a teleport.** DLSS Ray Reconstruction never heard that the picture had changed
