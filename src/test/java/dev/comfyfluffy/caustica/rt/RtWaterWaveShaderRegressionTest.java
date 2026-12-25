@@ -78,6 +78,41 @@ final class RtWaterWaveShaderRegressionTest {
     }
 
     /**
+     * A ray that skims the water finds normals on the far side of waves. Reflected about one, it went down through the
+     * surface and showed the floor of the lake: dark specks and streaks all along the horizon.
+     */
+    @Test
+    void mirroredRaysStayAboveTheWater() throws IOException {
+        String water = Files.readString(WATER);
+
+        assertTrue(water.contains("waves.normal = waterNormalToward(")
+                && water.contains("waves.previousNormal = waterNormalToward("));
+        assertTrue(Files.readString(PRIMARY).contains("float3 mirrorDir = waterMirror(rd, n, geometricNormal);"));
+        assertTrue(Files.readString(WORLD).contains("rd = waterMirror(rd, n, geometricNormal);"));
+
+        for (double down = 0.002; down < 1.0; down *= 1.3) {
+            for (double tilt = -0.6; tilt <= 0.6; tilt += 0.01) {
+                double rx = Math.cos(Math.asin(down));
+                double ry = -down;
+                double nx = Math.sin(tilt);
+                double ny = Math.cos(tilt);
+                double away = nx * rx + ny * ry + 0.01;
+                if (away > 0.0) {
+                    nx -= rx * away;
+                    ny -= ry * away;
+                    double length = Math.hypot(nx, ny);
+                    nx /= length;
+                    ny /= length;
+                }
+                double facing = nx * rx + ny * ry;
+                assertTrue(facing < 0.0, "seen from behind at " + down + ", " + tilt);
+                double mirrored = ry - 2.0 * facing * ny;
+                assertTrue(mirrored - 2.0 * Math.min(mirrored, 0.0) >= 0.0);
+            }
+        }
+    }
+
+    /**
      * The wave field is global but the water body is not. The displaced surface point follows the
      * viewing ray, so at a grazing angle it leaves the water quad the ray hit by several blocks; a
      * refracted ray starting there samples the shore instead of the underwater scene, which is what
@@ -98,8 +133,10 @@ final class RtWaterWaveShaderRegressionTest {
                 "the transmitted origin must sit on the rest-plane hit, which is on the water quad");
         assertTrue(origin.indexOf("goingOut > 0.0") < origin.indexOf("origin.xz = waves.planePos.xz;"),
                 "only the ray that enters the volume may be anchored; a reflection leaves the surface");
-        assertFalse(origin.contains("floor("),
+        assertFalse(origin.replace("floor(waves.planePos.y - bias)", "").contains("floor("),
                 "the transmitted origin must not be quantized by the block grid");
+        assertTrue(origin.contains("origin.y = max(origin.y, floor(waves.planePos.y - bias) + bias);"),
+                "in shallow running water a trough reaches below the ground, where everything is black");
         assertFalse(water.contains("waterConfineToWater(") || water.contains("waterSurfaceFootprint("),
                 "the per-block confinement is gone; it produced a visible grid on the water");
     }

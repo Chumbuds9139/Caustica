@@ -260,6 +260,20 @@ public WaterWaves flatWaterWaves(float3 planePos, float hitT, float3 nGeo) {
     return waves;
 }
 
+// The eye never sees the back of a wave, but the normal found for a ray that skims the water can show one. Reflecting
+// about it would send the ray down through the surface.
+float3 waterNormalToward(float3 n, float3 rd) {
+    float away = dot(n, rd) + 0.01;
+    return away > 0.0 ? normalize(n - rd * away) : n;
+}
+
+// Where water mirrors a ray. Off the near side of a wave it can still go down: in truth it then meets the next wave,
+// which throws it up again.
+public float3 waterMirror(float3 rd, float3 n, float3 nGeo) {
+    float3 mirrored = reflect(rd, n);
+    return mirrored - nGeo * (2.0 * min(dot(mirrored, nGeo), 0.0));
+}
+
 // Intersect the viewing ray with the displaced height field, starting from the rest-plane hit the
 // acceleration structure reported. Crests are hit earlier, troughs later; the analytic gradient of
 // the same field becomes the shading normal, so glints, refraction and the visible relief stay in
@@ -312,12 +326,14 @@ public WaterWaves evaluateWaterWaves(float3 ro, float3 rd, float hitT, float3 nG
     previousGrad += rainRippleGrad(domain, previousT, rain, footprint, rainRippleExposure);
 
     float orientation = nGeo.y >= 0.0 ? 1.0 : -1.0;
+    float2 slope = nGeo.xz * invNy; // flowing water runs downhill under its waves
     WaterWaves waves;
     waves.position = pos;
     waves.planePos = planePos;
     waves.hitT = t;
-    waves.normal = orientation * normalize(float3(-grad.x, 1.0, -grad.y));
-    waves.previousNormal = orientation * normalize(float3(-previousGrad.x, 1.0, -previousGrad.y));
+    waves.normal = waterNormalToward(orientation * normalize(float3(slope.x - grad.x, 1.0, slope.y - grad.y)), rd);
+    waves.previousNormal = waterNormalToward(orientation
+            * normalize(float3(slope.x - previousGrad.x, 1.0, slope.y - previousGrad.y)), rd);
     waves.geometricNormal = nGeo;
     waves.motionPrev = float3(0.0, height - previousHeight, 0.0);
     return waves;
@@ -354,6 +370,8 @@ public float3 waterWaveContinueOrigin(WaterWaves waves, float3 rd, float bias) {
         if (planeSide > -bias) origin -= waves.geometricNormal * (planeSide + bias);
         // The side of a waterfall has no waves, and its bias is all horizontal.
         if (abs(waves.geometricNormal.y) >= 0.5) origin.xz = waves.planePos.xz;
+        // Where water runs out it is shallower than the waves are high. Below the block it lies in there may be ground.
+        if (waves.geometricNormal.y >= 0.5) origin.y = max(origin.y, floor(waves.planePos.y - bias) + bias);
     }
     return origin;
 }

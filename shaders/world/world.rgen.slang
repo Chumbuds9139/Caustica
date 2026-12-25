@@ -528,7 +528,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
 
             bool chooseReflection = rndf(seed) < F || dot(transmittedDir, transmittedDir) <= 0.0;
             if (chooseReflection) {
-                rd = reflect(rd, n);
+                rd = waterMirror(rd, n, geometricNormal);
                 ro = isWater && waterWaves
                         ? waterWaveContinueOrigin(waterSurf, rd, SURF_BIAS)
                         : offsetSurfaceOrigin(hitPos, geometricNormal, rd, SURF_BIAS);
