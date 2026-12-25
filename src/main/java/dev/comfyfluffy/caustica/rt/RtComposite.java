@@ -1314,7 +1314,8 @@ public final class RtComposite {
             }
             refreshMaterialBindingsIfNeeded(ctx);
             Minecraft mc = Minecraft.getInstance();
-            sceneCut.frame(mc.level, camX, camY, camZ, mc.gameRenderer.mainCamera().attributeProbe()
+            sceneCut.frame(mc.level, camX, camY, camZ, mc.gameRenderer.mainCamera().forwardVector(),
+                    mc.gameRenderer.mainCamera().attributeProbe()
                     .getValue(EnvironmentAttributes.SUN_ANGLE, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false)));
             updateMotion();
             recordFrame(ctx, active, nativeColor);

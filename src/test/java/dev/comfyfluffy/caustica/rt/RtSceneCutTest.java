@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt;
 
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -15,13 +16,36 @@ class RtSceneCutTest {
     private final Object nether = new Object();
 
     private boolean frame(Object world, double x, double y, double z) {
-        cut.frame(world, x, y, z, 0.0);
+        cut.frame(world, x, y, z, new Vector3f(0.0f, 0.0f, 1.0f), 0.0);
         return cut.now();
     }
 
     private boolean sun(double degrees) {
-        cut.frame(overworld, 0.0, 64.0, 0.0, degrees);
+        cut.frame(overworld, 0.0, 64.0, 0.0, new Vector3f(0.0f, 0.0f, 1.0f), degrees);
         return cut.now();
+    }
+
+    private boolean turnedTo(double yawDegrees) {
+        double yaw = Math.toRadians(yawDegrees);
+        cut.frame(overworld, 0.0, 64.0, 0.0, new Vector3f((float) -Math.sin(yaw), 0.0f, (float) Math.cos(yaw)), 0.0);
+        return cut.now();
+    }
+
+    @Test
+    void theViewFromTheOtherSideIsACutAndLookingAroundIsNone() {
+        turnedTo(0.0);
+        assertFalse(turnedTo(90.0), "a hasty turn: part of the picture stays");
+        assertFalse(turnedTo(180.0));
+        assertTrue(turnedTo(0.0), "F5 from behind to the front");
+        assertFalse(turnedTo(0.0), "only the frame after the turn");
+    }
+
+    /** What was behind the last camera must not claim to have been in the same pixel. */
+    @Test
+    void whatWasBehindTheCameraComesInFromOutsideThePicture() throws IOException {
+        String guides = Files.readString(Path.of("shaders/world/guides.slang"));
+        assertTrue(guides.contains("motion = motionFromBehind(prevClip.xy, size);"));
+        assertTrue(guides.contains("prevValid ? (prevNdc - currentNdc) * 0.5 * size : motionFromBehind(prevNdc, size);"));
     }
 
     @Test

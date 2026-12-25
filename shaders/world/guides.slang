@@ -75,11 +75,21 @@ float3 payloadReflectance(float3 direction) {
             + metal * rrSpecularAlbedo(payload.f0, rough, dot(payload.normal, direction));
 }
 
-// angle can land behind the eye even though the reflector itself is comfortably in view.
+// The motion of what lay behind the previous camera, which a quick turn makes of a good part of the picture. It has no
+// place there, but it does have a side it came in from: `clip` is its undivided position. No motion at all would claim
+// that it was in the same pixel, and the denoisers then keep the light of whatever was: the ground ahead took on the
+// shadow of a cloud over the ground behind, up to a straight line.
+float2 motionFromBehind(float2 clip, float2 size) {
+    float side = length(clip);
+    // Long enough to leave the picture in any direction, from any pixel.
+    return (side > 1.0e-6 ? clip / side : float2(1.0, 0.0)) * 2.0 * max(size.x, size.y);
+}
+
+// angle can land behind the eye even though the reflector itself is comfortably in view. The undivided position then.
 public float2 projectPrevNdc(float3 worldPos, out bool valid) {
     float4 clip = mul(worldPush.prevViewProj, float4(worldPos - worldPush.camOffset + worldPush.camDelta, 1.0));
     valid = clip.w > 0.0;
-    return valid ? clip.xy / clip.w : float2(0.0, 0.0);
+    return valid ? clip.xy / clip.w : clip.xy;
 }
 
 // Previous-frame screen position of a planar reflection. The reflected image of a world point P seen
@@ -167,7 +177,7 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
     float2 prevNdc = previousReflectionNdc(
             surfacePos, previousN, surface.motionPrev,
             reflectedHit, reflectedMotionPrev, prevValid);
-    return prevValid ? (prevNdc - currentNdc) * 0.5 * size : float2(0.0, 0.0);
+    return prevValid ? (prevNdc - currentNdc) * 0.5 * size : motionFromBehind(prevNdc, size);
 }
 
 public void setTransmissionGuide(float3 hitCamRel, float3 motionPrev, float3 normal,
@@ -451,14 +461,15 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // Guard both perspective divides the way the depth above does. A guide point can land behind either
     // camera — most easily a transmitted destination seen at a grazing angle, or one that leaves the
     // frustum as the camera turns — and w at or below zero turns the divide into an arbitrarily large
-    // vector that DLSS-RR reprojects with. No valid previous position exists in that case, so report no
-    // motion and let RR fall back instead of handing it garbage.
+    // vector that DLSS-RR reprojects with.
     float2 motion;
-    if (prevClip.w > 0.0 && (!gv_motionUseRefracted || curClipMotion.w > 0.0)) {
+    if (gv_motionUseRefracted && curClipMotion.w <= 0.0) {
+        motion = float2(0.0, 0.0);
+    } else if (prevClip.w > 0.0) {
         if (gv_motionUseRefracted) curNdc = curClipMotion.xy / curClipMotion.w;
         motion = (prevClip.xy / prevClip.w - curNdc) * 0.5 * size;
     } else {
-        motion = float2(0.0, 0.0);
+        motion = motionFromBehind(prevClip.xy, size);
     }
 
     // Guide buffers: first-hit or coherently replaced attributes consumed by the denoiser/DLSS-RR.
