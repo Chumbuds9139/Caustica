@@ -144,7 +144,7 @@ void tracePrimary(PathSegment seg) {
         } else {
             mediumPop(throughMedium);
         }
-        float3 mirrorDir = reflect(rd, n);
+        float3 mirrorDir = waterMirror(rd, n, geometricNormal);
         float3 mirrorStart = waterWaveContinueOrigin(waterSurf, mirrorDir, SURF_BIAS);
 
         // Split once and write both post-interface continuations. Pass B begins with the one that makes up more of the
