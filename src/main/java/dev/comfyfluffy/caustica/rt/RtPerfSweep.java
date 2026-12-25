@@ -230,8 +230,11 @@ public final class RtPerfSweep {
         }
         // The way they were before the first pass handed over the ways through them, and before the light cache answered
         // for what can hardly be seen in them.
-        tests.add(new Variant("probe: glass and water worked out as before", () -> RtComposite.perfProbes =
-                RtComposite.FEATURE_PROBE_PANES_TWICE | RtComposite.FEATURE_PROBE_NOTHING_FAINT));
+        tests.add(new Variant("probe: glass and water worked out as before",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_TWICE));
+        // Same picture. The shadow rays toward the lamps of bounced light that hardly adds to a pixel are drawn by lot.
+        tests.add(new Variant("every lamp of bounced light with a shadow ray, as before",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_EVERY_LAMP));
         // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
         tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));

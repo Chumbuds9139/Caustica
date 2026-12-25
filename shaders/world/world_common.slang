@@ -437,14 +437,15 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 // F8 performance-test probes (RtPerfSweep sets each for one row, they are never settings).
 //   KEEP_SKY_MAPS: the sky cache and the sun map stay as the last frame left them, so the test shows what filling
 //                  them costs.
-//   NOTHING_FAINT: the fainter part of a glass or water pixel is worked out like the other (see FAINT_SHARE in
-//                  world.rgen), so the test shows what the light cache saves there.
+//   EVERY_LAMP:    every lamp picked for a surface that only scattered light has reached gets its shadow ray, however
+//                  little it adds (see FAINT_LAMP_SHARE in world.rgen), so the test shows what leaving most of them out saves.
 //   PANES_TWICE:   pass B follows the ways through glass and off it from the first face on, though pass A has done so for
-//                  the guides (see lookBeyond in guides.slang), so the test shows what handing them over saves.
+//                  the guides (see lookBeyond in guides.slang), and the fainter part of a glass or water pixel is worked
+//                  out like the other (see FAINT_SHARE in world.rgen), so the test shows what the two save.
 //   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
 //                  each of them costs.
 public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
-public static const uint FEATURE_PROBE_NOTHING_FAINT = 536870912u;
+public static const uint FEATURE_PROBE_EVERY_LAMP = 536870912u;
 public static const uint FEATURE_PROBE_PANES_TWICE = 1073741824u;
 public static const uint FEATURE_PROBE_SOLID_SHADOWS = 2147483648u;
 
