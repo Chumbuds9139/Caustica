@@ -923,8 +923,9 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     float ndh = max(0.0, dot(n, h));
                     float ndv = max(1.0e-4, dot(n, v));
                     float vdh = max(0.0, dot(v, h));
-                    float D = ggxD(ndh, rough);
-                    float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
+                    float glossy = exactSpecular ? 0.0 : sunGlossAlpha(worldPush, rough);
+                    float D = ggxD(ndh, glossy);
+                    float G = ggxG1(ndv, glossy) * ggxG1(ndl, glossy); // separable Smith masking
                     float3 F = fresnelSchlick(vdh, F0);
                     float3 brdfSpec = (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
                     light.add(throughput * brdfDiff * arriving, throughput * brdfSpec * arriving, path.lobe);

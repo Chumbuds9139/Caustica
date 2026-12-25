@@ -85,6 +85,14 @@ public float fogRain(WorldPush push) {
     return worldFeature(push, FEATURE_WEATHER_LIGHTING) ? saturate(push.weather.x) : 0.0;
 }
 
+// Rain closes the sky: its disc is gone (world.rmiss), and the light it still sends comes from the brighter part of
+// the clouds. A wet floor showed the sun as a white spot all the same. Its highlight widens to that part of the sky.
+static const float OVERCAST_SUN_ALPHA = 0.5;
+
+public float sunGlossAlpha(WorldPush push, float alpha) {
+    return lerp(alpha, max(alpha, OVERCAST_SUN_ALPHA), fogRain(push));
+}
+
 // Biome/weather tint: xyz is vanilla's own FOG_COLOR camera attribute, resolved by the game at
 // the camera — biome blend, weather, dimension, all composed by the attribute system this
 // renderer already trusts for the sun angle and the cloud colour. w is the player's blend
