@@ -138,6 +138,12 @@ bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pi
 // comes from the light cache, whose cubes are too coarse to be looked at but not to be looked at like that.
 static const float FAINT_SHARE = 0.08;
 
+// A lamp that shines on a surface only scattered light has reached is, to the eye, a small part of what bounces into a
+// spot that sun and lamps light themselves. Where it would add less than this share to what the pixel has already, its
+// shadow ray is drawn by lot: the fainter the light, the fewer rays, and each one fired counts for those that were not.
+// On average the light stays the same, and no single ray brings more than this share.
+static const float FAINT_LAMP_SHARE = 0.25;
+
 // The path tracer: resumes one queued continuation and adds what it gathers to the pixel's sums.
 //
 // Light is summed per lobe for NRD (REBLUR_DIFFUSE_SPECULAR), together with the first-bounce hit distance of
@@ -822,7 +828,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         bool inEntry = !(path.showCelestial && worldPush.nightVision.w > 0.0)
                 && (!shines || (lampSamplingOn() && payloadEmitterInList()));
         bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc && inEntry
-                && !worldFeature(worldPush, FEATURE_PROBE_NOTHING_FAINT);
+                && !worldFeature(worldPush, FEATURE_PROBE_PANES_TWICE);
         if (sharcEnabled() && sharcReady(worldPush)
                 && (blurred || fainterPart)
                 && !exactSpecular
@@ -999,6 +1005,13 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     light.add(fogEmitterScatter(worldPush, ro, rd, payload.hitT,
                             r.pos, r.lnrm, r.le, r.area, fogSegThroughput * estimatorScale,
                             luminance(gathered), seed), path.lobe);
+                }
+                // Not for a path that updates the cache, which learns the light of this surface as such.
+                if (path.scatteredRough && !shadeWithRestir && !path.updatesSharc
+                        && !worldFeature(worldPush, FEATURE_PROBE_EVERY_LAMP)) {
+                    float chance = saturate(luminance(throughput * shot.light)
+                            / max(FAINT_LAMP_SHARE * luminance(light.diffuse + light.specular), 1.0e-20));
+                    shot.light = rndf(seed) < chance ? shot.light / chance : float3(0.0, 0.0, 0.0);
                 }
                 float3 lamp = traceLamp(shot, hitPos, n) * estimatorScale;
                 float3 lampSpecular = lamp * shot.specularShare();

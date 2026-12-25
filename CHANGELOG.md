@@ -115,6 +115,11 @@
 - **Glowing textures of Entity Texture Features** (`_e` files of resource packs) were missing on mobs. They glow now, and
   light what is around them.
 
+### Changes
+
+- **Fewer shadow rays toward lamps.** Those of bounced light that hardly adds to a pixel are drawn by lot now, and each one
+  fired counts for those that were not: the same picture with less work, most of all in rooms with many lamps.
+
 ## 0.5.0 — 2026-12-24
 
 ### New
