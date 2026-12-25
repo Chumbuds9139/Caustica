@@ -135,6 +135,10 @@
 
 - **Fewer shadow rays toward lamps.** Those of bounced light that hardly adds to a pixel are drawn by lot now, and each one
   fired counts for those that were not: the same picture with less work, most of all in rooms with many lamps.
+- **Caustica's own frame generation makes much better pictures.** It is what GeForce RTX 20 and 30 cards use, which have no
+  DLSS Frame Generation. The sky moves with the turn of the head in generated pictures too (it stood still in them and
+  shook), nothing is stretched at the edges of the picture any more, thin things such as fences keep their shape, and the
+  pictures are sharper.
 
 ## 0.5.0 — 2026-12-24
 
