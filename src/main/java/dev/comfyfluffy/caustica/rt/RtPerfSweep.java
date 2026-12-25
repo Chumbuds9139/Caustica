@@ -224,10 +224,7 @@ public final class RtPerfSweep {
         // lanterns. Following all rays inside the main shaders is 2 to 8 ms slower than calling a shader for each. The pack's
         // PBR maps cost bounced light nothing. The sun map saves bounced light 0.8 ms, now that shadow rays are cheap.
         // Among large panes of glass in the Nether the lamps' shadow rays cost 5.5 ms.
-        if (sharc && sharcStart > 1) {
-            // An option, and less light is worked out ray by ray with it.
-            tests.add(new Variant("light cache from the first bounce on", () -> CausticaConfig.Rt.Sharc.START_BOUNCE.set(1)));
-        }
+        // Answered on 2026-12-26: the light cache from the first bounce on instead of the second makes no difference.
         // The way they were before the first pass handed over the ways through them, and before the light cache answered
         // for what can hardly be seen in them.
         tests.add(new Variant("probe: glass and water worked out as before",
@@ -238,6 +235,10 @@ public final class RtPerfSweep {
         // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
         tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));
+        tests.add(new Variant("probe: shadow rays pass glass without asking for its colour",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_GLASS_UNASKED));
+        tests.add(new Variant("shadow rays look for solid blocks first",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SHADOWS_IN_TWO));
         // Rooms full of signs, frames and heads.
         tests.add(new Variant("probe: terrain only (no mobs, items, signs)",
                 () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_ENTITY | 1 << RtAccel.KIND_PARTICLES));

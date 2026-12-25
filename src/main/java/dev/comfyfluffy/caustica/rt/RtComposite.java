@@ -331,7 +331,9 @@ public final class RtComposite {
     private static final int FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216;
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets them through perfProbes, never a setting.
+    static final int FEATURE_PROBE_GLASS_UNASKED = 33554432;
     static final int FEATURE_PROBE_KEEP_SKY_MAPS = 67108864;
+    static final int FEATURE_PROBE_SHADOWS_IN_TWO = 134217728;
     static final int FEATURE_PROBE_EVERY_LAMP = 536870912;
     static final int FEATURE_PROBE_PANES_TWICE = 1073741824;
     static final int FEATURE_PROBE_SOLID_SHADOWS = 0x80000000;
