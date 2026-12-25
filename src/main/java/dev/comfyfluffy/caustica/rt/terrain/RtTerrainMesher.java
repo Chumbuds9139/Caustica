@@ -1106,17 +1106,6 @@ final class RtTerrainMesher {
             addTriUv(g, qu[0], qv[0], qu[1], qv[1], qu[2], qv[2]);
             addTriUv(g, qu[0], qv[0], qu[2], qv[2], qu[3], qv[3]);
 
-            float ex1 = qx[1] - qx[0], ey1 = qy[1] - qy[0], ez1 = qz[1] - qz[0];
-            float ex2 = qx[2] - qx[0], ey2 = qy[2] - qy[0], ez2 = qz[2] - qz[0];
-            float nx = ey1 * ez2 - ez1 * ey2;
-            float ny = ez1 * ex2 - ex1 * ez2;
-            float nz = ex1 * ey2 - ey1 * ex2;
-            float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-            if (len > 1.0e-6f) {
-                nx /= len;
-                ny /= len;
-                nz /= len;
-            }
             int materialId = water ? materials.waterId() : materials.lavaId();
             // Biome water tint: vanilla's FluidRenderer bakes BiomeColors.getAverageWaterColor into the
             // per-vertex colour, so the average of the quad's four colours is this water body's tint. The
@@ -1136,9 +1125,7 @@ final class RtTerrainMesher {
             }
             FloatArrayList prim = g.prim;
             for (int t = 0; t < 2; t++) { // one {normal+emission, tint, mat} record per triangle
-                prim.add(nx);
-                prim.add(ny);
-                prim.add(nz);
+                addNormal(prim, t + 1, t + 2);
                 prim.add(emission);
                 prim.add(tr);
                 prim.add(tg);
@@ -1152,6 +1139,24 @@ final class RtTerrainMesher {
                 prim.add(0f);
                 g.ommSprites.add(null);
             }
+        }
+
+        /**
+         * The normal of the triangle between the corners 0, {@code i} and {@code j}. Where water runs downhill the
+         * four corners are not in one plane. With one normal for both triangles, light that met the other one could
+         * be taken for coming from the wrong side, and never got through: a black patch at the foot of a waterfall.
+         */
+        private void addNormal(FloatArrayList prim, int i, int j) {
+            float ex1 = qx[i] - qx[0], ey1 = qy[i] - qy[0], ez1 = qz[i] - qz[0];
+            float ex2 = qx[j] - qx[0], ey2 = qy[j] - qy[0], ez2 = qz[j] - qz[0];
+            float nx = ey1 * ez2 - ez1 * ey2;
+            float ny = ez1 * ex2 - ex1 * ez2;
+            float nz = ex1 * ey2 - ey1 * ex2;
+            float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            float scale = len > 1.0e-6f ? 1f / len : 1f;
+            prim.add(nx * scale);
+            prim.add(ny * scale);
+            prim.add(nz * scale);
         }
 
         // Unused VertexConsumer surface — FluidRenderer only calls the bulk addVertex above.

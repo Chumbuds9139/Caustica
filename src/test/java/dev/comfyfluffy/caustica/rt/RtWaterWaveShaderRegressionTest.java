@@ -67,6 +67,15 @@ final class RtWaterWaveShaderRegressionTest {
                 "primary water motion must come from the height-field time derivative");
     }
 
+    /** Water that runs downhill is no flat quad; see addNormal there. */
+    @Test
+    void bothHalvesOfAWaterFaceHaveTheirOwnNormal() throws IOException {
+        String mesher = Files.readString(REPO_ROOT.resolve(
+                "src/main/java/dev/comfyfluffy/caustica/rt/terrain/RtTerrainMesher.java"));
+
+        assertTrue(mesher.contains("addNormal(prim, t + 1, t + 2);"));
+    }
+
     @Test
     void continuationOriginsStayOffTheRestPlaneMesh() throws IOException {
         String origin = slice(Files.readString(WATER), "public float3 waterWaveContinueOrigin(", "\n}\n");

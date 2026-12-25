@@ -95,6 +95,7 @@
 - **Dark specks and streaks on lakes and seas**: seen from close to the water, waves mirrored the floor of the lake
   instead of the sky, all along the horizon. Shallow running water no longer has black patches, and running water mirrors
   as it slopes. Under water, the white and black dashes far off below the surface are gone.
+- **Black patches at the foot of waterfalls**, where water runs down a slope, are gone.
 - **Things vanilla keeps out of sight** are no longer drawn: the firework rocket that pushes a gliding player, a snowball or
   pearl right in front of the thrower's eyes, a falling block that has landed, displays beyond the range set for them.
 - **Freecam**: the player is seen from the free camera, and the camera itself has no body in mirrors and shadows.
