@@ -34,6 +34,6 @@ public abstract class GuiRendererMixin {
 	@Inject(method = "draw",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GameRenderer;processBlurEffect()V"))
 	private void caustica$blurTheHudToo(CallbackInfo ci) {
-		RtUiOverlay.mergeBeforeBlur();
+		RtUiOverlay.mergeIntoPicture();
 	}
 }
