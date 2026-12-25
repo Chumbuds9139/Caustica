@@ -60,6 +60,8 @@
   were framed with the mob that burned.
 - **Cracks on chests, shulker boxes, skulls, banners, bells and the like while you break them.** They had none. And
   the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
+- **Second Nethers and Ends, and other dimensions without a sky,** as servers and data packs have them, look like what
+  they are. Under any name but the original's they had the Overworld's sun, sky and clouds.
 - **A slip in `config/caustica.toml`** no longer keeps the game from starting (a value of the wrong type) or resets every
   setting (a missing bracket): what cannot be read gets its default, and a copy of a broken file is kept as
   `caustica.toml.broken`.
