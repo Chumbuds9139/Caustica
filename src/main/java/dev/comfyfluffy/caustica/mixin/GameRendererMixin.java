@@ -55,6 +55,9 @@ public abstract class GameRendererMixin {
 	private static final String CREATE_COLOR_DEPTH_PASS =
 			"Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/renderpearl/api/textures/GpuTextureView;[Lcom/mojang/renderpearl/api/textures/GpuTextureView;)Lcom/mojang/renderpearl/api/commands/RenderPass;";
 
+	private static final String CAUSTICA$DEBUG_CROSSHAIR =
+			"Lnet/minecraft/client/renderer/DebugCrosshairRenderer;render(Lnet/minecraft/client/renderer/state/level/CameraRenderState;ILcom/mojang/renderpearl/api/textures/GpuTextureView;Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V";
+
 	@Shadow
 	@Final
 	private RenderTarget mainRenderTarget;
@@ -158,6 +161,17 @@ public abstract class GameRendererMixin {
 		GpuTextureView[] redirected = additionalViews.clone();
 		redirected[0] = RtUiOverlay.redirectDepth(additionalViews[0]);
 		return redirected;
+	}
+
+	// The crosshair of the debug screen (F3), behind the hand as in vanilla. Of the main target HDR shows nothing.
+	@ModifyArg(method = "render3dHud", at = @At(value = "INVOKE", target = CAUSTICA$DEBUG_CROSSHAIR), index = 2)
+	private GpuTextureView caustica$redirectDebugCrosshairColorToOverlay(GpuTextureView colorTextureView) {
+		return RtUiOverlay.redirectColor(colorTextureView);
+	}
+
+	@ModifyArg(method = "render3dHud", at = @At(value = "INVOKE", target = CAUSTICA$DEBUG_CROSSHAIR), index = 3)
+	private GpuTextureView caustica$redirectDebugCrosshairDepthToOverlay(GpuTextureView depthTextureView) {
+		return RtUiOverlay.redirectDepth(depthTextureView);
 	}
 
 	/** Vanilla draws name tags, outlines and the hand into the picture that a creeper's green view, for example, filters. */
