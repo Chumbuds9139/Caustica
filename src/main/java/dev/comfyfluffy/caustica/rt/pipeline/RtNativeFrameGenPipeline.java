@@ -24,13 +24,13 @@ import static dev.comfyfluffy.caustica.rt.RtContext.check;
 /**
  * Caustica native frame generation: motion-vector interpolation between the previous and current
  * presented frames. Unlike the vendor engines, this one is built for THIS renderer's inputs — the
- * path tracer produces an exact, jitter-free motion vector per pixel (entities included), so the
- * interpolator back-warps both real frames to the generated frame's time and blends them, with a
- * forward/backward consistency check falling back toward the newer frame at occlusion boundaries.
+ * path tracer produces an exact, jitter-free motion vector per pixel (entities and sky included), so
+ * the interpolator looks for the surface that is at each place at the generated frame's time and takes
+ * its colour from both real frames, or from the one that shows it.
  *
  * <p>Bindings: 0 generated output (write-only), 1 current real frame, 2 previous real frame,
- * 3 render-res motion guide. Two pipeline variants share the layout: rgba8 for the SDR frames,
- * rgba16f for the HDR ones (same GLSL, compiled twice).
+ * 3 render-res motion guide, 4 its depth, 5 the previous frame's depth. Two pipeline variants share the
+ * layout: rgba8 for the SDR frames, rgba16f for the HDR ones (same GLSL, compiled twice).
  */
 public final class RtNativeFrameGenPipeline {
     private static final String SHADER_DIR = "/caustica/rt/";
@@ -57,6 +57,7 @@ public final class RtNativeFrameGenPipeline {
         VkDevice vk = ctx.vk();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             RtDescriptorRing sets = RtDescriptorRing.create(ctx, "native fg", RtNativeFrameGen.MAX_GENERATED_FRAMES,
+                    VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
             LongBuffer p = stack.mallocLong(1);
@@ -94,14 +95,15 @@ public final class RtNativeFrameGenPipeline {
     /**
      * Interpolate one generated frame in place: writes the frame at temporal position {@code t}
      * (0 = prev, 1 = cur) between {@code prevView} and {@code curView} into {@code outView}, using
-     * the render-res motion guide.
+     * the render-res motion guide and both frames' depth.
      */
     public void dispatch(VkCommandBuffer cmd, long outView, long curView, long prevView, long motionView,
+                         long depthView, long prevDepthView,
                          int displayWidth, int displayHeight, int renderWidth, int renderHeight,
                          float t, boolean hdr) {
         try (MemoryStack stack = MemoryStack.stackPush();
              RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "native fg interp")) {
-            long set = sets.next(ctx, 0L, outView, curView, prevView, motionView);
+            long set = sets.next(ctx, 0L, outView, curView, prevView, motionView, depthView, prevDepthView);
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, hdr ? pipelineHdr : pipelineSdr);
             VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0,
                     stack.longs(set), null);

@@ -949,6 +949,8 @@ public final class RtComposite {
     // must be dropped before blending. -1 = never ran.
     private long fgNativeLastUseFrame = -1;
     private RtImage fgPrevFrame;
+    // The depth guide that belongs to fgPrevFrame: what the previous frame shows is not what was hidden in it.
+    private RtImage fgPrevDepth;
     private int fgPrevFrameW = -1;
     private int fgPrevFrameH = -1;
     private int fgPrevFrameFormat = Integer.MIN_VALUE;
@@ -3550,6 +3552,10 @@ public final class RtComposite {
             fgPrevFrame.destroy();
             fgPrevFrame = null;
         }
+        if (fgPrevDepth != null) {
+            fgPrevDepth.destroy();
+            fgPrevDepth = null;
+        }
         fgPrevFrameW = -1;
         fgPrevFrameH = -1;
         fgPrevFrameFormat = Integer.MIN_VALUE;
@@ -4247,9 +4253,9 @@ public final class RtComposite {
      * previous presented frame ({@link #fgPrevFrame}) and this frame's final image. At {@code index == 1}
      * it records ALL {@code count} generated frames at times t = (k+1)/(count+1) between prev (t=0)
      * and current (t=1); later indices just hand back the already-generated image. The renderer's
-     * jitter-free motion vectors are exact per pixel (entities included), so no optical flow is
-     * needed — the shader back-warps both real frames and blends them, with a forward/backward
-     * consistency check falling back toward the current frame at occlusion boundaries.
+     * jitter-free motion vectors are exact per pixel (entities and sky included), so no optical flow is
+     * needed: the shader finds the surface that is at each place at time t and takes its colour from both
+     * real frames, or from the one that shows it.
      *
      * <p>The seeding tick (no previous frame captured yet — first frame, resize, teleport) returns
      * {@code null} for every index, which makes the presenter duplicate the real frame for just
@@ -4291,6 +4297,12 @@ public final class RtComposite {
                 curImage = backbufferImage;
             }
             ensureFgPrevFrame(ctx, swapW, swapH, fmt);
+            if (fgPrevDepth == null || fgPrevDepth.width != gDepth.width || fgPrevDepth.height != gDepth.height) {
+                destroyIdle(ctx, fgPrevDepth);
+                fgPrevDepth = ctx.createStorageImage(gDepth.width, gDepth.height, VK10.VK_FORMAT_R32_SFLOAT,
+                        "native FG prev depth " + gDepth.width + "x" + gDepth.height);
+                fgPrevFrameValid = false;
+            }
             // Staleness guard: if FG hasn't interpolated for a couple of composite frames (menu /
             // loading gap / FG just toggled on), the stored previous frame no longer neighbours the
             // current one — drop it instead of blending across the gap.
@@ -4311,18 +4323,9 @@ public final class RtComposite {
                     VulkanCommandEncoder.memoryBarrier(cmd, stack);
                     for (int k = 0; k < count; k++) {
                         float t = (k + 1.0f) / (count + 1.0f);
+                        // The sky needs no mask as with FSR: the motion guide has it too.
                         nativeFgPipeline.dispatch(cmd, fgInterp[k].view, curView, fgPrevFrame.view, gMotion.view,
-                                swapW, swapH, renderW, renderH, t, hdrBackbuffer);
-                    }
-                    // Sky mask on the generated frames (same protection as the FSR path): sky pixels
-                    // copy the real frame's sky instead of trusting the blend at the horizon/sun edge.
-                    ensureFgSkyMask(ctx);
-                    if (fgSkyMaskPipeline != null) {
-                        VulkanCommandEncoder.memoryBarrier(cmd, stack);
-                        for (int k = 0; k < count; k++) {
-                            fgSkyMaskPipeline.dispatch(cmd, fgInterp[k].view, curView, gDepth.view,
-                                    swapW, swapH, renderW, renderH, hdrBackbuffer);
-                        }
+                                gDepth.view, fgPrevDepth.view, swapW, swapH, renderW, renderH, t, hdrBackbuffer);
                     }
                     // UI re-composite (hudless path only): stamp this tick's overlay — hand, GUI,
                     // screen effects, mod overlays — onto every generated frame, identical across the
@@ -4357,12 +4360,14 @@ public final class RtComposite {
                             }
                         }
                     }
-                    // Interp reads of fgPrevFrame are done; the advance below may overwrite it.
+                    // Interp reads of the previous frame are done; the advance below may overwrite it.
                     VulkanCommandEncoder.memoryBarrier(cmd, stack);
                 }
                 // Advance the history for the next tick: this frame becomes the previous frame.
                 VK10.vkCmdCopyImage(cmd, curImage, VK10.VK_IMAGE_LAYOUT_GENERAL,
                         fgPrevFrame.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, swapW, swapH));
+                VK10.vkCmdCopyImage(cmd, gDepth.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                        fgPrevDepth.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, renderW, renderH));
                 VulkanCommandEncoder.memoryBarrier(cmd, stack); // prev write visible to the next tick's read
             }
             if (VK10.vkEndCommandBuffer(cmd) != VK10.VK_SUCCESS) {
