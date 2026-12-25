@@ -42,6 +42,10 @@
 - **The outline of glowing things has their shape.** Dropped items, display entities and falling blocks had none at all,
   nor had mobs that are invisible besides. A sword in the hand, armour and the like stood in a plain box, and flames
   were framed with the mob that burned.
+- **Depth of field works like a lens.** It took the depth buffer's values for distances: everything beyond a few
+  blocks was blurred, near things were not, and a larger f-number blurred more. Now the aperture, focal length and
+  focal distance do what they say, the blur is round and does not bleed over what is in focus, and automatic focus
+  glides from one distance to the next.
 - **The outline of a glowing mob no longer stays on the screen** after ray tracing is switched on while one is in
   view.
 - **The accessibility option for a high-contrast block outline works** while ray tracing.

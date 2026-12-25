@@ -1,9 +1,11 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
+import org.joml.Matrix4fc;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -17,7 +19,6 @@ import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCopy;
-import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
@@ -32,13 +33,12 @@ import java.nio.LongBuffer;
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 
 /**
- * Depth of Field post-process compute pipeline.
+ * Depth of field ({@code dof.comp}).
  *
  * <p>Runs at display resolution between the bloom pass and the display tonemap pass. Reads the
- * bloomed HDR scene image ({@code rrOutput}) and the linear depth guide ({@code gDepth}), computes a
- * per-pixel Circle of Confusion from the configured focal distance / aperture / focal length, blurs
- * out-of-focus regions, and writes the result back into the scene image so the display mapper sees
- * the DoF'd picture.
+ * bloomed HDR scene image ({@code rrOutput}) and the depth guide ({@code gDepth}), blurs what a lens
+ * with the configured focal length and aperture would not have in focus, and writes the result back
+ * into the scene image, so SDR and HDR both show it.
  *
  * <p>Because the blur reads neighbouring pixels from the same image it is writing, the pass uses a
  * separate scratch image ({@code dofTemp}): scene -> dofTemp, then a full-image copy back into scene.
@@ -47,8 +47,13 @@ import static dev.comfyfluffy.caustica.rt.RtContext.check;
  */
 public final class RtDofPipeline {
     private static final String SHADER_DIR = "/caustica/rt/";
-    /** Push constants: 5 ints + 5 floats = 40 bytes. */
-    private static final int PUSH_BYTES = 10 * Integer.BYTES;
+    private static final int PUSH_BYTES = 12 * Integer.BYTES;
+    /** Height of a full-frame sensor in metres, which is what focal lengths are usually given for. */
+    private static final float SENSOR_HEIGHT = 0.024f;
+    /** Automatic focus is two thirds of the way there after this long. */
+    private static final double FOCUS_SECONDS = 0.12;
+    /** After a break this long there is no focus to come from. */
+    private static final double FOCUS_FORGOTTEN_SECONDS = 0.5;
 
     private final RtContext ctx;
     private final long descriptorSetLayout;
@@ -59,9 +64,13 @@ public final class RtDofPipeline {
     // Scratch image the blur writes into before copying back over the scene image (read+write same
     // image would race on the neighbouring taps).
     private RtImage dofTemp;
+    /** One texel: the distance in focus, kept from frame to frame. */
+    private RtImage focus;
+    private long focusedNanos;
     private long boundSceneView;
     private long boundDepthView;
     private long boundTempView;
+    private long boundFocusView;
     private int allocatedWidth = -1;
     private int allocatedHeight = -1;
     private boolean destroyed;
@@ -80,15 +89,15 @@ public final class RtDofPipeline {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer p = stack.mallocLong(1);
 
-            // Layout: binding 0 = scene image (sampled), binding 1 = depth image (sampled),
-            // binding 2 = temp image (storage write).
+            // Scene, depth, scratch image, focus.
             long dsl = createSetLayout(ctx, stack, "dof",
+                    VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
 
             int totalSets = 1;
-            int totalStorage = 3;
+            int totalStorage = 4;
 
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(1, stack);
             poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(totalStorage);
@@ -150,6 +159,10 @@ public final class RtDofPipeline {
         }
         dofTemp = ctx.createStorageImage(displayWidth, displayHeight, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                 "dof temp " + displayWidth + "x" + displayHeight);
+        if (focus == null) {
+            focus = ctx.createStorageImage(1, 1, VK10.VK_FORMAT_R32_SFLOAT, "dof focus");
+            focusedNanos = 0L;
+        }
         allocatedWidth = displayWidth;
         allocatedHeight = displayHeight;
         invalidateBindings();
@@ -164,18 +177,19 @@ public final class RtDofPipeline {
         boundSceneView = 0L;
         boundDepthView = 0L;
         boundTempView = 0L;
+        boundFocusView = 0L;
     }
 
     /**
-     * Record the DoF pass: read {@code sceneImage} (the bloomed HDR scene), depth from {@code
-     * depthImageView}, write the DoF'd result into {@code dofTemp}, then copy it back over {@code
-     * sceneImage} so downstream passes (display mapping, HDR present) see the DoF'd picture without
-     * any descriptor-set churn.
+     * Record the pass: blur {@code sceneImage} (the bloomed HDR scene) into {@code dofTemp}, then copy it back,
+     * so downstream passes (display mapping, HDR present) see it without any descriptor-set churn.
      *
      * @param sceneImage the Vulkan image handle of the scene target (copy destination)
+     * @param projection the one {@code depthImageView} was written with: reversed depth, no jitter
      */
     public void dispatch(VkCommandBuffer cmd, MemoryStack stack, int displayWidth, int displayHeight,
-            int renderWidth, int renderHeight, long sceneImageView, long sceneImage, long depthImageView) {
+            int renderWidth, int renderHeight, long sceneImageView, long sceneImage, long depthImageView,
+            Matrix4fc projection) {
         if (destroyed || sceneImageView == 0L || sceneImage == 0L || depthImageView == 0L) {
             return;
         }
@@ -187,58 +201,62 @@ public final class RtDofPipeline {
         }
 
         boolean autoFocus = "auto".equals(CausticaConfig.Rt.Dof.FOCUS_MODE.get());
-        float focalDistance = CausticaConfig.Rt.Dof.FOCAL_DISTANCE.value();
-        float aperture = CausticaConfig.Rt.Dof.APERTURE.value();
-        float focalLength = CausticaConfig.Rt.Dof.FOCAL_LENGTH.value();
-        float maxBlur = CausticaConfig.Rt.Dof.MAX_BLUR.value();
+        float focalLength = CausticaConfig.Rt.Dof.FOCAL_LENGTH.value() * 0.001f;
+        long now = System.nanoTime();
+        float focusStep = autoFocus ? focusStep(focusedNanos == 0L ? Double.MAX_VALUE : (now - focusedNanos) * 1.0e-9) : 1.0f;
+        focusedNanos = now;
 
         try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "rt dof")) {
-            // Scene -> temp (blur).
-            bindDescriptorSet(stack, sceneImageView, depthImageView, dofTemp.view);
+            bindDescriptorSet(stack, sceneImageView, depthImageView, dofTemp.view, focus.view);
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0,
                     stack.longs(descriptorSet), null);
 
             ByteBuffer push = stack.malloc(PUSH_BYTES);
-            push.putInt(0, displayWidth);
-            push.putInt(4, displayHeight);
-            push.putInt(8, renderWidth);
-            push.putInt(12, renderHeight);
-            push.putFloat(16, focalDistance);
-            push.putFloat(20, aperture);
+            push.putInt(0, displayWidth).putInt(4, displayHeight).putInt(8, renderWidth).putInt(12, renderHeight);
+            push.putFloat(16, autoFocus ? 0.0f : CausticaConfig.Rt.Dof.FOCAL_DISTANCE.value());
+            push.putFloat(20, focusStep);
             push.putFloat(24, focalLength);
-            push.putFloat(28, maxBlur);
-            push.putInt(32, autoFocus ? 1 : 0);
-            push.putFloat(36, 0.0f);
+            push.putFloat(28, lens(focalLength, CausticaConfig.Rt.Dof.APERTURE.value(), displayHeight));
+            push.putFloat(32, CausticaConfig.Rt.Dof.MAX_BLUR.value());
+            push.putFloat(36, projection.m32()).putFloat(40, projection.m22());
+            push.putInt(44, 0);
+            VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+            VK10.vkCmdDispatch(cmd, 1, 1, 1);
+            VulkanCommandEncoder.memoryBarrier(cmd, stack);
+
+            push.putInt(44, 1);
             VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VK10.vkCmdDispatch(cmd, (displayWidth + 15) / 16, (displayHeight + 15) / 16, 1);
+            // Not a barrier between shaders only: a copy is next.
+            VulkanCommandEncoder.memoryBarrier(cmd, stack);
 
-            // Make the blur writes visible to the copy that returns the result to the scene image.
-            barrierComputeReadWrite(cmd, stack);
-
-            // Copy dofTemp back over the scene image (same size, same format).
             VK10.vkCmdCopyImage(cmd, dofTemp.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                     sceneImage, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, displayWidth, displayHeight));
-            barrierComputeReadWrite(cmd, stack);
+            VulkanCommandEncoder.memoryBarrier(cmd, stack);
         }
     }
 
-    private static void barrierComputeReadWrite(VkCommandBuffer cmd, MemoryStack stack) {
-        VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
-        barrier.get(0).sType$Default()
-                .srcAccessMask(VK10.VK_ACCESS_SHADER_WRITE_BIT)
-                .dstAccessMask(VK10.VK_ACCESS_SHADER_READ_BIT | VK10.VK_ACCESS_SHADER_WRITE_BIT);
-        VK10.vkCmdPipelineBarrier(cmd,
-                VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                0, barrier, null, null);
+    /** How much of the way to a new focus is covered in {@code seconds}, all of it after a break. */
+    static float focusStep(double seconds) {
+        return seconds >= FOCUS_FORGOTTEN_SECONDS ? 1.0f : (float) (1.0 - Math.exp(-Math.max(0.0, seconds) / FOCUS_SECONDS));
     }
 
-    private void bindDescriptorSet(MemoryStack stack, long sceneView, long depthView, long tempView) {
+    /**
+     * What a thin lens makes of a point at distance {@code d} while {@code s} is in focus is a disc, and its radius on a
+     * screen {@code screenHeight} pixels high is this times {@code |1 - s / d| / (s - focalLength)}. All in metres.
+     */
+    static float lens(float focalLength, float fNumber, int screenHeight) {
+        return 0.5f * focalLength * focalLength / fNumber * screenHeight / SENSOR_HEIGHT;
+    }
+
+    private void bindDescriptorSet(MemoryStack stack, long sceneView, long depthView, long tempView,
+                                   long focusView) {
         long scene = RtImage.identity(sceneView);
         long depth = RtImage.identity(depthView);
         long temp = RtImage.identity(tempView);
-        if (boundSceneView == scene && boundDepthView == depth && boundTempView == temp) {
+        long focused = RtImage.identity(focusView);
+        if (boundSceneView == scene && boundDepthView == depth && boundTempView == temp && boundFocusView == focused) {
             return;
         }
         VkDescriptorImageInfo.Buffer sceneInfo = VkDescriptorImageInfo.calloc(1, stack);
@@ -248,18 +266,24 @@ public final class RtDofPipeline {
         VkDescriptorImageInfo.Buffer tempInfo = VkDescriptorImageInfo.calloc(1, stack);
         tempInfo.get(0).imageView(tempView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
 
-        VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
+        VkDescriptorImageInfo.Buffer focusInfo = VkDescriptorImageInfo.calloc(1, stack);
+        focusInfo.get(0).imageView(focusView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+
+        VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(4, stack);
         writes.get(0).sType$Default().dstSet(descriptorSet).dstBinding(0).descriptorCount(1)
                 .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(sceneInfo);
         writes.get(1).sType$Default().dstSet(descriptorSet).dstBinding(1).descriptorCount(1)
                 .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(depthInfo);
         writes.get(2).sType$Default().dstSet(descriptorSet).dstBinding(2).descriptorCount(1)
                 .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(tempInfo);
+        writes.get(3).sType$Default().dstSet(descriptorSet).dstBinding(3).descriptorCount(1)
+                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(focusInfo);
         VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
 
         boundSceneView = scene;
         boundDepthView = depth;
         boundTempView = temp;
+        boundFocusView = focused;
     }
 
     /** Copy region covering the full image. */
@@ -278,6 +302,10 @@ public final class RtDofPipeline {
         if (dofTemp != null) {
             dofTemp.destroy();
             dofTemp = null;
+        }
+        if (focus != null) {
+            focus.destroy();
+            focus = null;
         }
         VkDevice vk = ctx.vk();
         VK10.vkDestroyPipeline(vk, pipeline, null);
