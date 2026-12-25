@@ -855,6 +855,8 @@ public final class RtEntities {
         TickRateManager tickRate = level.tickRateManager();
         // While /tick freeze holds the world, players and what they ride go on moving.
         float movingPartial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+        EntityRenderState seenBody = null;
+        Entity seenBodyOf = null;
         for (Entity entity : entitiesNearestFirst(level)) {
             if (build.full() || capturedThisFrame >= maxOrdinaryEntities()) {
                 break;
@@ -910,6 +912,12 @@ public final class RtEntities {
                 ix = (float) state.x;
                 iy = (float) state.y;
                 iz = (float) state.z;
+                if (firstPersonSelf && (seenBody = drawnPlayer(mc, id)) != null) {
+                    seenBodyOf = entity;
+                    ix = (float) seenBody.x; // the shadow has to belong to what is seen
+                    iy = (float) seenBody.y;
+                    iz = (float) seenBody.z;
+                }
                 // extractEntity already ran EntityRenderer.extractNameTags (shouldShowName, crosshair-look,
                 // distance cutoff, the attachment point) as a normal part of building the render state — no
                 // need to reimplement any of that here, just read the result. Name tags billboard to face
@@ -1000,6 +1008,9 @@ public final class RtEntities {
             RtFrameStats.FRAME.count("entitiesCaptured", 1);
             capturedThisFrame++;
         }
+        if (seenBody != null && !build.full()) {
+            captureSeenBody(ctx, build, dispatcher, level, seenBodyOf, seenBody, partial, rbx, rby, rbz);
+        }
         // Drop the references so an unloaded level's entities are not kept alive between frames.
         entityOrder.clear();
         entityOrderSorted.clear();
@@ -1016,7 +1027,7 @@ public final class RtEntities {
         if (entity instanceof LocalPlayer) {
             // A spectator who looks through another's eyes is there too, and not to be seen. Mods with a free camera
             // draw the player all the same.
-            return entity == cameraEntity || vanillaDrawsPlayer(mc, entity.getId());
+            return entity == cameraEntity || drawnPlayer(mc, entity.getId()) != null;
         }
         if (entity == cameraEntity) {
             // The free camera itself is a player no server knows.
@@ -1037,13 +1048,52 @@ public final class RtEntities {
         return entity.shouldRender(from.x, from.y, from.z);
     }
 
-    private static boolean vanillaDrawsPlayer(Minecraft mc, int id) {
+    /** What vanilla's own rendering draws of a player this frame, or null. Mods add to that list. */
+    private static EntityRenderState drawnPlayer(Minecraft mc, int id) {
         for (EntityRenderState state : mc.gameRenderer.gameRenderState().levelRenderState.entityRenderStates) {
             if (state instanceof AvatarRenderState player && player.id == id) {
-                return true;
+                return state;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** Not the id of any entity: what is remembered of {@link #captureSeenBody}. */
+    private static final int SEEN_BODY = Integer.MIN_VALUE;
+
+    /**
+     * The own body as a mod shows it in first person, without head and perhaps without arms. It is for the eyes alone:
+     * shadows and mirrors have the whole one.
+     */
+    private void captureSeenBody(RtContext ctx, FrameBuild build, EntityRenderDispatcher dispatcher, ClientLevel level,
+                                 Entity entity, EntityRenderState state, float partial, int rbx, int rby, int rbz) {
+        capture.reset();
+        collector.begin(capture, false);
+        collector.glow().entity(entity, dispatcher.getRenderer(entity), state.lightCoords, level, partial);
+        resetPoseStack(entityPoseStack);
+        try {
+            dispatcher.submit(state, cameraState, 0.0, 0.0, 0.0, entityPoseStack, collector);
+        } catch (Throwable t) {
+            throw new RuntimeException("RT capture of the own body failed", t);
+        } finally {
+            collector.begin(null, false);
+            resetPoseStack(entityPoseStack);
+        }
+        float x = (float) state.x;
+        float y = (float) state.y;
+        float z = (float) state.z;
+        if (glowEnabled()) {
+            collector.addGlow(glowShapes, capture, x - rbx, y - rby, z - rbz);
+        }
+        if (capture.isEmpty()) {
+            return;
+        }
+        sanitizePositions(capture.verts.elements(), capture.verts.size());
+        EntityPrev prev = prevVerts.get(SEEN_BODY);
+        Motion motion = uploadVertexMotion(ctx, build, capture.verts, prev, x, y, z);
+        curVerts.put(SEEN_BODY, storeEntityPrev(prev, capture.verts, x, y, z));
+        appendCapture(ctx, build, motion, -1, ENTITY_BIT, MASK_PRIMARY, translationTransform(x - rbx, y - rby, z - rbz));
+        build.logicalCount++;
     }
 
     private void addBoatHull(EntityPrev boat, int rbx, int rby, int rbz) {
