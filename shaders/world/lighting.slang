@@ -359,6 +359,67 @@ public float lampSpread(float rayLength) {
     return clamp(LAMP_SPREAD_PER_BLOCK * rayLength, LAMP_SPREAD_MIN, LAMP_SPREAD_MAX);
 }
 
+// Lamps nearer than this many times their half diagonal are aimed at by nearLampPoint.
+static const float NEAR_LAMP_REACH = 1.5;
+// Seen at a smaller solid angle than this, a lamp is edge-on, and the difference of angles below is mostly rounding.
+static const float NEAR_LAMP_MIN_ANGLE = 0.02;
+
+// A point on a lamp so close by that it fills a good part of the view, chosen evenly over what the surface sees of it
+// and not over the lamp: right beside lava or on the floor next to a glowstone, the few points close to the surface
+// give hundreds of times the light of the others, and were bright specks along the edge whenever one was picked.
+// `density` is how many times likelier this point was than with an even choice over the lamp. False for a lamp that is
+// not near or not a rectangle. After Urena, Fajardo and King, "An Area-Preserving Parametrization for Spherical
+// Rectangles" (2013).
+bool nearLampPoint(float3 centre, float3 halfU, float3 halfV, float3 from, float2 random, out float3 lampPoint,
+                   out float density) {
+    lampPoint = centre;
+    density = 1.0;
+    float3 toCentre = centre - from;
+    float uu = dot(halfU, halfU);
+    float vv = dot(halfV, halfV);
+    float skew = dot(halfU, halfV);
+    if (dot(toCentre, toCentre) > NEAR_LAMP_REACH * NEAR_LAMP_REACH * (uu + vv) || skew * skew > 1.0e-4 * uu * vv) {
+        return false;
+    }
+    float lengthU = sqrt(uu);
+    float lengthV = sqrt(vv);
+    float3 x = halfU / lengthU;
+    float3 y = halfV / lengthV;
+    float3 z = cross(x, y);
+    float height = dot(toCentre, z);
+    if (height > 0.0) {
+        z = -z;
+        height = -height;
+    }
+    // The edges as seen from the surface, and the cosines of the angles their planes make with the lamp's.
+    float x0 = dot(toCentre, x) - lengthU;
+    float x1 = x0 + 2.0 * lengthU;
+    float y0 = dot(toCentre, y) - lengthV;
+    float y1 = y0 + 2.0 * lengthV;
+    float height2 = max(height * height, 1.0e-12);
+    float left = x0 * rsqrt(height2 + x0 * x0);
+    float right = x1 * rsqrt(height2 + x1 * x1);
+    float near = y0 * rsqrt(height2 + y0 * y0);
+    float far = y1 * rsqrt(height2 + y1 * y1);
+    float before = 2.0 * PI - acos(clamp(far * left, -1.0, 1.0)) - acos(clamp(-left * near, -1.0, 1.0));
+    float solidAngle = acos(clamp(near * right, -1.0, 1.0)) + acos(clamp(-right * far, -1.0, 1.0)) - before;
+    if (!(solidAngle > NEAR_LAMP_MIN_ANGLE)) {
+        return false;
+    }
+    // First the column of the lamp, then the point in it.
+    float angle = random.x * solidAngle + before;
+    float f = (-cos(angle) * near - far) / sin(angle);
+    float cosine = clamp((f > 0.0 ? 1.0 : -1.0) * rsqrt(f * f + near * near), -0.9999999, 0.9999999);
+    float px = clamp(-cosine * height * rsqrt(1.0 - cosine * cosine), x0, x1);
+    float column2 = px * px + height2;
+    float slope = lerp(y0 * rsqrt(column2 + y0 * y0), y1 * rsqrt(column2 + y1 * y1), random.y);
+    float py = clamp(slope * sqrt(column2) * rsqrt(max(1.0 - slope * slope, 1.0e-9)), y0, y1);
+    lampPoint = from + px * x + py * y + height * z;
+    float distance2 = column2 + py * py;
+    density = 4.0 * lengthU * lengthV * -height / (solidAngle * distance2 * sqrt(distance2));
+    return density > 0.0;
+}
+
 // Initial RIS over M power-weighted candidates -> one resampled sample, no shadow ray yet. The chosen
 // sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones. For `spread` see
 // lampStandingOff.
@@ -395,11 +456,18 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         bool useLocal = hasGridCell && globalsAfter == globalsBefore;
         selectLightGridLight(gridCell, useLocal, proposalSeed, li);
         Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
-        // Soft shadows: uniform point on the emitter rectangle ((s,t) in [-1,1]^2, pdf 1/area).
-        float s = rndf(seed) * 2.0 - 1.0;
-        float t = rndf(seed) * 2.0 - 1.0;
-        float3 sp = lg.pos + worldPush.lightRebase.xyz
-                + s * lightHalfU(lg) + t * lightHalfV(lg);
+        // Soft shadows: uniform point on the emitter rectangle (pdf 1/area), or on what is seen of one close by. A
+        // lamp that stands off is not that close any more.
+        float2 onLamp = float2(rndf(seed), rndf(seed));
+        float3 halfU = lightHalfU(lg);
+        float3 halfV = lightHalfV(lg);
+        float3 centre = lg.pos + worldPush.lightRebase.xyz;
+        float3 sp;
+        float density;
+        if (spread > 0.0 || !nearLampPoint(centre, halfU, halfV, hitPos, onLamp, sp, density)) {
+            sp = centre + (onLamp.x * 2.0 - 1.0) * halfU + (onLamp.y * 2.0 - 1.0) * halfV;
+            density = 1.0;
+        }
         float3 rawLe = lightRadiance(lg);
         float3 le = rawLe * max(worldPush.lightScales.x, 0.0);
         float3 lightNormal = lightGeometricNormal(lg);
@@ -411,7 +479,7 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
             continue;
         }
         float sourcePdf = proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability);
-        float w = phat / max(sourcePdf, 1.0e-20);
+        float w = phat / max(sourcePdf * density, 1.0e-20);
         r.wSum += w;
         if (rndf(seed) * r.wSum < w) { // weighted reservoir update
             r.pos = sp;

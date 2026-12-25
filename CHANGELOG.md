@@ -98,6 +98,8 @@
 - **Black patches at the foot of waterfalls**, where water runs down a slope, are gone.
 - **No false shadows after a quick turn or F5.** Part of the picture kept the light of what was there before the turn, up
   to a straight line, and faded to the right one within a second or so.
+- **Fewer bright specks along lava and at the foot of lamps.** Where a surface is very close to a glowing block, single
+  pixels flashed up; the light there is worked out evenly now.
 - **No black rectangle under your feet.** Looking straight down in first person showed the ground the feet stand on in
   complete darkness, though the feet themselves are not to be seen. Your shadow now simply begins there.
 - **No white spot of the sun on wet ground in rain**, when the sky is closed and no sun is to be seen in it.
