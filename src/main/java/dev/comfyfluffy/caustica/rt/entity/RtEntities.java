@@ -14,12 +14,14 @@ import net.minecraft.client.particle.ParticleGroup;
 import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.QuadParticleGroup;
 import net.minecraft.client.particle.SingleQuadParticle;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -29,8 +31,10 @@ import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.TickRateManager;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -855,8 +859,8 @@ public final class RtEntities {
             if (build.full() || capturedThisFrame >= maxOrdinaryEntities()) {
                 break;
             }
-            if (entity instanceof LocalPlayer && entity != cameraEntity) {
-                continue; // a spectator who looks through another's eyes is there too, and not to be seen
+            if (!isShown(mc, level, entity, cameraEntity)) {
+                continue;
             }
             boolean firstPersonSelf = entity == cameraEntity && firstPerson
                     && !(entity instanceof LivingEntity living && living.isSleeping()); // lying in bed you see yourself
@@ -1002,6 +1006,44 @@ public final class RtEntities {
         Int2ObjectOpenHashMap<EntityPrev> oldPrev = prevVerts;
         prevVerts = curVerts;
         curVerts = oldPrev;
+    }
+
+    /** Near enough for a thrown snowball to be in the thrower's face, far enough for everything else to be itself. */
+    private static final double SHOWN_FROM_BLOCKS = 4.0;
+
+    /** Whether vanilla would draw an entity, if it was on screen and not too far away. */
+    private boolean isShown(Minecraft mc, ClientLevel level, Entity entity, Entity cameraEntity) {
+        if (entity instanceof LocalPlayer) {
+            // A spectator who looks through another's eyes is there too, and not to be seen. Mods with a free camera
+            // draw the player all the same.
+            return entity == cameraEntity || vanillaDrawsPlayer(mc, entity.getId());
+        }
+        if (entity == cameraEntity) {
+            // The free camera itself is a player no server knows.
+            return !(entity instanceof AbstractClientPlayer) || mc.getConnection() == null
+                    || mc.getConnection().getPlayerInfo(entity.getUUID()) != null;
+        }
+        if (entity instanceof FallingBlockEntity falling) {
+            return falling.getBlockState() != level.getBlockState(falling.blockPosition()); // it has landed
+        }
+        // Many say themselves that they are not to be seen: the rocket that pushes gliding wings, what was thrown a
+        // moment ago. Vanilla hides small ones far away by the same question, so it is asked from close by; except for
+        // displays, whose range the author of a map sets.
+        Vec3 from = cameraState.pos;
+        double distance = from.distanceTo(entity.position());
+        if (!(entity instanceof Display) && distance > SHOWN_FROM_BLOCKS) {
+            from = entity.position().lerp(from, SHOWN_FROM_BLOCKS / distance);
+        }
+        return entity.shouldRender(from.x, from.y, from.z);
+    }
+
+    private static boolean vanillaDrawsPlayer(Minecraft mc, int id) {
+        for (EntityRenderState state : mc.gameRenderer.gameRenderState().levelRenderState.entityRenderStates) {
+            if (state instanceof AvatarRenderState player && player.id == id) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void addBoatHull(EntityPrev boat, int rbx, int rby, int rbz) {
