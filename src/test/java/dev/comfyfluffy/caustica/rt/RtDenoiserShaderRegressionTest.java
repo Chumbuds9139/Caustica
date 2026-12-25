@@ -151,7 +151,7 @@ final class RtDenoiserShaderRegressionTest {
         String reproject = Files.readString(SVGF_REPROJECT);
         String atrous = Files.readString(SVGF_ATROUS);
 
-        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, frames, reflected));"),
+        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, packLength(frames, reflected), recent));"),
                 "the reprojection must store the frame count in the moments texture");
         // The wavelet no longer reads the count at all: its only consumer was the per-pixel reach
         // cap, which was the mutating-footprint bug (see svgfCascadeReachIsUniform). The count is
@@ -247,9 +247,9 @@ final class RtDenoiserShaderRegressionTest {
     @Test
     void svgfCountsNeighboursByTheSmallerReflectance() throws Exception {
         String reproject = Files.readString(SVGF_REPROJECT);
-        assertTrue(reproject.contains("float w = bilinear[i] * max(min(hm.w, reflected), REFLECTANCE_FLOOR);"),
+        assertTrue(reproject.contains("float w = bilinear[i] * max(min(stored.y, reflected), REFLECTANCE_FLOOR);"),
                 "the history gather must weigh each tap by the reflectance it was stored with");
-        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, frames, reflected));"),
+        assertTrue(reproject.contains("imageStore(momentsOut, pix, vec4(moments, packLength(frames, reflected), recent));"),
                 "the reflectance must be kept for the next frame's gather");
         assertTrue(Files.readString(SVGF_ATROUS).contains("vec3 counted = w * min(reflectance(q), centerShare);"),
                 "the wavelet must weigh each tap by its reflectance");

@@ -98,6 +98,8 @@
 - **Black patches at the foot of waterfalls**, where water runs down a slope, are gone.
 - **No false shadows after a quick turn or F5.** Part of the picture kept the light of what was there before the turn, up
   to a straight line, and faded to the right one within a second or so.
+- **Lamps that go on or out change the light at once, without DLSS too.** The built-in denoiser faded from the old light to
+  the new one over a second or two.
 - **Glowing textures of resource packs (Continuity)** on dropped, held and displayed blocks no longer cover the whole
   block, and they glow.
 - **Things vanilla keeps out of sight** are no longer drawn: the firework rocket that pushes a gliding player, a snowball or
