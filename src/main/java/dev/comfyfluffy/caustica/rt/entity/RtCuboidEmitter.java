@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.comfyfluffy.caustica.compat.ModelPartMods;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
@@ -45,6 +47,9 @@ final class RtCuboidEmitter {
             return null;
         }
         ModelPart root = model.root();
+        if (ModelPartMods.drawsItself(root)) {
+            return null;
+        }
         ModelTemplate template = templates.get(root);
         if (template != null && template.matches(root)) {
             return template;
@@ -98,6 +103,42 @@ final class RtCuboidEmitter {
         return counts;
     }
 
+    /** What {@link #emitOwnTextured} is going to draw: the parts of the tree with a texture of their own. */
+    void ownTextured(ModelPart part, List<ModelPart> found) {
+        if (!part.skipDraw && ModelPartMods.textureOf(part) != null) {
+            found.add(part);
+        }
+        for (ModelPart child : ((ModelPartAccessor) (Object) part).caustica$children().values()) {
+            ownTextured(child, found);
+        }
+    }
+
+    /** Draw the parts of a posed model that have a texture of their own, and only those. */
+    void emitOwnTextured(ModelPart part, PoseStack poseStack, RtEntityCapture capture, int color,
+                         boolean stochasticAlpha) {
+        if (ModelPartMods.isHidden(part)) {
+            return;
+        }
+        poseStack.pushPose();
+        part.translateAndRotate(poseStack);
+        ModelPartAccessor access = (ModelPartAccessor) (Object) part;
+        Identifier texture = part.skipDraw ? null : ModelPartMods.textureOf(part);
+        if (texture != null) {
+            int modelSlot = capture.currentTexSlot, modelMaterial = capture.currentMaterialId;
+            capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForTexture(texture);
+            capture.currentMaterialId = RtEntityTextures.INSTANCE.materialIdFor(texture, stochasticAlpha);
+            for (ModelPart.Cube cube : access.caustica$cubes()) {
+                emitGenericCube(cube, poseStack.last(), capture, color);
+            }
+            capture.currentTexSlot = modelSlot;
+            capture.currentMaterialId = modelMaterial;
+        }
+        for (ModelPart child : access.caustica$children().values()) {
+            emitOwnTextured(child, poseStack, capture, color, stochasticAlpha);
+        }
+        poseStack.popPose();
+    }
+
     private void emitEightCornerCube(EightCornerCube cube, PoseStack.Pose pose,
                                      RtEntityCapture capture, int color) {
         Matrix4f matrix = pose.pose();
@@ -119,6 +160,9 @@ final class RtCuboidEmitter {
                                  RtEntityCapture capture, int color) {
         Matrix4f matrix = pose.pose();
         for (ModelPart.Polygon polygon : cube.polygons) {
+            if (polygon == null) {
+                continue; // a side that the resource pack has left out
+            }
             Vector3f normal = pose.transformNormal(polygon.normal(), scratch);
             float nx = normal.x();
             float ny = normal.y();

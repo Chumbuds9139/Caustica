@@ -136,8 +136,12 @@ public final class RtEntityTextures {
 
     /** Canonical material ID for a full entity texture, or the neutral runtime-texture fallback. */
     public int materialIdFor(RenderType renderType, boolean stochasticAlpha) {
+        return materialIdFor(textureLocation(renderType), stochasticAlpha);
+    }
+
+    int materialIdFor(Identifier texture, boolean stochasticAlpha) {
         if (!entityPbr()) return RtMaterialRegistry.INSTANCE.entityFallbackId(stochasticAlpha);
-        return RtMaterialRegistry.INSTANCE.resolveEntityTexture(textureLocation(renderType), stochasticAlpha);
+        return RtMaterialRegistry.INSTANCE.resolveEntityTexture(texture, stochasticAlpha);
     }
 
     /**
