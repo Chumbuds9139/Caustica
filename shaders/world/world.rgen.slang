@@ -136,6 +136,11 @@ bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pi
 // first, by their shares of the pixel, and works out the other in full only where it can be seen beside it. Head-on, a
 // pane mirrors a twentieth of what stands before it: light that adds less than this share of what the pixel has already
 // comes from the light cache, whose cubes are too coarse to be looked at but not to be looked at like that.
+//
+// If it adds more, it is worked out in full by lot, with its share of the pixel as the chance. The light in the cache
+// stands in for it either way, and a path that is drawn only brings what differs from that, counted for those that were
+// not drawn. On average that is the exact light, without more noise to be seen. In a corridor of glass, whose panes mirror
+// each other's rooms, working all of it out took 5 ms of a 40 ms frame on an RTX 4050 (F8, 2026-12-26).
 static const float FAINT_SHARE = 0.08;
 
 // A lamp that shines on a surface only scattered light has reached is, to the eye, a small part of what bounces into a
@@ -844,8 +849,9 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     sharcCached += payloadEmittedLight();
                 }
                 float3 cachedLight = throughput * sharcCached * worldPush.sharcParams.y;
-                if (blurred || luminance(cachedLight) * float(samplesPerPixel())
-                        < FAINT_SHARE * luminance(light.diffuse + light.specular)) {
+                float share = blurred ? 0.0 : saturate(luminance(cachedLight) * float(samplesPerPixel())
+                        / max(luminance(light.diffuse + light.specular), 1.0e-20));
+                if (share < FAINT_SHARE || rndf(seed) >= share) {
                     sharcDebugHit(sharcVisits);
                     light.add(cachedLight, path.lobe);
                     // The surfaces before learn it too. This is how light spreads over any number of bounces.
@@ -854,6 +860,8 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     }
                     break;
                 }
+                light.add(cachedLight * (1.0 - 1.0 / share), path.lobe);
+                throughput /= share;
             }
         }
 

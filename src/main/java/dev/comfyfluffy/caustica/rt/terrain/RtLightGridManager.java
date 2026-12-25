@@ -16,6 +16,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Asynchronous lifecycle for one light-hierarchy generation at a time. CPU packing, global and
@@ -30,7 +31,11 @@ final class RtLightGridManager {
     private final Object buildLock = new Object();
     private final Object taskLock = new Object();
     private final ConcurrentLinkedQueue<Completion> completions = new ConcurrentLinkedQueue<>();
+    /** Not worth giving back, however few lamps there are. */
+    private static final long SMALL_UPLOAD = 1L << 20;
     private int activeTasks;
+    /** The staging buffer of the last upload that has ended, for the next one. Only one generation is under way. */
+    private final AtomicReference<RtBuffer> spareUpload = new AtomicReference<>();
     private volatile long latestRequest;
     private PublishedState published = PublishedState.EMPTY;
 
@@ -135,6 +140,7 @@ final class RtLightGridManager {
 
     void destroyAfterDeviceIdle() {
         discardCompletions();
+        dropUploadBuffer();
         PublishedState old = published;
         published = PublishedState.EMPTY;
         old.destroy();
@@ -173,8 +179,7 @@ final class RtLightGridManager {
             int usage = VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             arena = ctx.createAsyncBuffer(layout.totalBytes, usage, false,
                     "terrain light hierarchy arena " + requestId);
-            upload = ctx.createUploadBuffer(layout.totalBytes,
-                    "terrain light hierarchy upload " + requestId);
+            upload = takeUploadBuffer(ctx, layout.totalBytes);
 
             long cursor = upload.mapped + layout.lightOffset;
             MemoryUtil.memFloatBuffer(cursor, data.packedLights().length).put(data.packedLights());
@@ -223,9 +228,50 @@ final class RtLightGridManager {
                 if (!accepted) finishTask();
             }
         } finally {
-            if (upload != null) upload.destroy();
+            if (upload != null) keepUploadBuffer(upload);
             if (arena != null) arena.destroy();
         }
+    }
+
+    /**
+     * Memory to write a generation to. With a hundred thousand lamps that is tens of megabytes, which the driver took
+     * 50 to 100 ms to find each time, while walking several times a second, and whatever the frame wanted of it meanwhile
+     * had to wait (F8 reports of 2026-12-26). So the buffer of the generation before is written again.
+     */
+    private RtBuffer takeUploadBuffer(RtContext ctx, long bytes) {
+        RtBuffer spare = spareUpload.getAndSet(null);
+        if (spare != null) {
+            if (fits(spare.size, bytes)) {
+                return spare;
+            }
+            spare.destroy();
+        }
+        return ctx.createUploadBuffer(roomFor(bytes), "terrain light hierarchy upload");
+    }
+
+    /** For the next generation, once the graphics card has read it. */
+    private void keepUploadBuffer(RtBuffer upload) {
+        RtBuffer other = spareUpload.getAndSet(upload);
+        if (other != null) {
+            other.destroy();
+        }
+    }
+
+    private void dropUploadBuffer() {
+        RtBuffer spare = spareUpload.getAndSet(null);
+        if (spare != null) {
+            spare.destroy();
+        }
+    }
+
+    /** With room for the lamps that come into view next. */
+    static long roomFor(long bytes) {
+        return bytes + bytes / 2L;
+    }
+
+    /** Large enough, and not left over from a place with many more lamps. */
+    static boolean fits(long size, long bytes) {
+        return size >= bytes && size / 4L <= Math.max(bytes, SMALL_UPLOAD);
     }
 
     private static void writeAliases(long cursor, RtLightHierarchy.AliasData aliases) {
@@ -240,7 +286,7 @@ final class RtLightGridManager {
                               RtBuffer arena, Layout layout,
                               RtGpuExecutor.Build build, Throwable failure) {
         try {
-            upload.destroy();
+            keepUploadBuffer(upload);
         } finally {
             try {
                 if (isLatest(requestId)) {

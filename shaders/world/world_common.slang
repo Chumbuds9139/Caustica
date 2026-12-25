@@ -444,6 +444,12 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 //                  out like the other (see FAINT_SHARE in world.rgen), so the test shows what the two save.
 //   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
 //                  each of them costs.
+//   GLASS_UNASKED: every pane takes the same share of a shadow ray, and none is asked for its colour. What is left of the
+//                  cost is that of stopping at each pane at all.
+//   SHADOWS_IN_TWO: a shadow ray looks for solid blocks first and only asks glass, leaves and plants if there are none.
+//                  Same picture.
+public static const uint FEATURE_PROBE_GLASS_UNASKED = 33554432u;
+public static const uint FEATURE_PROBE_SHADOWS_IN_TWO = 134217728u;
 public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
 public static const uint FEATURE_PROBE_EVERY_LAMP = 536870912u;
 public static const uint FEATURE_PROBE_PANES_TWICE = 1073741824u;
