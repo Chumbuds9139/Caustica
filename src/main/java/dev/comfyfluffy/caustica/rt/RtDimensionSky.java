@@ -107,7 +107,7 @@ final class RtDimensionSky {
                 if (near <= 0.0) {
                     continue;
                 }
-                Holder<Biome> biome = level.getNoiseBiome(qx, (int) Math.floor(eye.y / 4.0), qz);
+                Holder<Biome> biome = level.getBiome(4 * qx, (int) Math.floor(eye.y), 4 * qz);
                 if (biome != last) {
                     last = biome;
                     color = biome.value().getAttributes().applyModifier(EnvironmentAttributes.SKY_COLOR, base);
