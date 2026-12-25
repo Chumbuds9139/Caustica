@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt.entity;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.comfyfluffy.caustica.CausticaConfig;
+import dev.comfyfluffy.caustica.compat.CullingMods;
 import dev.comfyfluffy.caustica.mixin.ParticleEngineAccessor;
 import dev.comfyfluffy.caustica.mixin.ParticleGroupAccessor;
 import net.minecraft.client.Camera;
@@ -768,6 +769,7 @@ public final class RtEntities {
 
         FrameBuild build = new FrameBuild(base, ctx.gpuExecutor());
         triangles = testedTriangles = 0;
+        CullingMods.pause();
         try {
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.capture")) {
                 captureEntities(ctx, build, mc, level, partial, rbx, rby, rbz);
@@ -791,6 +793,8 @@ public final class RtEntities {
             ctx.waitIdle();
             shutdown();
             throw t;
+        } finally {
+            CullingMods.resume();
         }
         evictStaleAccels(ctx);
         evictStaleBes(ctx);
