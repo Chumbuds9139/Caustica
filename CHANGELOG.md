@@ -81,6 +81,8 @@
   memory.
 - **Memory.** With ray tracing switched off in the settings, Caustica went on noting down every block that changed, and
   terrain of Distant Horizons far behind the player was never let go.
+- **Ray tracing comes back when resource packs were changed while it was off.** Switched on again, it did not start for
+  the rest of the session.
 
 ## 0.5.0 — 2026-12-24
 
