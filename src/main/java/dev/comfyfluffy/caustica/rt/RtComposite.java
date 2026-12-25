@@ -982,9 +982,7 @@ public final class RtComposite {
     private RtImage svgfPrevNormal;
     private boolean svgfWriteToPing;
     private boolean svgfHasHistory;
-    private double svgfPrevCamX;
-    private double svgfPrevCamY;
-    private double svgfPrevCamZ;
+    private final Vector4f svgfPreviousDepth = new Vector4f();
     private RtSvgfDenoiser svgfDenoiser;
     /** Sky-mask pass over FSR FG's generated frames (see RtFgSkyMaskPipeline); created lazily. */
     private RtFgSkyMaskPipeline fgSkyMaskPipeline;
@@ -2458,39 +2456,8 @@ public final class RtComposite {
                 // previous frame's projection, so a zoom arrives as ordinary screen displacement
                 // that the reprojection follows and the geometry gate validates.
                 boolean svgfReset = !svgfHasHistory || sceneCut.now();
-                // How far the camera travelled ALONG THE VIEW AXIS since the previous frame. The
-                // reprojection gate uses it to predict what a static surface's previous view depth
-                // should have been; without it, walking forward changes every nearby surface's
-                // depth by more than the 5% tolerance and the gate throws the history away every
-                // frame (at 36 fps, ~0.12 blocks/frame already exceeds the tolerance inside
-                // ~2.5 blocks), which is both the noise and the blur reported while moving.
-                float svgfCamForwardDelta = 0.0f;
-                if (svgfHasHistory && !svgfReset) {
-                    // Row 2 of the rotation-only view matrix is the view-space +Z axis, and view
-                    // space looks down -Z -- the tracer relies on exactly that when it treats
-                    // curClip.w (= -z_view) as a positive depth growing forward. So row 2 is the
-                    // BACKWARD axis and the dot product below must be negated to get the camera's
-                    // forward travel.
-                    //
-                    // Without the negation the term did not cancel the camera's motion, it DOUBLED
-                    // it: the predicted previous depth moved one step the wrong way, leaving an
-                    // error of 2x the per-frame travel. At 4.3 blocks/s and 36 fps that is 0.239
-                    // blocks against a 5% tolerance, so every surface closer than ~4.8 blocks
-                    // failed the depth gate on EVERY frame while walking, and the history was
-                    // rebuilt from a single sample each frame. Measured with debug view 10:
-                    // white (converged) standing still, black (no history) the moment the camera
-                    // moved. Negated, the prediction is exact -- the residual is 0.0000 blocks at
-                    // every distance and every off-axis angle.
-                    double fx = frameViewRotation.m02();
-                    double fy = frameViewRotation.m12();
-                    double fz = frameViewRotation.m22();
-                    svgfCamForwardDelta = (float) -((camX - svgfPrevCamX) * fx
-                            + (camY - svgfPrevCamY) * fy
-                            + (camZ - svgfPrevCamZ) * fz);
-                    if (!Float.isFinite(svgfCamForwardDelta)) {
-                        svgfCamForwardDelta = 0.0f;
-                    }
-                }
+                RtSvgfDenoiser.previousDepth(mvCurProjView, mvPushMatrix, mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ,
+                        svgfPreviousDepth);
                 // FG amplifies residual per-frame sky noise into visible flicker (it interpolates
                 // between presented frames), so the sky smooths harder while it is presenting.
                 int extraSkySmooth = RtFramePresenter.INSTANCE.isActive() ? 1 : 0;
@@ -2502,7 +2469,7 @@ public final class RtComposite {
                             historyOut.view, momentsOut.view, svgfFilterPing.view,
                             gMotion.view, gViewZ.view, gNormal.view,
                             svgfPrevViewZ.view, svgfPrevNormal.view, gAlbedo.view, gNrdDiff.view,
-                            svgfReset, SVGF_MAX_FRAMES, svgfCamForwardDelta);
+                            svgfReset, SVGF_MAX_FRAMES, svgfPreviousDepth);
                     VulkanCommandEncoder.memoryBarrier(cmd, stack); // reprojection visible to the wavelet
 
                     // À-trous cascade with doubling tap spacing. The first iteration's output is
@@ -2549,10 +2516,6 @@ public final class RtComposite {
                 svgfWriteToPing = !svgfWriteToPing;
                 svgfHasHistory = true;
                 svgfRan = true;
-                // Camera snapshot for next frame's forward-travel prediction (see above).
-                svgfPrevCamX = camX;
-                svgfPrevCamY = camY;
-                svgfPrevCamZ = camZ;
             }
             if (!rrDone && fsrPath && RtFsrUpscaler.INSTANCE.ensureFeature(displayW, displayH)) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "FSR upscale");

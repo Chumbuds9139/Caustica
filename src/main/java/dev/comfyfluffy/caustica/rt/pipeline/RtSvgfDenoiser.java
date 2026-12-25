@@ -1,5 +1,9 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
+import org.joml.Matrix4d;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
+import org.joml.Vector4fc;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -64,7 +68,7 @@ import static dev.comfyfluffy.caustica.rt.RtContext.check;
 public final class RtSvgfDenoiser {
     private static final String SHADER_DIR = "/caustica/rt/";
     /** Reproject push: int width, height, reset; float maxFrames. */
-    private static final int REPROJECT_PUSH_BYTES = 5 * Integer.BYTES;
+    private static final int REPROJECT_PUSH_BYTES = 8 * Integer.BYTES;
     /** À-trous push: int width, height, step; float phiLuminance, phiNormal, phiDepth; int extraSkySmooth. */
     private static final int ATROUS_PUSH_BYTES = 9 * Integer.BYTES;
     private static final int REPROJECT_BINDINGS = 13;
@@ -256,6 +260,30 @@ public final class RtSvgfDenoiser {
     }
 
     /**
+     * What the depth gate of the reprojection needs to know of the camera: the view depth a still surface had in the
+     * previous frame is {@code depth * (x * ndcX + y * ndcY + z) + w} for one now seen at {@code depth} and
+     * {@code (ndcX, ndcY)}. The gate has to allow for all the camera did. Without the way it went, every surface near a
+     * walking player lost its history in every frame; without the way it turned, the sides of the picture did during any
+     * quick turn, and with them the noise came back.
+     *
+     * @param current  world, relative to the camera, to clip space
+     * @param previous the same for the previous frame and its camera
+     * @param movedX   how far the camera went since
+     */
+    public static Vector4f previousDepth(Matrix4fc current, Matrix4fc previous, double movedX, double movedY,
+                                         double movedZ, Vector4f dest) {
+        Matrix4d back = new Matrix4d(current);
+        // Clip z follows from clip w alone, however the bob of a walk leans the picture: z = scale * w + shift.
+        double scale = (back.m02() * back.m03() + back.m12() * back.m13() + back.m22() * back.m23())
+                / (back.m03() * back.m03() + back.m13() * back.m13() + back.m23() * back.m23());
+        double shift = back.m32() - scale * back.m33();
+        Matrix4d step = new Matrix4d(previous).translate(movedX, movedY, movedZ).mul(back.invert());
+        dest.set((float) step.m03(), (float) step.m13(), (float) (step.m23() * scale + step.m33()),
+                (float) (step.m23() * shift));
+        return dest.isFinite() ? dest : dest.set(0.0f, 0.0f, 1.0f, 0.0f);
+    }
+
+    /**
      * Temporal stage. {@code parity} is the caller's ping-pong parity (0 or 1), which selects the
      * descriptor set matching this frame's history/moment images. {@code reset} discards all
      * history for this frame (first frame after a (re)allocation or an FOV/projection change); the
@@ -266,7 +294,7 @@ public final class RtSvgfDenoiser {
                           long histOutView, long momentsOutView, long filterOutView,
                           long motionView, long viewZView, long normalView,
                           long prevViewZView, long prevNormalView, long albedoView, long ownLightView,
-                          boolean reset, float maxFrames, float camForwardDelta) {
+                          boolean reset, float maxFrames, Vector4fc previousDepth) {
         long set = reproject.setImages(ctx, parity, new long[] {
                 currentView, historyView, momentsInView, histOutView, momentsOutView, filterOutView,
                 motionView, viewZView, normalView, prevViewZView, prevNormalView, albedoView, ownLightView,
@@ -281,7 +309,7 @@ public final class RtSvgfDenoiser {
             push.putInt(4, height);
             push.putInt(8, reset ? 1 : 0);
             push.putFloat(12, maxFrames);
-            push.putFloat(16, camForwardDelta);
+            previousDepth.get(16, push);
             VK10.vkCmdPushConstants(cmd, reproject.pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VK10.vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
         }
