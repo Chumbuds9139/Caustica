@@ -44,6 +44,8 @@
   were framed with the mob that burned.
 - **Cracks on chests, shulker boxes, skulls, banners, bells and the like while you break them.** They had none. And
   the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
+- **The grey sky over pale gardens.** It was as blue as everywhere else. Biomes of other mods and data packs that have a sky
+  of another colour get it as well.
 - **Second Nethers and Ends, and other dimensions without a sky,** as servers and data packs have them, look like what
   they are. Under any name but the original's they had the Overworld's sun, sky and clouds.
 - **A slip in `config/caustica.toml`** no longer keeps the game from starting (a value of the wrong type) or resets every

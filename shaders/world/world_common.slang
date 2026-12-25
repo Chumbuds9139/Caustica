@@ -283,7 +283,9 @@ public struct WorldPush {
     // bright as vanilla's in a cave and at noon. The rest is about the glint: xy = how far its pattern has moved, in
     // texture widths, z = its strength from the accessibility options.
     public float4   glint;
-    // The sky of a dimension without sun and moon (RtDimensionSky).
+    // The sky of a place (RtDimensionSky).
+    // Overworld: xyz = the hue of the camera's biome where it is not the usual blue, as light of luminance 1; w = how
+    // much of the sky takes it on (0 almost everywhere).
     // Nether: xyz = the light its air gives off where it is brightest, in the colour of the camera's biome; w = the
     // share of the view that one block of it hides (0 = volumetric fog is off).
     // End: xyz = the direction of the sky flash, as long as the flash looks strong (0..1); w = how strong its light is.
