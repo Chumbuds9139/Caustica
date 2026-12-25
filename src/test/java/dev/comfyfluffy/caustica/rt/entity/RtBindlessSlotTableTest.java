@@ -147,7 +147,7 @@ final class RtBindlessSlotTableTest {
      * but is re-pointed at the fallback, and the replacement texture gets a slot of its own.
      */
     @Test
-    void destroyedOwnersAreRepointedAtTheFallbackAndNeverReused() {
+    void destroyedOwnersAreRepointedAtTheFallback() {
         RtBindlessSlotTable slots = new RtBindlessSlotTable(() -> 16);
         Object skinV1 = new Object();
         Object other = new Object();
@@ -194,6 +194,27 @@ final class RtBindlessSlotTableTest {
         org.junit.jupiter.api.Assertions.assertEquals(0, table.perOwner(c, 13L), "full: fallback slot");
         table.reset();
         org.junit.jupiter.api.Assertions.assertEquals(1, table.perOwner(c, 13L), "reset reclaims every slot");
+    }
+
+    /** A mod that makes a new texture every frame keeps finding slots, and no slot comes back too soon. */
+    @Test
+    void slotsOfDestroyedTexturesGoRoundWhenAllAreTaken() {
+        int limit = RtBindlessSlotTable.REST_FRAMES + 10;
+        RtBindlessSlotTable slots = new RtBindlessSlotTable(() -> limit);
+        Object stays = new Object();
+        int kept = slots.perOwner(stays, 1L);
+        java.util.Map<Integer, Integer> lastSeen = new java.util.HashMap<>();
+        for (int frame = 0; frame < 5 * limit; frame++) {
+            Object live = new Object();
+            int slot = slots.perOwner(live, 1000L + frame);
+            assertTrue(slot != 0 && slot != kept, "frame " + frame + " got slot " + slot);
+            Integer before = lastSeen.put(slot, frame);
+            assertTrue(before == null || frame - before >= RtBindlessSlotTable.REST_FRAMES, "slot " + slot + " came back early");
+            List<RtBindlessSlotTable.Write> writes = slots.drainPending();
+            assertEquals(new RtBindlessSlotTable.Write(slot, 1000L + frame), writes.get(writes.size() - 1));
+            slots.retireDeadOwners(owner -> owner == live, 0xA71A5L);
+        }
+        assertEquals(kept, slots.perOwner(stays, 1L));
     }
 
     @org.junit.jupiter.api.Test
