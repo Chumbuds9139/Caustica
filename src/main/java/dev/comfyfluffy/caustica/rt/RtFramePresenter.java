@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.rt;
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
+import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.client.RtUpscalerSupport;
 import dev.comfyfluffy.caustica.mixin.VulkanCommandEncoderAccessor;
@@ -60,7 +61,7 @@ public final class RtFramePresenter {
 
     private long[] acquireSemaphores = new long[0];
     private int acquireCursor;
-    private boolean failed;
+    private final RtFgRecovery recovery = new RtFgRecovery();
     // Presents left to sit out (counted down at each present): frame generation is restarted the way
     // switching it off and on does, without touching the setting. See RtFgWatchdog.
     private int suspendedPresents;
@@ -98,7 +99,11 @@ public final class RtFramePresenter {
      * fallback (needs the bundled runtime); then DLSS-G on capable hardware.
      */
     public boolean isActive() {
-        if (failed || Minecraft.getInstance().level == null || suspendedPresents > 0) {
+        if (recovery.stopped() && recovery.goesOn(System.nanoTime(), Settings.now())) {
+            RtDlssFg.INSTANCE.tryAgain();
+            CausticaMod.LOGGER.info("Frame generation is tried again after an error");
+        }
+        if (recovery.stopped() || Minecraft.getInstance().level == null || suspendedPresents > 0) {
             return false;
         }
         if (dev.comfyfluffy.caustica.rt.pipeline.RtNativeFrameGen.enabled()) {
@@ -115,7 +120,7 @@ public final class RtFramePresenter {
     /** What frame generation does right now, for the F8 report: "DLSS 2x, generated/rendered shown for 15.1/15.4 ms". */
     String describe() {
         if (!isActive()) {
-            return "off";
+            return recovery.stopped() ? "stopped by an error, see the log" : "off";
         }
         String engine = dev.comfyfluffy.caustica.rt.pipeline.RtNativeFrameGen.enabled() ? "Caustica"
                 : RtFsrFrameGen.enabled() ? "FSR" : "DLSS";
@@ -129,8 +134,8 @@ public final class RtFramePresenter {
      * (the final rendered frame, GENERAL layout) into each, using Minecraft's command encoder {@code enc} so
      * the work rides MC's next {@code submit()}. The presents happen later in {@link #flushPendingPresents}.
      * Blits DLSSG's real interpolated output per generated frame, or a duplicate of the real frame when RT
-     * simply isn't producing frames this tick (routine). A genuine DLSSG failure latches FG off for the
-     * session — see {@link RtComposite#fgInterpolate}.
+     * simply isn't producing frames this tick (routine). A genuine failure (see
+     * {@link RtComposite#fgInterpolate}) stops frame generation for a while ({@link RtFgRecovery}).
      *
      * @param hdrBackbuffer whether {@code backbufferView}/{@code srcImage} is the PQ HDR backbuffer
      *     ({@link RtComposite#hdrBackbufferView()}, already UI-composited) rather than the SDR main target —
@@ -140,7 +145,7 @@ public final class RtFramePresenter {
             LongList swapchainImages, long[] presentSemaphores, int swapW, int swapH,
             long backbufferView, long srcImage, int srcW, int srcH, int generatedCount, boolean hdrBackbuffer) {
         pendingCount = 0;
-        if (failed || swapchain == 0L || srcImage == 0L || generatedCount <= 0) {
+        if (recovery.stopped() || swapchain == 0L || srcImage == 0L || generatedCount <= 0) {
             return;
         }
         evenly = RtPresentThread.INSTANCE.usable() ? enc : null;
@@ -159,7 +164,7 @@ public final class RtFramePresenter {
             for (int i = 0; i < want; i++) {
                 // null = no captured RT frame this tick (menu/loading/transition — routine, not a bug): fall
                 // back to duplicating the real frame for just this one frame. A genuine FG failure instead
-                // throws, caught below, which disables FG for the session.
+                // throws, caught below, which stops FG for a while.
                 RtImage interp = RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage,
                         srcW, srcH, swapW, swapH, i + 1, generatedCount, hdrBackbuffer);
                 if (interp != null) {
@@ -204,9 +209,23 @@ public final class RtFramePresenter {
                 pendingCount++;
             }
         } catch (Throwable t) {
-            failed = true;
-            pendingCount = 0;
-            CausticaMod.LOGGER.error("DLSS-FG present-record failed; frame generation disabled", t);
+            // The pictures recorded so far go out: their swapchain images would be lost otherwise.
+            stopAfter("recording a generated picture", t);
+        }
+    }
+
+    private void stopAfter(String what, Throwable t) {
+        recovery.failed(System.nanoTime(), Settings.now());
+        CausticaMod.LOGGER.error("Frame generation stopped: {} failed; {}", what, recovery.triesAgain()
+                ? "it is tried again in a while" : "it stays off until one of its settings or the DLSS mode changes", t);
+    }
+
+    /** What decides whether and how frame generation runs. */
+    private record Settings(boolean on, boolean nativeEngine, int pictures, String upscaler, int quality, int preset) {
+        static Settings now() {
+            return new Settings(CausticaConfig.Rt.Fg.ENABLED.value(), CausticaConfig.Rt.Fg.NATIVE_ENGINE.value(),
+                    CausticaConfig.Rt.Fg.MULTI_FRAME_COUNT.value(), RtUpscalerSupport.currentUpscalerMode(),
+                    CausticaConfig.Rt.DlssRr.QUALITY.value(), CausticaConfig.Rt.DlssRr.PRESET.value());
         }
     }
 
@@ -255,7 +274,7 @@ public final class RtFramePresenter {
         // Minecraft presents this frame by itself, on another queue: the frames before it must be on the screen first.
         RtPresentThread.INSTANCE.drain();
         int presentedThisFrame = 0;
-        if (!failed && pendingCount != 0) {
+        if (pendingCount != 0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 for (int i = 0; i < pendingCount; i++) {
                     VkPresentInfoKHR present = VkPresentInfoKHR.calloc(stack).sType$Default();
@@ -269,8 +288,7 @@ public final class RtFramePresenter {
                     presentedThisFrame++;
                 }
             } catch (Throwable t) {
-                failed = true;
-                CausticaMod.LOGGER.error("DLSS-FG present failed; frame generation disabled", t);
+                stopAfter("showing a generated picture", t);
             } finally {
                 pendingCount = 0;
             }
