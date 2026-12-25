@@ -356,8 +356,9 @@ public WaterWaves evaluateWaterWaves(float3 ro, float3 rd, float hitT, float3 nG
 // The wave field still bends the ray: the direction comes from the displaced surface's normal, and
 // the displaced height still sets how deep below the surface the ray starts.
 //
-// The reflection keeps the displaced point: it leaves the surface upwards, where being a block off
-// the water body changes nothing, and the crest is where the specular highlight belongs.
+// A reflection above the water keeps the displaced point: it leaves the surface upwards, where being a block off
+// the water body changes nothing, and the crest is where the specular highlight belongs. Below the water it does not:
+// a few blocks off it would start inside the shore, or on it.
 public float3 waterWaveContinueOrigin(WaterWaves waves, float3 rd, float bias) {
     float3 sideNormal = dot(waves.geometricNormal, rd) >= 0.0
             ? waves.geometricNormal : -waves.geometricNormal;
@@ -368,10 +369,14 @@ public float3 waterWaveContinueOrigin(WaterWaves waves, float3 rd, float bias) {
         if (planeSide < bias) origin += waves.geometricNormal * (bias - planeSide);
     } else {
         if (planeSide > -bias) origin -= waves.geometricNormal * (planeSide + bias);
-        // The side of a waterfall has no waves, and its bias is all horizontal.
-        if (abs(waves.geometricNormal.y) >= 0.5) origin.xz = waves.planePos.xz;
-        // Where water runs out it is shallower than the waves are high. Below the block it lies in there may be ground.
-        if (waves.geometricNormal.y >= 0.5) origin.y = max(origin.y, floor(waves.planePos.y - bias) + bias);
+    }
+    // The side of a waterfall has no waves, and its bias is all horizontal.
+    bool seenFromAbove = waves.geometricNormal.y >= 0.5;
+    bool seenFromBelow = waves.geometricNormal.y <= -0.5;
+    if (seenFromBelow || seenFromAbove && goingOut <= 0.0) origin.xz = waves.planePos.xz;
+    // Where water runs out it is shallower than the waves are high. Below the block it lies in there may be ground.
+    if (seenFromBelow ? goingOut > 0.0 : seenFromAbove && goingOut <= 0.0) {
+        origin.y = max(origin.y, floor(waves.planePos.y - bias) + bias);
     }
     return origin;
 }
