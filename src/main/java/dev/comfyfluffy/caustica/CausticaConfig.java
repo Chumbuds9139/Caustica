@@ -3,9 +3,14 @@ package dev.comfyfluffy.caustica;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import com.electronwill.nightconfig.core.file.FileNotFoundAction;
+import com.electronwill.nightconfig.core.io.WritingMode;
 import com.electronwill.nightconfig.toml.TomlFormat;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.IntUnaryOperator;
@@ -104,11 +109,15 @@ public final class CausticaConfig {
     /** Serializes all registered settings to the TOML config file. */
     public static synchronized void save() {
         ensureRegistered();
-        writeComments();
-        for (RuntimeSetting<?> setting : SETTINGS) {
-            setting.writeToFile(FILE);
+        try {
+            writeComments();
+            for (RuntimeSetting<?> setting : SETTINGS) {
+                setting.writeToFile(FILE);
+            }
+            FILE.save();
+        } catch (RuntimeException e) { // a full disk or a write-protected file is no reason for the game to end
+            LOGGER.warn("Failed to write Caustica config {}: {}", CONFIG_PATH, e.toString());
         }
-        FILE.save();
     }
 
     private static void writeComments() {
@@ -247,30 +256,50 @@ public final class CausticaConfig {
         }
     }
 
-    private static CommentedFileConfig loadFile(Path path) {
+    static CommentedFileConfig loadFile(Path path) {
         CommentedFileConfig config = CommentedFileConfig.builder(path, TomlFormat.instance())
                 .onFileNotFound(FileNotFoundAction.CREATE_EMPTY)
+                .writingMode(WritingMode.REPLACE_ATOMIC) // the old file stays whole until the new one is
                 .preserveInsertionOrder()
                 .sync()
                 .build();
         try {
             config.load();
         } catch (Exception e) {
-            LOGGER.warn("Failed to read Caustica config {}: {}", path, e.toString());
+            // The next save writes over it. A slip of the pen must not cost the player every setting.
+            Path copy = path.resolveSibling(path.getFileName() + ".broken");
+            try {
+                Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | RuntimeException ignored) {
+                copy = null;
+            }
+            LOGGER.warn("Failed to read Caustica config {}, using defaults for what is missing (a copy is in {}): {}",
+                    path, copy, e.toString());
         }
         return config;
     }
 
+    /** What the file says, or null if that is nothing or, after an edit by hand, of another type than the setting's. */
+    static <T> T read(CommentedConfig config, String tomlPath, Class<T> type) {
+        Object value = config.get(tomlPath);
+        if (value == null || type.isInstance(value)) {
+            return type.cast(value);
+        }
+        LOGGER.warn("Caustica config: {} = {} is not a {}, using the default", tomlPath, value,
+                type.getSimpleName().toLowerCase(Locale.ROOT));
+        return null;
+    }
+
     private static Boolean fileBoolean(String tomlPath) {
-        return FILE.contains(tomlPath) ? FILE.<Boolean>get(tomlPath) : null;
+        return read(FILE, tomlPath, Boolean.class);
     }
 
     private static Number fileNumber(String tomlPath) {
-        return FILE.contains(tomlPath) ? FILE.<Number>get(tomlPath) : null;
+        return read(FILE, tomlPath, Number.class);
     }
 
     private static String fileString(String tomlPath) {
-        return FILE.contains(tomlPath) ? FILE.<String>get(tomlPath) : null;
+        return read(FILE, tomlPath, String.class);
     }
 
     public interface RuntimeSetting<T> {

@@ -44,6 +44,9 @@
   were framed with the mob that burned.
 - **Cracks on chests, shulker boxes, skulls, banners, bells and the like while you break them.** They had none. And
   the cracks of all blocks have bright edges, as in vanilla, where they were only dark.
+- **A slip in `config/caustica.toml`** no longer keeps the game from starting (a value of the wrong type) or resets every
+  setting (a missing bracket): what cannot be read gets its default, and a copy of a broken file is kept as
+  `caustica.toml.broken`.
 - **No daylight left on the ground after the time of day jumps** (sleeping, `/time set`): the denoisers start afresh, as
   after a teleport. With the built-in one it took seconds to fade.
 - **The charge around a creeper or wither** glows over the mob and runs along it, as does a breeze's wind. It was a

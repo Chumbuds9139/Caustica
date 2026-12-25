@@ -1,0 +1,55 @@
+package dev.comfyfluffy.caustica;
+
+import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Players edit the file by hand. Nothing they do to it may keep the game from starting. */
+class RtConfigFileTest {
+    @TempDir
+    Path folder;
+
+    private CommentedFileConfig load(String text) throws IOException {
+        Path file = folder.resolve("caustica.toml");
+        Files.writeString(file, text);
+        return CausticaConfig.loadFile(file);
+    }
+
+    @Test
+    void aValueOfAnotherTypeCountsAsNone() throws IOException {
+        CommentedFileConfig config = load("enabled = \"yes\"\n[composite]\nspp = \"2\"\nmax-bounces = 3\n");
+        assertNull(CausticaConfig.read(config, "enabled", Boolean.class));
+        assertNull(CausticaConfig.read(config, "composite.spp", Number.class));
+        assertEquals(3, CausticaConfig.read(config, "composite.max-bounces", Number.class).intValue());
+        assertNull(CausticaConfig.read(config, "composite.missing", Number.class));
+        assertNull(CausticaConfig.read(config, "enabled.deeper", Boolean.class), "a value where a table should be");
+        assertFalse(Files.exists(folder.resolve("caustica.toml.broken")));
+    }
+
+    @Test
+    void aFileThatCannotBeReadIsKept() throws IOException {
+        String text = "enabled = true\n[composite\nspp = 4\n";
+        load(text).save();
+        assertEquals(text, Files.readString(folder.resolve("caustica.toml.broken")));
+    }
+
+    @Test
+    void savingReplacesTheFile() throws IOException {
+        CommentedFileConfig config = load("enabled = true\n");
+        config.set("enabled", false);
+        config.save();
+        assertTrue(Files.readString(folder.resolve("caustica.toml")).contains("enabled = false"));
+        try (var files = Files.list(folder)) {
+            assertEquals(1, files.count(), "nothing is left lying around");
+        }
+    }
+}
