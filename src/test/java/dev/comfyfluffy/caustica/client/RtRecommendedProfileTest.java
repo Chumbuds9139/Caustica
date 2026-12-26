@@ -184,7 +184,7 @@ class RtRecommendedProfileTest {
         RtRecommendedProfile.Profile p = RtRecommendedProfile.recommend(rtx40(20, true, 1920, 1080));
         assertEquals(Tier.STANDARD, p.tier());
         // The cost settings of the reference player's own config.
-        assertEquals(new RtRecommendedProfile.Effects(1, 4, true, true, true, true, true, 8, 1.0f, 64.0f, 7),
+        assertEquals(new RtRecommendedProfile.Effects(1, 4, true, true, true, true, true, 4, 1.0f, 64.0f, 7),
                 p.tier().effects());
     }
 

@@ -1421,8 +1421,12 @@ public final class CausticaConfig {
              */
             public static final IntSetting RESTIR_MAX_AGE =
                     clampedInt("caustica.rt.restirMaxAge", "lights.restir-max-age", 30, 4, 240);
+            /**
+             * Four are as good as eight now that surfaces know which lamps reach them (lampsight.slang), and in a hall
+             * with 130,000 lamps they are 2.7 ms faster on an RTX 4050 (F8, 2026-12-26).
+             */
             public static final IntSetting RIS_CANDIDATES =
-                    intAtLeast("caustica.rt.risCandidates", "lights.ris-candidates", 8, 0);
+                    intAtLeast("caustica.rt.risCandidates", "lights.ris-candidates", 4, 0);
             public static final FloatSetting MIN_FILL_RATIO =
                     finiteFloat("caustica.rt.lightMinFillRatio", "lights.min-fill-ratio", 0.25f);
             /**

@@ -441,9 +441,10 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 //                  them costs.
 //   HIDDEN_LAMPS:  lamps are picked without asking which can be seen from the place (see lampsight.slang), so the test
 //                  shows what asking costs. The picture has more grain.
-//   PANES_TWICE:   pass B follows the ways through glass and off it from the first face on, though pass A has done so for
-//                  the guides (see lookBeyond in guides.slang), and the fainter part of a glass or water pixel is worked
-//                  out like the other (see FAINT_SHARE in world.rgen), so the test shows what the two save.
+//   PANES_ONCE:    pass B begins where the ways through glass and off it end, which pass A follows for the guides (see
+//                  lookBeyond in guides.slang), instead of following them once more from the first face on.
+//   FAINT_MIRROR:  the light cache stands in for what glass and water mirror faintly (see FAINT_SHARE in world.rgen).
+//                  Both are less work, and yet the two together took 4 to 6 ms longer in a hall of glass on an RTX 4050.
 //   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
 //                  each of them costs.
 //   SHADOWS_IN_TWO: a shadow ray looks for solid blocks first and only asks glass, leaves and plants if there are none.
@@ -451,7 +452,8 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 public static const uint FEATURE_PROBE_SHADOWS_IN_TWO = 134217728u;
 public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
 public static const uint FEATURE_PROBE_HIDDEN_LAMPS = 536870912u;
-public static const uint FEATURE_PROBE_PANES_TWICE = 1073741824u;
+public static const uint FEATURE_PROBE_PANES_ONCE = 1073741824u;
+public static const uint FEATURE_PROBE_FAINT_MIRROR = 33554432u;
 public static const uint FEATURE_PROBE_SOLID_SHADOWS = 2147483648u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared

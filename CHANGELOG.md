@@ -125,8 +125,10 @@
   blocks. Each surface now learns which lamps reach it and picks those far more often. As bright as before.
 - **Fewer shadow rays toward lamps.** Those of bounced light that hardly adds to a pixel are drawn by lot now, and each one
   fired counts for those that were not: the same picture with less work, most of all in rooms with many lamps.
-- **Less work for what glass and water mirror.** Where it hardly adds to the picture it is worked out by lot, and the light
-  cache stands in for it. This also puts right a change in 0.5.0 that made corridors and halls of glass slower.
+- **Halls and corridors of glass are faster again.** A change in 0.5.0 that should have saved work there made them slower,
+  and is undone.
+- **RIS Light Candidates defaults to 4 (was 8).** Since surfaces know which lamps reach them, four do as well as eight, and
+  are faster among many lamps. A config that already exists keeps its value; **Apply Recommended Settings** changes it.
 - **Walking past many lamps takes no new graphics memory every time** the list of lamps is made anew, which held up frames.
 - **Caustica's own frame generation makes much better pictures.** It is what GeForce RTX 20 and 30 cards use, which have no
   DLSS Frame Generation. The sky moves with the turn of the head in generated pictures too (it stood still in them and

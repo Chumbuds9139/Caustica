@@ -228,10 +228,11 @@ public final class RtPerfSweep {
         // drawing the shadow rays toward the lamps of bounced light that hardly adds to a pixel by lot saves 0.2 to 0.5 ms.
         // Of the 5 ms that panes of glass cost the shadow rays there, asking each for its colour is one and stopping at
         // each the rest.
-        // The way they were before the first pass handed over the ways through them, and before the light cache answered
-        // for what can hardly be seen in them.
-        tests.add(new Variant("probe: glass and water worked out as before",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_TWICE));
+        // Two ways to have less work behind glass, which together took 4 to 6 ms longer there. Which of them does?
+        tests.add(new Variant("probe: ways through glass followed once",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_ONCE));
+        tests.add(new Variant("probe: faint mirror images from the light cache",
+                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_FAINT_MIRROR));
         // The same light with more grain, among lamps behind walls.
         tests.add(new Variant("lamps picked without asking which can be seen, as before",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_HIDDEN_LAMPS));

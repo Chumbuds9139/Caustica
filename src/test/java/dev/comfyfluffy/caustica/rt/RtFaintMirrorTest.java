@@ -9,7 +9,10 @@ import java.nio.file.Path;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
-/** FAINT_SHARE in world.rgen: what glass and water mirror is worked out by lot, and the light cache stands in for it. */
+/**
+ * FAINT_SHARE in world.rgen: what glass and water mirror is worked out by lot, and the light cache stands in for it. It was
+ * slower than working it all out, so only a row of the performance test does it.
+ */
 class RtFaintMirrorTest {
     @Test
     void theLightIsExactOnAverageAndNeverNegative() {
@@ -40,6 +43,9 @@ class RtFaintMirrorTest {
         String raygen = Files.readString(Path.of("shaders/world/world.rgen.slang")).replaceAll("\\s+", " ");
         assertTrue(raygen.contains("min(1.0, 1.0 / max(share * (1.0 / chance - 1.0), 1.0e-6))"));
         assertTrue(raygen.contains("if (rndf(seed) >= chance) {"));
+        assertTrue(raygen.contains("&& worldFeature(worldPush, FEATURE_PROBE_FAINT_MIRROR);"));
+        assertTrue(Files.readString(Path.of("shaders/world/guides.slang"))
+                .contains("bool together = worldFeature(worldPush, FEATURE_PROBE_PANES_ONCE);"));
         assertTrue(raygen.contains(
                 "light.add(cachedLight * standIn * (1.0 - 1.0 / chance), path.lobe); throughput /= chance;"));
     }
