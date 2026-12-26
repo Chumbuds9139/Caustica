@@ -1,0 +1,33 @@
+#version 460
+
+// The mean light of each tile of the denoised picture, for RtSteadiness: the F8 performance test follows how the light
+// wanders while nothing moves. Every second pixel each way will do.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0, set = 0, rgba16f) uniform readonly image2D colorImage;
+layout(std430, binding = 1, set = 0) writeonly buffer Tiles {
+    float light[];
+} tiles;
+
+layout(push_constant) uniform Push {
+    uint first; // where the frame's tiles begin
+} push;
+
+const int TILE = 32; // RtSteadiness.TILE
+
+void main() {
+    ivec2 size = imageSize(colorImage);
+    ivec2 grid = size / TILE;
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(tile, grid))) {
+        return;
+    }
+    float sum = 0.0;
+    for (int y = 0; y < TILE; y += 2) {
+        for (int x = 0; x < TILE; x += 2) {
+            vec3 rgb = imageLoad(colorImage, tile * TILE + ivec2(x, y)).rgb;
+            sum += dot(clamp(rgb, vec3(0.0), vec3(1000.0)), vec3(0.2126, 0.7152, 0.0722));
+        }
+    }
+    tiles.light[push.first + uint(tile.y * grid.x + tile.x)] = sum * (4.0 / float(TILE * TILE));
+}

@@ -140,7 +140,8 @@
 - **"Apply Recommended Settings" suits GeForce RTX 20 and 30 cards.** It turns Caustica's own frame generation on, picks the
   newest DLSS model there too, and estimates the speed of both generations from published path tracing results instead of
   a guess. At 1080p it now goes down to DLSS Ultra Performance when a card measures far too slow for Performance.
-- **The F8 test lists what Caustica's own frame generation costs.**
+- **The F8 test lists what Caustica's own frame generation costs**, and how much the light wandered over resting surfaces
+  in each of its rows.
 
 ## 0.5.0 — 2026-12-24
 

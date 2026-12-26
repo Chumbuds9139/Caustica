@@ -3,8 +3,9 @@ package dev.comfyfluffy.caustica.rt;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
+import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import dev.comfyfluffy.caustica.rt.entity.RtEntities;
-import dev.comfyfluffy.caustica.rt.terrain.RtDistantHorizonsTerrain;
+import dev.comfyfluffy.caustica.rt.pipeline.RtSteadiness;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +26,8 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.sdl.SDLVideo;
 import org.lwjgl.sdl.SDL_DisplayMode;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
  * One-key GPU cost breakdown of the ray tracing passes, with a list of the last stutters ({@link RtSlowFrames}).
@@ -46,6 +49,8 @@ import org.lwjgl.sdl.SDL_DisplayMode;
  * 1-2 ms low in every test that had no SER hold. Settings are changed in memory only, are restored after every variant and when
  * the sweep ends or is cancelled, and are never written to the config file.
  *
+ * <p>Each row also says how much the light wandered while nothing moved ({@link RtSteadiness}).
+ *
  * <p>The player should stand still: a moving camera changes the scene between variants. Movement of
  * more than {@value #MOVE_TOLERANCE_BLOCKS} blocks is flagged in the report.
  */
@@ -59,25 +64,36 @@ public final class RtPerfSweep {
     /** Key in the stage totals for the whole RT frame without its two trace passes. */
     static final String REST = "rest";
 
-    /** Sections the graphics card builds again in every frame of the row about that; walking needs two to six a frame. */
-    private static final int SECTIONS_BUILT_AGAIN = 5;
     /** What a row's frames must have cost the graphics card beside them to be worth a note, as a share of their time. */
     private static final double WORTH_A_NOTE = 0.01;
 
-    private record Variant(String name, boolean baseline, Runnable apply, Runnable everyFrame) {
+    private record Variant(String name, boolean baseline, Runnable apply) {
         Variant(String name, Runnable apply) {
-            this(name, false, apply, () -> { });
+            this(name, false, apply);
         }
     }
 
-    /** @param meanwhile what the graphics card prepared beside the frames of the row, or empty */
+    /**
+     * @param meanwhile what the graphics card prepared beside the frames of the row, or empty
+     * @param wander    {@link RtSteadiness#read}, or null
+     */
     record Result(String name, boolean baseline, double indirectMs, double primaryMs, double gpuFrameMs,
-                  double frameMs, int samples, int serHeldSamples, String meanwhile) {
+                  double frameMs, int samples, int serHeldSamples, String meanwhile, double[] wander) {
         Result(String name, boolean baseline, double indirectMs, double primaryMs, double gpuFrameMs,
                double frameMs, int samples) {
-            this(name, baseline, indirectMs, primaryMs, gpuFrameMs, frameMs, samples, 0, "");
+            this(name, baseline, indirectMs, primaryMs, gpuFrameMs, frameMs, samples, 0, "", null);
+        }
+
+        Result withWander(double[] value) {
+            return new Result(name, baseline, indirectMs, primaryMs, gpuFrameMs, frameMs, samples, serHeldSamples, meanwhile, value);
         }
     }
+
+    /** The graphics card is done with a frame this many frames later. */
+    private static final int FRAMES_UNDER_WAY = 10;
+    private RtSteadiness steadiness;
+    /** How many frames of the current row {@link #steadiness} has noted. */
+    private int lightNoted;
 
     private final List<Variant> variants = new ArrayList<>();
     private final List<Result> results = new ArrayList<>();
@@ -170,6 +186,7 @@ public final class RtPerfSweep {
         boolean simpleReflections = CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value();
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
+        float sharcBlend = CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
         // Rain closes the cloud deck and makes the ground reflect it, so two reports only compare in the same weather;
         // the sun's height decides how far its shadow rays run, so the time (0 = 6 in the morning) is there too.
@@ -200,6 +217,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             CausticaConfig.Rt.Sharc.START_BOUNCE.set(sharcStart);
+            CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.set(sharcBlend);
             RtComposite.perfProbes = 0;
             RtAccel.probeLeftOut = 0;
         };
@@ -227,7 +245,8 @@ public final class RtPerfSweep {
         // Answered on 2026-12-26: the light cache from the first bounce on instead of the second makes no difference, and
         // drawing the shadow rays toward the lamps of bounced light that hardly adds to a pixel by lot saves 0.2 to 0.5 ms.
         // Of the 5 ms that panes of glass cost the shadow rays there, asking each for its colour is one and stopping at
-        // each the rest.
+        // each the rest. Mobs, items and signs take 1.2 ms there; distant terrain, filling the sky maps and building terrain
+        // beside the frames all make no difference that shows.
         // Two ways to have less work behind glass, which together took 4 to 6 ms longer there. Which of them does?
         tests.add(new Variant("probe: ways through glass followed once",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_ONCE));
@@ -248,16 +267,19 @@ public final class RtPerfSweep {
         // Rooms full of signs, frames and heads.
         tests.add(new Variant("probe: terrain only (no mobs, items, signs)",
                 () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_ENTITY | 1 << RtAccel.KIND_PARTICLES));
-        if (RtDistantHorizonsTerrain.INSTANCE.tableLimit() > 0) {
-            tests.add(new Variant("probe: without distant terrain", () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_DISTANT));
+        // For the last column: which of the ways to save rays makes the light wander? Two rays per pixel show how much of it
+        // is mere grain.
+        if (sharc) {
+            tests.add(new Variant("light cache off", () -> CausticaConfig.Rt.Sharc.ENABLED.set(false)));
+            tests.add(new Variant("light cache remembers four times as long",
+                    () -> CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.set(sharcBlend / 4.0f)));
         }
-        if (skyCache || fog) {
-            tests.add(new Variant("probe: sky cache and sun map not filled anew",
-                    () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_KEEP_SKY_MAPS));
+        if (restir) {
+            tests.add(new Variant("ReSTIR off", () -> CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(false)));
         }
-        // New terrain keeps the graphics card busy beside the frames. Same picture.
-        tests.add(new Variant("probe: " + SECTIONS_BUILT_AGAIN + " pieces of terrain built in every frame", false, () -> { },
-                () -> RtTerrain.buildSomeAgain(SECTIONS_BUILT_AGAIN)));
+        if (spp == 1) {
+            tests.add(new Variant("samples per pixel 1 -> 2", () -> CausticaConfig.Rt.Composite.SPP.set(2)));
+        }
         if (spp > 1) {
             tests.add(new Variant("samples per pixel " + spp + " -> 1", () -> CausticaConfig.Rt.Composite.SPP.set(1)));
         }
@@ -289,7 +311,7 @@ public final class RtPerfSweep {
     }
 
     private static Variant baselineVariant() {
-        return new Variant("your settings (baseline)", true, () -> { }, () -> { });
+        return new Variant("your settings (baseline)", true, () -> { });
     }
 
     private void beginVariant(int index) {
@@ -358,7 +380,9 @@ public final class RtPerfSweep {
             }
         }
         frameInVariant++;
-        variants.get(variantIndex).everyFrame.run();
+        if (frameInVariant == FRAMES_UNDER_WAY) {
+            readLight();
+        }
         int warmup = variantIndex == 0 ? FIRST_WARMUP_FRAMES : WARMUP_FRAMES;
         if (samples == 0) {
             preparedBefore = RtSlowFrames.Prepared.now();
@@ -386,13 +410,35 @@ public final class RtPerfSweep {
         if (samples >= MEASURE_FRAMES || frameInVariant > warmup + MEASURE_FRAMES * 3) {
             Variant v = variants.get(variantIndex);
             results.add(new Result(v.name, v.baseline, median(indirect, samples), median(primary, samples),
-                    median(gpuFrame, samples), median(interval, samples), samples, serHeldSamples, meanwhile()));
+                    median(gpuFrame, samples), median(interval, samples), samples, serHeldSamples, meanwhile(), null));
             if (variantIndex + 1 < variants.size()) {
                 beginVariant(variantIndex + 1);
             } else {
                 finish(false);
             }
         }
+    }
+
+    /** While a row is measured, have the light of the denoised picture noted, which must be ready to be read. */
+    void noteLight(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage picture) {
+        int warmup = variantIndex == 0 ? FIRST_WARMUP_FRAMES : WARMUP_FRAMES;
+        if (!running() || frameInVariant <= warmup || lightNoted >= MEASURE_FRAMES) {
+            return;
+        }
+        if (steadiness == null) {
+            steadiness = new RtSteadiness(ctx, picture, MEASURE_FRAMES);
+        }
+        if (steadiness.fits(picture)) {
+            steadiness.record(cmd, stack, picture, lightNoted++);
+        }
+    }
+
+    /** Add what was noted during the last row to its result. */
+    private void readLight() {
+        if (steadiness != null && lightNoted > 0 && !results.isEmpty()) {
+            results.add(results.removeLast().withWander(steadiness.read(lightNoted)));
+        }
+        lightNoted = 0;
     }
 
     /** What the graphics card prepared beside the frames of this row, if it was more than a trifle. */
@@ -413,6 +459,14 @@ public final class RtPerfSweep {
             restore.run();
         }
         variantIndex = -1;
+        RtContext gpu = RtContext.currentOrNull();
+        if (steadiness != null && gpu != null) {
+            gpu.waitIdle();
+            readLight();
+            steadiness.destroy();
+        }
+        steadiness = null;
+        lightNoted = 0;
         if (cancelled) {
             say(Component.translatable("caustica.options.perfTest.cancelled"), false);
             return;
@@ -474,8 +528,8 @@ public final class RtPerfSweep {
         if (context != null) {
             sb.append("settings: ").append(context).append('\n');
         }
-        sb.append(String.format(Locale.ROOT, "%-52s %9s %9s %9s %9s %9s %8s%n", "setting", "indirect", "saved",
-                "primary", "RT frame", "saved", "FPS"));
+        sb.append(String.format(Locale.ROOT, "%-52s %9s %9s %9s %9s %9s %8s %11s%n", "setting", "indirect", "saved",
+                "primary", "RT frame", "saved", "FPS", "wander %"));
         boolean anySerHeld = false;
         double minBase = Double.MAX_VALUE;
         double maxBase = -Double.MAX_VALUE;
@@ -492,8 +546,8 @@ public final class RtPerfSweep {
             if (r.baseline) {
                 minBase = Math.min(minBase, r.indirectMs);
                 maxBase = Math.max(maxBase, r.indirectMs);
-                sb.append(String.format(Locale.ROOT, "%-52s %9.2f %9s %9.2f %9.2f %9s %8.1f%s%n", r.name,
-                        r.indirectMs, "", r.primaryMs, r.gpuFrameMs, "", fps(r), note));
+                sb.append(String.format(Locale.ROOT, "%-52s %9.2f %9s %9.2f %9.2f %9s %8.1f %11s%s%n", r.name,
+                        r.indirectMs, "", r.primaryMs, r.gpuFrameMs, "", fps(r), wander(r), note));
                 continue;
             }
             Result before = i > 0 && results.get(i - 1).baseline ? results.get(i - 1) : null;
@@ -505,8 +559,8 @@ public final class RtPerfSweep {
             if (!Double.isNaN(spread) && spread > Math.abs(saved)) {
                 note += String.format(Locale.ROOT, "  (noisy: baselines around it differ by %.2f)", spread);
             }
-            sb.append(String.format(Locale.ROOT, "  %-50s %9.2f %+9.2f %9.2f %9.2f %+9.2f %8.1f%s%n", r.name,
-                    r.indirectMs, -saved, r.primaryMs, r.gpuFrameMs, -frameSaved, fps(r), note));
+            sb.append(String.format(Locale.ROOT, "  %-50s %9.2f %+9.2f %9.2f %9.2f %+9.2f %8.1f %11s%s%n", r.name,
+                    r.indirectMs, -saved, r.primaryMs, r.gpuFrameMs, -frameSaved, fps(r), wander(r), note));
         }
         if (maxBase >= minBase) {
             sb.append(String.format(Locale.ROOT, "baseline range over the test: %.2f - %.2f ms (drift %.2f ms)%n",
@@ -528,7 +582,9 @@ public final class RtPerfSweep {
         }
         sb.append("'saved' is the time a change removes from the indirect pass and from the whole RT frame, "
                 + "relative to the mean of the baselines measured just before and after it (negative = cheaper, "
-                + "positive = the option turned off was saving that much). FPS includes CPU time.\n");
+                + "positive = the option turned off was saving that much). FPS includes CPU time. 'wander' is how "
+                + "much the light of a patch of the picture strayed while nothing moved: of the middle patch / of the "
+                + "tenth that strays most.\n");
         return sb.toString();
     }
 
@@ -542,6 +598,10 @@ public final class RtPerfSweep {
             return value.applyAsDouble(before != null ? before : after);
         }
         return Double.NaN;
+    }
+
+    private static String wander(Result r) {
+        return r.wander == null ? "-" : String.format(Locale.ROOT, "%.2f/%.2f", 100.0 * r.wander[0], 100.0 * r.wander[1]);
     }
 
     private static double fps(Result r) {
