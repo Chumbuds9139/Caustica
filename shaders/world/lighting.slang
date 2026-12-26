@@ -698,6 +698,19 @@ public int2 restirSpatialOffset(uint sampleIndex, uint hash) {
     return int2(int(round(f.x + jitterX)), int(round(f.y + jitterY)));
 }
 
+// PackedRestirReservoir.meta: the candidates in the low bits, and whether the shadow ray found something in front of the
+// lamp. This place does not take up such a lamp in the next frame, only to send one more ray into the same wall. RTXDI does
+// it like that (RTXDI_StoreVisibilityInDIReservoir with discardIfInvisible).
+static const uint RESTIR_META_M = 0x7fffu;
+static const uint RESTIR_META_UNSEEN = 0x8000u;
+
+// After restirStore, by the pixel that owns the record.
+public void restirMarkUnseen(uint pixelIndex) {
+    if (pc.restirCurrentAddr == 0 || !restirRecordInRange(pixelIndex)) return;
+    DevicePtr<PackedRestirReservoir> records = DevicePtr<PackedRestirReservoir>(pc.restirCurrentAddr);
+    records[pixelIndex].meta = records[pixelIndex].meta | RESTIR_META_UNSEEN;
+}
+
 public void restirStore(Reservoir r, uint pixelIndex, float3 surfacePos, float3 surfaceNormal,
                  bool twoSided) {
     if (pc.restirCurrentAddr == 0
@@ -780,8 +793,14 @@ public Reservoir restirSpatiotemporal(LampPick fresh, uint freshCandidates, uint
                 continue;
             }
             foundSame = foundSame || same;
-            float acceptedM = min(min(float(record.meta & 0xffffu), same ? restirTemporalMCap() : RESTIR_SPATIAL_M_CAP),
+            float acceptedM = min(min(float(record.meta & RESTIR_META_M), same ? restirTemporalMCap() : RESTIR_SPATIAL_M_CAP),
                     RESTIR_MAX_M - M);
+            if (same && (record.meta & RESTIR_META_UNSEEN) != 0u) {
+                // Its candidates count, or what is left would be too bright. They found no light. Not so for neighbours:
+                // what is hidden from them may be seen from here, and the lit side of every shadow's edge would get dark.
+                M += max(acceptedM, 0.0);
+                continue;
+            }
             float3 lampPos = restirPlace(record.sampleCameraRelative);
             float3 lampNormal = restirUnpackNormal(record.sampleNormal);
             if (!(acceptedM > 0.0) || !restirValidJacobian(lampPos, lampNormal, restirPlace(record.surfaceCameraRelative),

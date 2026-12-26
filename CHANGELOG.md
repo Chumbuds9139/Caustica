@@ -149,6 +149,8 @@
   and is undone.
 - **RIS Light Candidates defaults to 4 (was 8).** Since surfaces know which lamps reach them, four do as well as eight, and
   are faster among many lamps. A config file that still has the old default takes up the new one, once.
+- **Less grain where many lamps are hidden.** ReSTIR forgets a lamp that turned out to be behind something, as NVIDIA's own
+  does, instead of trying it again in the next frame.
 - **ReSTIR Neighbours defaults to 2 (was 4)**, which looks the same and is less work. As above, a config file that
   still has the old default takes up the new one, once.
 - **Less work for every shadow ray that passes glass, leaves or mobs**, and a main shader that keeps fewer things at a time.
