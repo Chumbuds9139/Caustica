@@ -447,8 +447,8 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     bool hasGridCell = findLightGridCell(gridLookup, gridCell, gridCellCoord);
     uint candidateCount = min(max(requestedCandidateCount, 1u), worldPush.risCandidates);
     r.M = float(candidateCount);
-    // Deterministically stratify the proposal mixture. At the default M=8 this schedules exactly four known, three
-    // local and one global candidate (six local and two global where no lamp is known), with every lane taking the
+    // Deterministically stratify the proposal mixture. At the default M=4 this schedules exactly two known, one local
+    // and one global candidate (three local and one global where no lamp is known), with every lane taking the
     // same branch for a given candidate. Counts that are not divisible by four use the nearest practical split with at
     // least one global candidate; M=1 is global-only so the estimator retains full support.
     // Half of the candidates are lamps whose light has got here before. The odds of each count all the ways it could

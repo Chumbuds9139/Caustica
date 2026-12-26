@@ -120,8 +120,8 @@ public final class RtRecommendedProfile {
      */
     public enum Tier {
         LOW(0.9, new Effects(1, 3, true, true, true, true, true, 4, 0.5f, 48.0f, 5)),
-        STANDARD(1.0, new Effects(1, 4, true, true, true, true, true, 8, 1.0f, 64.0f, 7)),
-        HIGH(1.25, new Effects(1, 5, true, true, true, false, false, 12, 1.5f, 96.0f, 7)),
+        STANDARD(1.0, new Effects(1, 4, true, true, true, true, true, 4, 1.0f, 64.0f, 7)),
+        HIGH(1.25, new Effects(1, 5, true, true, true, false, false, 8, 1.5f, 96.0f, 7)),
         ULTRA(1.8, new Effects(1, 6, false, false, false, false, false, 16, 2.0f, 128.0f, 7));
 
         private final double cost;

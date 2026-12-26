@@ -145,8 +145,8 @@ bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pi
 // stands in for it either way, and a path that is drawn only brings what differs from that, counted for those that were
 // not drawn. On average that is the exact light, without more noise to be seen. Behind further panes the chance is no
 // better than that of any path as faint (see survivesRoulette), however bright the room is that they mirror. In a hall of
-// glass, working all of it out took 5 ms of a 40 ms frame on an RTX 4050, and 4 ms with the share alone as the chance
-// (F8, 2026-12-26).
+// glass, though, all of this was no faster than working everything out (see FEATURE_PROBE_FAINT_MIRROR), so it is only
+// done in a row of the performance test.
 static const float FAINT_SHARE = 0.08;
 
 // A lamp that shines on a surface only scattered light has reached is, to the eye, a small part of what bounces into a
@@ -830,7 +830,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else live
         // on what it once was.
         //
-        // The fainter part of a split pixel may ask at every surface (see FAINT_SHARE), but the entry lacks what only the
+        // The fainter part of a split pixel could ask at every surface (see FAINT_SHARE), but the entry lacks what only the
         // eye sees, the fill light of night vision, and has a small glow such as a mob's eyes only as an average.
         bool blurred = path.scatteredRough
                 && bounce >= max(int(worldPush.sharcParams2.x), path.updatesSharc ? 2 : 1)
@@ -839,7 +839,7 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         bool inEntry = !(path.showCelestial && worldPush.nightVision.w > 0.0)
                 && (!shines || (lampSamplingOn() && payloadEmitterInList()));
         bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc && inEntry
-                && !worldFeature(worldPush, FEATURE_PROBE_PANES_TWICE);
+                && worldFeature(worldPush, FEATURE_PROBE_FAINT_MIRROR);
         if (sharcEnabled() && sharcReady(worldPush)
                 && (blurred || fainterPart)
                 && !exactSpecular

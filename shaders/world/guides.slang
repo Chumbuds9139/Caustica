@@ -215,8 +215,8 @@ struct Beyond {
 
 // Follows one part of a split pixel to what is seen at its end, through everything the eye can look through.
 //
-// The path pass B takes goes the same way as long as it meets nothing but panes, so it is brought along. What waits for
-// it in the queue in the end begins behind the last of them and comes with the surface found there, and pass B need
+// The path pass B takes goes the same way as long as it meets nothing but panes, so it can be brought along (see
+// `together`). What waits for it in the queue in the end begins behind the last of them and comes with the surface found there, and pass B need
 // not trace any of that again. At each further pane chance decides, as it does in pass B, whether the path goes on or is
 // thrown back there. It also stays behind when the next face is water, or a pane too far away. All samples of a pixel
 // share what chance has decided here.
@@ -247,8 +247,9 @@ Beyond lookBeyond(PathSegment queued, uint record, bool split, uint cullMask, fl
     MediumStack medium = path.medium;
     float rayConeWidth = path.rayConeWidth;
     int bounceCap = int(worldPush.maxBounces & 0xFFu);
-    // The path is still where this walk is. (One row of the performance test leaves it at the first face.)
-    bool together = !worldFeature(worldPush, FEATURE_PROBE_PANES_TWICE);
+    // The path is still where this walk is. It only comes along in one row of the performance test: with the surface at
+    // the end handed over, pass B had fewer rays to trace, but took longer.
+    bool together = worldFeature(worldPush, FEATURE_PROBE_PANES_ONCE);
     if (!together) {
         storePathSegment(record, path, split);
     }
