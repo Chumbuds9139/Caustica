@@ -236,6 +236,7 @@ public final class RtVideoOptions {
             weatherLighting(),
             metallicShininess(),
             glassFrames(),
+            thickRails(),
         };
     }
 
@@ -421,6 +422,18 @@ public final class RtVideoOptions {
             value -> {
                 setting.set(value);
                 RtTerrain.requestFullClear(); // the frames are part of each section's mesh
+            });
+    }
+
+    private static OptionInstance<Boolean> thickRails() {
+        BooleanSetting setting = CausticaConfig.Rt.Terrain.THICK_RAILS;
+        return OptionInstance.createBoolean(
+            "caustica.options.rt.thickRails",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.thickRails.tooltip")),
+            setting.value(),
+            value -> {
+                setting.set(value);
+                RtTerrain.requestFullClear(); // the rails are part of each section's mesh
             });
     }
 

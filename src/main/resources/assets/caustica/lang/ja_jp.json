@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "連結",
 	"caustica.options.rt.glassFrames.hidden": "非表示",
 	"caustica.options.rt.glassFrames.vanilla": "バニラ",
+	"caustica.options.rt.thickRails": "立体的なレール",
+	"caustica.options.rt.thickRails.tooltip": "レールに厚みが付き、金属部分が枕木より高くなります。オフ：バニラと同じ平らな絵。独自のレールモデルを持つリソースパックはそのままです。",
 	"caustica.options.rt.imageMenuHeader": "描画とアップスケーリング",
 	"caustica.options.rt.displayMenuHeader": "ディスプレイ",
 	"caustica.options.rt.worldMenuHeader": "ワールド",

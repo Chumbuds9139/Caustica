@@ -123,6 +123,9 @@
 - **Lamp light is much steadier in houses full of lamps.** Surfaces also tried the lamps behind walls and floors, whose light
   never gets there, and what the denoiser made of the resulting grain was patches of light that slowly wandered over the
   blocks. Each surface now learns which lamps reach it and picks those far more often. As bright as before.
+- **Rails have thickness.** They were a picture that lies above the ground, as in vanilla. The metal now stands above the
+  sleepers, cut out of the texture that the resource pack gives them, also in bends and on slopes. **Solid Rails** in the
+  video settings switches it off.
 - **Fewer shadow rays toward lamps.** Those of bounced light that hardly adds to a pixel are drawn by lot now, and each one
   fired counts for those that were not: the same picture with less work, most of all in rooms with many lamps.
 - **Halls and corridors of glass are faster again.** A change in 0.5.0 that should have saved work there made them slower,

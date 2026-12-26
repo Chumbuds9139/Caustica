@@ -825,12 +825,14 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
 
     // Parallax Occlusion Mapping: restrict relief to the opaque geometry bucket so leaves, plants,
     // grass overlays and translucent blocks cannot shade a different texel than the one that
-    // established their any-hit coverage. The height walk goes on past the border of the face.
+    // established their any-hit coverage. The same goes for what was cut out of a picture with holes (RtRailShape),
+    // which has nothing beside it. The height walk goes on past the border of the face.
     ParallaxHit terrainParallax = parallaxFlat(uv, n);
     // Relief is a view-dependent texel shift: it is visible where the camera or a mirror looks at the
     // surface, and nowhere in the cosine-weighted, denoised average a diffuse bounce feeds into. Marching
     // the height field there was a large share of the indirect pass for no visible difference.
-    if (cameraOrMirrorRay && hit.geometry == BUCKET_SOLID && materialHeader.model == MATERIAL_OPAQUE) {
+    if (cameraOrMirrorRay && hit.geometry == BUCKET_SOLID && materialHeader.model == MATERIAL_OPAQUE
+            && (pr.flags & TERRAIN_PRIM_CUTOUT) == 0u) {
         terrainParallax = parallaxTrace(pc, hit, materialHeader, uv, blockScale, n, tp0, tp1, tp2,
                 uv0, uv1, uv2, vdir, true, pr.flags);
         uv = terrainParallax.uv;

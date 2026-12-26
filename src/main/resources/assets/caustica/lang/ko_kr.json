@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "연결",
 	"caustica.options.rt.glassFrames.hidden": "숨김",
 	"caustica.options.rt.glassFrames.vanilla": "바닐라",
+	"caustica.options.rt.thickRails": "입체 레일",
+	"caustica.options.rt.thickRails.tooltip": "레일에 두께가 생기고 금속 부분이 침목보다 높아집니다. 끔: 바닐라처럼 납작한 그림입니다. 자체 레일 모델이 있는 리소스 팩은 그대로 유지됩니다.",
 	"caustica.options.rt.imageMenuHeader": "화상 및 업스케일링",
 	"caustica.options.rt.displayMenuHeader": "디스플레이",
 	"caustica.options.rt.worldMenuHeader": "월드",

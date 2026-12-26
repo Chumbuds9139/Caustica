@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Verbunden",
 	"caustica.options.rt.glassFrames.hidden": "Ausgeblendet",
 	"caustica.options.rt.glassFrames.vanilla": "Wie im Original",
+	"caustica.options.rt.thickRails": "Plastische Schienen",
+	"caustica.options.rt.thickRails.tooltip": "Schienen haben eine Dicke: Das Metall steht über den Schwellen. Aus: ein flaches Bild wie im Original. Ressourcenpakete mit eigenen Schienenmodellen behalten diese.",
 	"caustica.options.rt.imageMenuHeader": "Bild & Upscaling",
 	"caustica.options.rt.displayMenuHeader": "Anzeige",
 	"caustica.options.rt.worldMenuHeader": "Welt",

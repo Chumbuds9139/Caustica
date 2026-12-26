@@ -327,7 +327,8 @@ public final class RtSubScreens {
                 CausticaConfig.Rt.Composite.SSS,
                 CausticaConfig.Rt.Composite.WEATHER_LIGHTING,
                 CausticaConfig.Rt.Composite.METALLIC_SHININESS,
-                CausticaConfig.Rt.Terrain.GLASS_FRAMES);
+                CausticaConfig.Rt.Terrain.GLASS_FRAMES,
+                CausticaConfig.Rt.Terrain.THICK_RAILS);
     }
 
     private static List<CausticaConfig.RuntimeSetting<?>> waterSettings() {
@@ -493,7 +494,8 @@ public final class RtSubScreens {
             CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS,
             CausticaConfig.Rt.Lights.MIN_FILL_RATIO,
             CausticaConfig.Rt.Terrain.BLAS_COMPACTION,
-            CausticaConfig.Rt.Terrain.GLASS_FRAMES);
+            CausticaConfig.Rt.Terrain.GLASS_FRAMES,
+            CausticaConfig.Rt.Terrain.THICK_RAILS);
 
     /** What the reset buttons do: the defaults, in the terrain that is there as well. */
     static void resetToDefaults(List<CausticaConfig.RuntimeSetting<?>> settings) {

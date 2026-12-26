@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "相連",
 	"caustica.options.rt.glassFrames.hidden": "隱藏",
 	"caustica.options.rt.glassFrames.vanilla": "原版",
+	"caustica.options.rt.thickRails": "立體鐵軌",
+	"caustica.options.rt.thickRails.tooltip": "鐵軌有厚度，金屬部分高出枕木。關閉：和原版一樣是一張平面圖。自帶鐵軌模型的資源包不受影響。",
 	"caustica.options.rt.imageMenuHeader": "畫面與升頻",
 	"caustica.options.rt.displayMenuHeader": "顯示",
 	"caustica.options.rt.worldMenuHeader": "世界",
