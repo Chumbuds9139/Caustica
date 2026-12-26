@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Reliés",
 	"caustica.options.rt.glassFrames.hidden": "Masqués",
 	"caustica.options.rt.glassFrames.vanilla": "D'origine",
+	"caustica.options.rt.thickRails": "Rails en relief",
+	"caustica.options.rt.thickRails.tooltip": "Les rails ont une épaisseur : le métal dépasse des traverses. Désactivé : une image plate comme à l'origine. Les packs qui ont leurs propres modèles de rails les gardent.",
 	"caustica.options.rt.imageMenuHeader": "Image & upscale",
 	"caustica.options.rt.displayMenuHeader": "Affichage",
 	"caustica.options.rt.worldMenuHeader": "Monde",

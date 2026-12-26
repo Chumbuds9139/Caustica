@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Unite",
 	"caustica.options.rt.glassFrames.hidden": "Nascoste",
 	"caustica.options.rt.glassFrames.vanilla": "Originali",
+	"caustica.options.rt.thickRails": "Binari in rilievo",
+	"caustica.options.rt.thickRails.tooltip": "I binari hanno uno spessore: il metallo sporge dalle traversine. Disattivato: un'immagine piatta come nell'originale. I pacchetti con modelli propri li mantengono.",
 	"caustica.options.rt.imageMenuHeader": "Immagine e upscaling",
 	"caustica.options.rt.displayMenuHeader": "Schermo",
 	"caustica.options.rt.worldMenuHeader": "Mondo",

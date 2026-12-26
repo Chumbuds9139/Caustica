@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Unidos",
 	"caustica.options.rt.glassFrames.hidden": "Ocultos",
 	"caustica.options.rt.glassFrames.vanilla": "Originales",
+	"caustica.options.rt.thickRails": "Raíles con volumen",
+	"caustica.options.rt.thickRails.tooltip": "Los raíles tienen grosor: el metal sobresale de las traviesas. Desactivado: una imagen plana como en el original. Los paquetes con modelos de raíl propios los conservan.",
 	"caustica.options.rt.imageMenuHeader": "Imagen y escalado",
 	"caustica.options.rt.displayMenuHeader": "Pantalla",
 	"caustica.options.rt.worldMenuHeader": "Mundo",

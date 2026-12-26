@@ -53,6 +53,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.BaseFireBlock;
+import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
@@ -262,6 +263,7 @@ final class RtTerrainMesher {
         fluidCapture.cur = mesh;
         boolean boostLamps = CausticaConfig.Rt.Lights.BOOST_WEAK_LAMPS.value();
         capture.glassFrames = CausticaConfig.Rt.Terrain.GLASS_FRAMES.get();
+        capture.thickRails = CausticaConfig.Rt.Terrain.THICK_RAILS.value();
         Predicate<BlockState> seeThrough = s -> {
             BlockStateModel model = modelSet.get(s);
             return model != null && model.hasMaterialFlag(BakedQuad.FLAG_TRANSLUCENT);
@@ -368,7 +370,8 @@ final class RtTerrainMesher {
      */
     private record ModelNotes(RtMaterialRegistry.Snapshot materials, ConcurrentHashMap<BlockState, Float> gains,
                               ConcurrentHashMap<BlockState, Boolean> pictures,
-                              ConcurrentHashMap<TextureAtlasSprite, Optional<RtGlassLook>> glass) {
+                              ConcurrentHashMap<TextureAtlasSprite, Optional<RtGlassLook>> glass,
+                              ConcurrentHashMap<TextureAtlasSprite, Optional<RtRailShape>> rails) {
     }
 
     private static volatile ModelNotes modelNotes;
@@ -377,7 +380,7 @@ final class RtTerrainMesher {
         ModelNotes notes = modelNotes;
         if (notes == null || notes.materials != materials) {
             modelNotes = notes = new ModelNotes(materials, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
-                    new ConcurrentHashMap<>());
+                    new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
         }
         return notes;
     }
@@ -388,6 +391,15 @@ final class RtTerrainMesher {
             NativeImage image = ((SpriteContentsAccessor) contents).caustica$originalImage();
             return image == null || contents.isAnimated() ? Optional.empty()
                     : Optional.ofNullable(RtGlassLook.of(image::getPixel, contents.width(), contents.height()));
+        }).orElse(null);
+    }
+
+    private static RtRailShape railShape(RtMaterialRegistry.Snapshot materials, TextureAtlasSprite sprite) {
+        return modelNotes(materials).rails.computeIfAbsent(sprite, key -> {
+            SpriteContents contents = key.contents();
+            NativeImage image = ((SpriteContentsAccessor) contents).caustica$originalImage();
+            return image == null || contents.isAnimated() ? Optional.empty()
+                    : Optional.ofNullable(RtRailShape.of(image::getPixel, contents.width(), contents.height()));
         }).orElse(null);
     }
 
@@ -627,6 +639,8 @@ final class RtTerrainMesher {
         boolean flatPictures;
         /** {@link CausticaConfig.Rt.Terrain#GLASS_FRAMES}. */
         String glassFrames;
+        /** {@link CausticaConfig.Rt.Terrain#THICK_RAILS}. */
+        boolean thickRails;
         private final RtGlassJoins glassJoins = new RtGlassJoins();
         private final RtConnectedGlass glassCutter = new RtConnectedGlass();
 
@@ -826,6 +840,10 @@ final class RtTerrainMesher {
             if (n == 0) {
                 return;
             }
+            if (thickRails && n <= 2 && state.getBlock() instanceof BaseRailBlock && thickRail(n)) {
+                pendingCount = 0;
+                return;
+            }
             if (n >= 2 && n <= RESOLVE_CAP) {
                 RtCoplanarQuads.resolve(pending, n);
                 RtInsideOutBoxes.mark(pending, n);
@@ -837,6 +855,35 @@ final class RtTerrainMesher {
                 }
             }
             pendingCount = 0;
+        }
+
+        /**
+         * Emit the current block, a rail, with some thickness ({@link RtRailShape}). False, with nothing emitted, if its
+         * model is more than a picture on the ground or a slope, or the picture has no rails that could be cut out.
+         */
+        private boolean thickRail(int n) {
+            PendingQuad q = pending.get(0);
+            PendingQuad back = pending.get(n - 1);
+            if (q.sprite == null || back.sprite != q.sprite || n == 2 && Math.abs(q.y[0] + q.y[1] + q.y[2] + q.y[3]
+                    - back.y[0] - back.y[1] - back.y[2] - back.y[3]) > 1.0e-3f || q.emission > 0.0f || q.translucent) {
+                return false;
+            }
+            RtRailShape shape = railShape(materials, q.sprite);
+            TextureAtlasSprite sprite = q.sprite;
+            q.solidPiece = true;
+            boolean raised = shape != null
+                    && shape.raise(q, sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), () -> write(q, 0.0f));
+            q.solidPiece = false;
+            if (raised && !view.getBlockState(cullPos.setWithOffset(pos, Direction.DOWN)).isSolidRender()
+                    | Math.abs(q.ny) < 0.99f) {
+                // Seen from below, through a glass floor or from beside a slope: the picture, on the ground.
+                for (int k = 0; k < 4; k++) {
+                    q.y[k] -= RtRailShape.BELOW_PICTURE;
+                }
+                q.twoSided = true;
+                write(q, 0.0f);
+            }
+            return raised;
         }
 
         /** At which borders of its picture a face with relief meets the same block (TERRAIN_PRIM_GOES_ON_*). */
@@ -894,6 +941,7 @@ final class RtTerrainMesher {
         private void write(PendingQuad q, float filter) {
             // Rays only ask about triangles of the cutout bucket, so what they may pass goes there.
             Geom g = q.lightOnly ? cur.backs()
+                    : q.solidPiece ? cur.opaque() // nothing left in it to look through
                     : q.translucent ? cur.translucent()
                     : q.cutout || q.flame || q.insideOut ? cur.cutout() : cur.opaque();
             int base = g.verts.size() / 3;
@@ -913,7 +961,7 @@ final class RtTerrainMesher {
             addTriUv(g, q.uv[0], q.uv[1], q.uv[2]);
             addTriUv(g, q.uv[0], q.uv[2], q.uv[3]);
             FloatArrayList prim = g.prim;
-            int goesOn = g == cur.opaque ? goesOn(q) : 0;
+            int goesOn = g == cur.opaque && !q.solidPiece ? goesOn(q) : 0;
             for (int t = 0; t < 2; t++) {
                 prim.add(q.nx);
                 prim.add(q.ny);
@@ -1014,6 +1062,8 @@ final class RtTerrainMesher {
         TextureAtlasSprite sprite;
         boolean flame;
         boolean sideOfPane;
+        /** A piece of a picture with holes that has none itself ({@link RtRailShape}). */
+        boolean solidPiece;
     }
 
     /** Append one triangle's 3 corner UVs (6 floats) from packed UVPairs (atlas-space, no sprite remap

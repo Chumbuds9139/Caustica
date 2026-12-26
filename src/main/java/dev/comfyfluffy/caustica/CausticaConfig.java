@@ -1249,6 +1249,8 @@ public final class CausticaConfig {
             /** The frames that the textures of glass blocks and panes have. Meshed in, so a change needs a full rebuild. */
             public static final StringSetting GLASS_FRAMES =
                     string("caustica.rt.glassFrames", "terrain.glass-frames", "connected", Terrain::sanitizeGlassFrames);
+            /** Rails with some thickness instead of a picture above the ground. Meshed in as well. */
+            public static final BooleanSetting THICK_RAILS = bool("caustica.rt.thickRails", "terrain.thick-rails", true);
 
             private Terrain() {
             }

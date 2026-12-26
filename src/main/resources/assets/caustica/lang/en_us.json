@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Connected",
 	"caustica.options.rt.glassFrames.hidden": "Hidden",
 	"caustica.options.rt.glassFrames.vanilla": "Vanilla",
+	"caustica.options.rt.thickRails": "Solid Rails",
+	"caustica.options.rt.thickRails.tooltip": "Rails have thickness: the metal stands above the sleepers. Off: a flat picture as in vanilla. A resource pack with its own rail models keeps them.",
 	"caustica.options.rt.imageMenuHeader": "Image & Upscaling",
 	"caustica.options.rt.displayMenuHeader": "Display",
 	"caustica.options.rt.worldMenuHeader": "World",

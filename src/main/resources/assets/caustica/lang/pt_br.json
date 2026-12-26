@@ -232,6 +232,8 @@
 	"caustica.options.rt.glassFrames.connected": "Unidas",
 	"caustica.options.rt.glassFrames.hidden": "Ocultas",
 	"caustica.options.rt.glassFrames.vanilla": "Originais",
+	"caustica.options.rt.thickRails": "Trilhos com volume",
+	"caustica.options.rt.thickRails.tooltip": "Os trilhos têm espessura: o metal fica acima dos dormentes. Desligado: uma imagem plana como no original. Pacotes com modelos próprios de trilho os mantêm.",
 	"caustica.options.rt.imageMenuHeader": "Imagem & Upscaling",
 	"caustica.options.rt.displayMenuHeader": "Tela",
 	"caustica.options.rt.worldMenuHeader": "Mundo",
