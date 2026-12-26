@@ -982,6 +982,9 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                     shot.light = rndf(seed) < chance ? shot.light / chance : float3(0.0, 0.0, 0.0);
                 }
                 float3 lamp = traceLamp(shot, hitPos, n) * estimatorScale;
+                if (shadeWithRestir && all(lamp <= 0.0) && any(shot.light > 0.0)) {
+                    restirMarkUnseen(pix.y * DispatchRaysDimensions().x + pix.x);
+                }
                 float3 lampSpecular = lamp * shot.specularShare();
                 light.add(throughput * (lamp - lampSpecular), throughput * lampSpecular, path.lobe);
                 reflected += isMetal ? lamp : lamp - lampSpecular;
