@@ -214,7 +214,7 @@ final class RtExposurePipeline {
         destroyed = true;
     }
 
-    private static long createPool(VkDevice vk, MemoryStack stack, int storageImages, int storageBuffers, String label) {
+    static long createPool(VkDevice vk, MemoryStack stack, int storageImages, int storageBuffers, String label) {
         int poolCount = (storageImages > 0 ? 1 : 0) + (storageBuffers > 0 ? 1 : 0);
         VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(poolCount, stack);
         int idx = 0;
@@ -230,7 +230,7 @@ final class RtExposurePipeline {
         return p.get(0);
     }
 
-    private static long allocateSet(VkDevice vk, MemoryStack stack, long pool, long layout, String label) {
+    static long allocateSet(VkDevice vk, MemoryStack stack, long pool, long layout, String label) {
         VkDescriptorSetAllocateInfo ai = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
                 .descriptorPool(pool).pSetLayouts(stack.longs(layout));
         LongBuffer pSet = stack.mallocLong(1);
@@ -238,7 +238,7 @@ final class RtExposurePipeline {
         return pSet.get(0);
     }
 
-    private static long createPipelineLayout(VkDevice vk, MemoryStack stack, long setLayout, int pushBytes, String label) {
+    static long createPipelineLayout(VkDevice vk, MemoryStack stack, long setLayout, int pushBytes, String label) {
         VkPipelineLayoutCreateInfo ci = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
                 .pSetLayouts(stack.longs(setLayout));
         if (pushBytes > 0) {
@@ -251,7 +251,7 @@ final class RtExposurePipeline {
         return p.get(0);
     }
 
-    private static long createComputePipeline(VkDevice vk, MemoryStack stack, long layout, long module, String label) {
+    static long createComputePipeline(VkDevice vk, MemoryStack stack, long layout, long module, String label) {
         VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack).sType$Default()
                 .stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(stack.UTF8("main"));
         VkComputePipelineCreateInfo.Buffer cpci = VkComputePipelineCreateInfo.calloc(1, stack);
@@ -262,7 +262,7 @@ final class RtExposurePipeline {
         return pPipeline.get(0);
     }
 
-    private static long loadModule(VkDevice vk, MemoryStack stack, String name) {
+    static long loadModule(VkDevice vk, MemoryStack stack, String name) {
         byte[] bytes;
         try (InputStream in = RtExposurePipeline.class.getResourceAsStream(SHADER_DIR + name)) {
             if (in == null) {

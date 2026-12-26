@@ -331,7 +331,6 @@ public final class RtComposite {
     private static final int FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216;
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets them through perfProbes, never a setting.
-    static final int FEATURE_PROBE_KEEP_SKY_MAPS = 67108864;
     static final int FEATURE_PROBE_SHADOWS_IN_TWO = 134217728;
     static final int FEATURE_PROBE_HIDDEN_LAMPS = 536870912;
     static final int FEATURE_PROBE_PANES_ONCE = 1073741824;
@@ -2594,6 +2593,7 @@ public final class RtComposite {
                 }
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // rrOutput visible to exposure histogram
+            RtPerfSweep.INSTANCE.noteLight(ctx, cmd, stack, rrOutput);
 
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw
             // pre-RR trace: RR has no notion of exposure (DLSS-RR Integration Guide §3.7 — ignore

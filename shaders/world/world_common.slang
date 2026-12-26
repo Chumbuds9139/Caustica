@@ -437,8 +437,6 @@ public static const uint FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216u;
 public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 
 // F8 performance-test probes (RtPerfSweep sets each for one row, they are never settings).
-//   KEEP_SKY_MAPS: the sky cache and the sun map stay as the last frame left them, so the test shows what filling
-//                  them costs.
 //   HIDDEN_LAMPS:  lamps are picked without asking which can be seen from the place (see lampsight.slang), so the test
 //                  shows what asking costs. The picture has more grain.
 //   PANES_ONCE:    pass B begins where the ways through glass and off it end, which pass A follows for the guides (see
@@ -450,7 +448,6 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 //   SHADOWS_IN_TWO: a shadow ray looks for solid blocks first and only asks glass, leaves and plants if there are none.
 //                  Same picture.
 public static const uint FEATURE_PROBE_SHADOWS_IN_TWO = 134217728u;
-public static const uint FEATURE_PROBE_KEEP_SKY_MAPS = 67108864u;
 public static const uint FEATURE_PROBE_HIDDEN_LAMPS = 536870912u;
 public static const uint FEATURE_PROBE_PANES_ONCE = 1073741824u;
 public static const uint FEATURE_PROBE_FAINT_MIRROR = 33554432u;

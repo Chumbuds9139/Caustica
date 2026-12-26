@@ -54,8 +54,16 @@ class RtPerfSweepTest {
     @Test
     void whatTheGraphicsCardDidBesideARowIsNoted() {
         String report = RtPerfSweep.report(List.of(new RtPerfSweep.Result("your settings (baseline)", true, 24.0, 4.0, 33.0,
-                35.0, 120, 0, "terrain 96 jobs in 310 ms")), false);
+                35.0, 120, 0, "terrain 96 jobs in 310 ms", null)), false);
         assertTrue(lineOf(report, "baseline").endsWith("(meanwhile: terrain 96 jobs in 310 ms)"), report);
+    }
+
+    @Test
+    void eachRowSaysHowMuchTheLightWandered() {
+        String report = RtPerfSweep.report(List.of(result("your settings (baseline)", true, 40.0).withWander(new double[] {0.0123, 0.0456}),
+                result("fog off", false, 37.0), result("your settings (baseline)", true, 40.0)), false);
+        assertTrue(lineOf(report, "baseline").contains("1.23/4.56"), report);
+        assertTrue(lineOf(report, "fog off").trim().endsWith("-"), "not measured: " + report);
     }
 
     private static RtPerfSweep.Result result(String name, boolean baseline, double indirectMs) {

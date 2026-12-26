@@ -443,24 +443,6 @@ public final class RtTerrain {
         }
     }
 
-    /** For the F8 test: {@code count} of the sections there are built again, other ones each time. Render thread. */
-    public static void buildSomeAgain(int count) {
-        List<SectionGeom> slots = INSTANCE.table.slots;
-        LongArrayList keys = new LongArrayList(count);
-        for (int tried = 0; tried < slots.size() && keys.size() < count; tried++) {
-            nextBuiltAgain = (nextBuiltAgain + 1) % slots.size();
-            SectionGeom g = slots.get(nextBuiltAgain);
-            if (g != null) {
-                keys.add(g.key);
-            }
-        }
-        if (!keys.isEmpty()) {
-            INSTANCE.buildAgain(keys);
-        }
-    }
-
-    private static int nextBuiltAgain;
-
     /**
      * A ray met a triangle whose corners in the acceleration structure do not fit its normal ({@link RtTerrainDamage}).
      * Render thread.
