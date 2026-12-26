@@ -15,6 +15,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -149,7 +150,7 @@ final class RtLightGridManager {
     private void runWorker(Request request) {
         try {
             RtLightHierarchy.Data data = RtLightHierarchy.build(request.input.sections,
-                    request.input.replaces.sections,
+                    request.input.replaces.sections, request.input.replaces.places,
                     request.input.rebaseX, request.input.rebaseY, request.input.rebaseZ,
                     () -> !isLatest(request.requestId));
             if (isLatest(request.requestId)) {
@@ -307,7 +308,7 @@ final class RtLightGridManager {
                 grid != null ? grid.originZ() : 0, grid != null ? grid.dimX() : 0,
                 grid != null ? grid.dimY() : 0, grid != null ? grid.dimZ() : 0,
                 uploaded.data.rebaseX(), uploaded.data.rebaseY(), uploaded.data.rebaseZ(),
-                uploaded.requestId, uploaded.input.sections,
+                uploaded.requestId, uploaded.input.sections, uploaded.data.places(),
                 grid != null ? uploaded.input.replaces : null);
         PublishedState old = published;
         // The executor's host-side timeline wait only proves that the transfer completed. It does not
@@ -418,7 +419,8 @@ final class RtLightGridManager {
                           float invGlobalPowerSum,
                           int originX, int originY, int originZ, int dimX, int dimY, int dimZ,
                           int rebaseX, int rebaseY, int rebaseZ, long generation,
-                          List<RtLightHierarchy.SectionInput> sections, int historyWord) {
+                          List<RtLightHierarchy.SectionInput> sections,
+                          Map<RtLightHierarchy.Place, RtLightHierarchy.Range> places, int historyWord) {
         private static final PublishedState EMPTY = empty(0L);
         /** WorldPushConstants.lightGeneration bit 15 (LIGHT_HISTORY_CARRIES in world_common.slang). */
         private static final int HISTORY_CARRIES = 1 << 15;
@@ -427,15 +429,16 @@ final class RtLightGridManager {
         PublishedState(RtBuffer arena, Layout layout, int lightCount, float invGlobalPowerSum,
                        int originX, int originY, int originZ, int dimX, int dimY, int dimZ,
                        int rebaseX, int rebaseY, int rebaseZ, long generation,
-                       List<RtLightHierarchy.SectionInput> sections, PublishedState replaces) {
+                       List<RtLightHierarchy.SectionInput> sections,
+                       Map<RtLightHierarchy.Place, RtLightHierarchy.Range> places, PublishedState replaces) {
             this(arena, layout, lightCount, invGlobalPowerSum, originX, originY, originZ, dimX, dimY, dimZ,
-                    rebaseX, rebaseY, rebaseZ, generation, sections, historyWord(generation, replaces));
+                    rebaseX, rebaseY, rebaseZ, generation, sections, places, historyWord(generation, replaces));
         }
 
         private static PublishedState empty(long generation) {
             return new PublishedState(
                     null, Layout.EMPTY, 0, 0.0f,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), null);
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), Map.of(), null);
         }
 
         /**

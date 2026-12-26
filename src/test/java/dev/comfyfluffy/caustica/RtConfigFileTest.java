@@ -43,6 +43,24 @@ class RtConfigFileTest {
     }
 
     @Test
+    void aSettingNobodyTouchedTakesUpItsNewDefaultOnce() throws IOException {
+        CommentedFileConfig config = load("enabled = true\n[lights]\nris-candidates = 8\n");
+        assertEquals(4, CausticaConfig.read(config, "lights.ris-candidates", Number.class).intValue());
+        // Someone who wants the old value back gets to keep it.
+        config.set("lights.ris-candidates", 8);
+        config.save();
+        config = CausticaConfig.loadFile(folder.resolve("caustica.toml"));
+        assertEquals(8, CausticaConfig.read(config, "lights.ris-candidates", Number.class).intValue());
+    }
+
+    @Test
+    void aSettingSomeoneChoseStays() throws IOException {
+        CommentedFileConfig config = load("[lights]\nris-candidates = 12\n");
+        assertEquals(12, CausticaConfig.read(config, "lights.ris-candidates", Number.class).intValue());
+        assertTrue(load("").isEmpty(), "a new file is still known to be one");
+    }
+
+    @Test
     void savingReplacesTheFile() throws IOException {
         CommentedFileConfig config = load("enabled = true\n");
         config.set("enabled", false);

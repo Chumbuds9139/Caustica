@@ -106,6 +106,34 @@ public final class CausticaConfig {
         }
     }
 
+    /** The file's "defaults-version": which of the changes in {@link #takeUpNewDefaults} it has been through. */
+    static final int DEFAULTS_VERSION = 1;
+
+    /**
+     * The file holds every setting, chosen or not, so a better default would never reach anyone who has one. When a
+     * default changes, a file from before that still has the old one gets the new one, once: whoever sets the old value
+     * afterwards keeps it.
+     */
+    static void takeUpNewDefaults(CommentedConfig config) {
+        if (config.isEmpty()) {
+            return; // a new file
+        }
+        Number version = read(config, "defaults-version", Number.class);
+        int from = version == null ? 0 : version.intValue();
+        if (from < 1) { // 0.5.1
+            replaceDefault(config, "lights.ris-candidates", 8, 4);
+        }
+        config.set("defaults-version", DEFAULTS_VERSION);
+    }
+
+    private static void replaceDefault(CommentedConfig config, String tomlPath, Object old, Object now) {
+        Object value = config.get(tomlPath);
+        if (old.equals(value instanceof Long number ? (Object) number.intValue() : value)) {
+            config.set(tomlPath, now);
+            LOGGER.info("Caustica config: {} was {}, the old default, and is {} now", tomlPath, old, now);
+        }
+    }
+
     /** Serializes all registered settings to the TOML config file. */
     public static synchronized void save() {
         ensureRegistered();
@@ -114,6 +142,7 @@ public final class CausticaConfig {
             for (RuntimeSetting<?> setting : SETTINGS) {
                 setting.writeToFile(FILE);
             }
+            FILE.set("defaults-version", DEFAULTS_VERSION);
             FILE.save();
         } catch (RuntimeException e) { // a full disk or a write-protected file is no reason for the game to end
             LOGGER.warn("Failed to write Caustica config {}: {}", CONFIG_PATH, e.toString());
@@ -265,6 +294,7 @@ public final class CausticaConfig {
                 .build();
         try {
             config.load();
+            takeUpNewDefaults(config);
         } catch (Exception e) {
             // The next save writes over it. A slip of the pen must not cost the player every setting.
             Path copy = path.resolveSibling(path.getFileName() + ".broken");

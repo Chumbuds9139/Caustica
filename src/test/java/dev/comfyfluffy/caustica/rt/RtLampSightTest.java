@@ -73,6 +73,53 @@ class RtLampSightTest {
         return Long.parseLong(matcher.group(1));
     }
 
+    /**
+     * The list of known lamps, as lampsight.slang keeps it, among lamps that are seen with odds of 0.35, 0.25, 0.1 and,
+     * for sixty of them, 0.005. A lamp that matters must never drop off it: every pixel nearby would go dark at once.
+     */
+    @Test
+    void aLampThatMattersStaysOnTheList() throws IOException {
+        String table = Files.readString(Path.of("shaders/world/lampsight.slang")).replaceAll("\\s+", " ");
+        assertTrue(table.contains("list[i] = element + KNOWN_LAMP_ONCE;"));
+        assertTrue(table.contains("list[i] = rows[i >> 2u][i & 3u] - KNOWN_LAMP_ONCE;"));
+        assertTrue(table.contains("if (free < KNOWN_LAMPS) { list[free] = wanted | KNOWN_LAMP_ONCE;"));
+        double[] odds = {0.35, 0.6, 0.7};
+        int[] lamps = new int[16], times = new int[16];
+        Random random = new Random(3);
+        double least = 1.0, mean = 0.0;
+        int rays = 200_000, warm = 2_000;
+        for (int ray = 0; ray < rays; ray++) {
+            double r = random.nextDouble();
+            int lamp = r < odds[0] ? 1 : r < odds[1] ? 2 : r < odds[2] ? 3 : 4 + (int) ((r - 0.7) / 0.005);
+            int free = -1, at = -1;
+            for (int i = 0; i < 16; i++) {
+                if (times[i] == 0) free = i;
+                else if (lamps[i] == lamp) at = i;
+            }
+            if (at >= 0 && times[at] < 63) {
+                times[at]++;
+            } else if (at >= 0) {
+                for (int i = 0; i < 16; i++) times[i] >>= 1;
+            } else if (free >= 0) {
+                lamps[free] = lamp;
+                times[free] = 1;
+            } else {
+                times[random.nextInt(16)]--;
+            }
+            if (ray >= warm) {
+                double all = 0.0, first = 0.0;
+                for (int i = 0; i < 16; i++) {
+                    all += times[i];
+                    if (lamps[i] == 1) first += times[i];
+                }
+                least = Math.min(least, first / all);
+                mean += first / all / (rays - warm);
+            }
+        }
+        assertTrue(least > 0.2, "at its worst " + least);
+        assertTrue(mean > 0.35, "on average " + mean);
+    }
+
     @Test
     void everyWayALampCouldHaveComeUpCounts() throws IOException {
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang")).replaceAll("\\s+", " ");

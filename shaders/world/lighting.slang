@@ -29,13 +29,15 @@ public struct Reservoir {
 };
 
 public static const uint RESTIR_SPATIAL_SAMPLES = 4u;
-// Hard stability bounds. M=16 is split into four fresh candidates, four temporal effective samples,
-// and two from each of four spatial neighbours — those last two pools are player-tunable (see the
+// Hard stability bounds. M=16 is split into four fresh candidates that count double, four temporal effective samples,
+// and four from the spatial neighbours — those last two pools are player-tunable (see the
 // restirTuning accessors below), capped at 16 temporal / 8 spatial, so the defaults follow this
 // split and history still never grows past RESTIR_MAX_M.
 public static const uint RESTIR_FRESH_CANDIDATES = 4u;
 public static const float RESTIR_MAX_M = 16.0;
-public static const float RESTIR_CURRENT_M_CAP = 4.0;
+// A fresh candidate counts for two old ones. Old ones are what the neighbours and the last frames have shown already: they
+// take away grain, which a denoiser does better, and make the light of whole patches drift, which it cannot tell from light.
+public static const float RESTIR_FRESH_M = 2.0;
 public static const float RESTIR_TEMPORAL_M_CAP = 4.0;
 public static const float RESTIR_SPATIAL_M_CAP = 2.0;
 // W is one over the chance of having picked this light, so it grows with the number of lights around: a lava
@@ -758,6 +760,17 @@ public void restirStore(Reservoir r, uint pixelIndex, float3 surfacePos, float3 
     DevicePtr<PackedRestirReservoir>(pc.restirCurrentAddr)[pixelIndex] = record;
 }
 
+// Whose sample of the last frame a pixel takes up: that of a pixel up to three away, by a grid of 4 x 4 pixels that lies
+// elsewhere in each frame and has its pixels swapped. Taking up its own, a pixel would show the same lamp for several
+// frames on end, which a denoiser that expects fresh grain in every frame takes for light, and makes patches of (DLSS-RR
+// Integration Guide 3.5, "permutation sampling").
+int2 restirSwappedPixel(int2 pixel) {
+    uint random = worldPush.frameIndex * 747796405u + 2891336453u;
+    random = pcg(random);
+    int2 offset = int2(random >> 16u & 3u, random >> 18u & 3u);
+    return ((pixel + offset) ^ 3) - offset;
+}
+
 // `previousPixel` showed this surface a frame ago, if `hasPreviousPixel`.
 public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dimensions,
                        bool hasPreviousPixel, int2 previousPixel,
@@ -768,7 +781,7 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
     // Normalize the fresh RIS set into a fixed budget before any history enters. Scaling M and wSum by
     // the same ratio preserves its W, then the explicit W/luminance clamps remove pathological tails.
     float originalM = max(initial.M, 1.0);
-    result.M = min(originalM, min(RESTIR_CURRENT_M_CAP, RESTIR_MAX_M));
+    result.M = min(RESTIR_FRESH_M * originalM, RESTIR_FRESH_M * float(RESTIR_FRESH_CANDIDATES));
     result.sourcePos = hitPos;
     result.sourceNormal = n;
     result.restir = 1u;
@@ -787,10 +800,17 @@ public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dime
                 ConstPtr<PackedRestirReservoir>(pc.restirPreviousAddr);
         float cameraDistance = length(hitPos - worldPush.camOffset);
         float3 expectedPreviousSurface = hitPos - motionPrev;
-        Reservoir candidate;
-        uint previousIndex = uint(previousPixel.y) * dimensions.x + uint(previousPixel.x);
-        if (restirLoadCandidate(history[previousIndex], expectedPreviousSurface, n, twoSided,
-                max(0.20, cameraDistance * 0.01), 0.95, candidate)) {
+        Reservoir candidate = resEmpty();
+        float samePlace = max(0.20, cameraDistance * 0.01);
+        int2 swapped = restirSwappedPixel(previousPixel);
+        bool found = all(swapped >= int2(0, 0)) && all(swapped < int2(dimensions))
+                && restirLoadCandidate(history[uint(swapped.y) * dimensions.x + uint(swapped.x)],
+                        expectedPreviousSurface, n, twoSided, samePlace, 0.95, candidate);
+        if (!found) {
+            found = restirLoadCandidate(history[uint(previousPixel.y) * dimensions.x + uint(previousPixel.x)],
+                    expectedPreviousSurface, n, twoSided, samePlace, 0.95, candidate);
+        }
+        if (found) {
             candidate.M = min(candidate.M, restirTemporalMCap());
             restirMerge(result, candidate, RESTIR_MAX_M, surface, hitPos, n, v, rd,
                     diffAlb, F0, rough, twoSided, sss, seed);

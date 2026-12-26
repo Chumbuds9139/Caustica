@@ -122,7 +122,8 @@
 
 - **Lamp light is much steadier in houses full of lamps.** Surfaces also tried the lamps behind walls and floors, whose light
   never gets there, and what the denoiser made of the resulting grain was patches of light that slowly wandered over the
-  blocks. Each surface now learns which lamps reach it and picks those far more often. As bright as before.
+  blocks. Each surface now learns which lamps reach it and picks those far more often. As bright as before. Samples that
+  pixels take over from the last frame are also shuffled among neighbours, as NVIDIA advises for DLSS Ray Reconstruction.
 - **Rails have thickness.** They were a picture that lies above the ground, as in vanilla. The metal now stands above the
   sleepers, cut out of the texture that the resource pack gives them, also in bends and on slopes. **Solid Rails** in the
   video settings switches it off.
@@ -131,7 +132,7 @@
 - **Halls and corridors of glass are faster again.** A change in 0.5.0 that should have saved work there made them slower,
   and is undone.
 - **RIS Light Candidates defaults to 4 (was 8).** Since surfaces know which lamps reach them, four do as well as eight, and
-  are faster among many lamps. A config that already exists keeps its value; **Apply Recommended Settings** changes it.
+  are faster among many lamps. A config file that still has the old default takes up the new one, once.
 - **Walking past many lamps takes no new graphics memory every time** the list of lamps is made anew, which held up frames.
 - **Caustica's own frame generation makes much better pictures.** It is what GeForce RTX 20 and 30 cards use, which have no
   DLSS Frame Generation. The sky moves with the turn of the head in generated pictures too (it stood still in them and
