@@ -149,6 +149,9 @@
   and is undone.
 - **RIS Light Candidates defaults to 4 (was 8).** Since surfaces know which lamps reach them, four do as well as eight, and
   are faster among many lamps. A config file that still has the old default takes up the new one, once.
+- **ReSTIR Neighbours defaults to 2 (was 4)**, which looks the same and is less work. As above, a config file that
+  still has the old default takes up the new one, once.
+- **Less work for every shadow ray that passes glass, leaves or mobs**, and a main shader that keeps fewer things at a time.
 - **Walking past many lamps takes no new graphics memory every time** the list of lamps is made anew, which held up frames.
 - **Caustica's own frame generation makes much better pictures.** It is what GeForce RTX 20 and 30 cards use, which have no
   DLSS Frame Generation. The sky moves with the turn of the head in generated pictures too (it stood still in them and

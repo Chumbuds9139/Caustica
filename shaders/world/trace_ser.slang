@@ -19,7 +19,7 @@ bool hitObjectInRange(HitObject hObj, uint stage) {
         return false;
     }
     Section sec = ConstPtr<Section>(pc.tableAddr)[instanceId];
-    uint pid = hObj.GetPrimitiveIndex() + sec.triBase[geometry & 3u];
+    uint pid = hObj.GetPrimitiveIndex() + sectionTriBase(pc.tableAddr, instanceId, geometry);
     return hitIndexInRange(pc.worldPushAddr, HIT_FAULT_TERRAIN_PRIM, pid, sec.primCount, tag);
 }
 

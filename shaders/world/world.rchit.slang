@@ -117,7 +117,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             return; // payload untouched: raygen reads the miss sentinel
         }
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[idx];
-        uint pid = PrimitiveIndex() + g.triBase[GeometryIndex() & 1u];
+        uint pid = PrimitiveIndex() + entityTriBase(pc.entityTableAddr, idx, GeometryIndex());
         if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_ENTITY_PRIM, pid, g.triCount, hit.tag)) {
             return;
         }
@@ -192,7 +192,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             return; // payload untouched: raygen reads the miss sentinel
         }
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[eidx];
-        uint pid = PrimitiveIndex() + g.triBase[GeometryIndex() & 1u];
+        uint pid = PrimitiveIndex() + entityTriBase(pc.entityTableAddr, eidx, GeometryIndex());
         if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_ENTITY_PRIM, pid, g.triCount, hit.tag)) {
             return;
         }

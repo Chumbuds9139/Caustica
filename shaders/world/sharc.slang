@@ -150,11 +150,10 @@ public bool sharcPathSelected(WorldPush push, uint pathSeed) {
 }
 
 // A surface that has counted a visit, to which later surfaces of the path add their light. It lives across every later
-// trace (see PathFlags), so the throughput, which only feeds a ratio, is kept in halves.
+// trace (see PathFlags), so the throughput, which only feeds a ratio, is kept in one word.
 public struct SharcVertex {
     public uint slot; // SHARC_NO_SLOT for none
-    public uint throughputRg;
-    public uint throughputB;
+    public uint throughput; // packR11G11B10
 };
 
 public struct SharcPathState {
@@ -165,8 +164,7 @@ public struct SharcPathState {
 public SharcPathState sharcInitPath() {
     SharcVertex none;
     none.slot = SHARC_NO_SLOT;
-    none.throughputRg = 0u;
-    none.throughputB = 0u;
+    none.throughput = 0u;
     SharcPathState state;
     state.last = none;
     state.beforeLast = none;
@@ -237,8 +235,7 @@ public bool sharcVisit(WorldPush push, inout SharcPathState state, float3 pos, f
     sharcAdd(push, slot, ownLight);
     state.beforeLast = state.last;
     state.last.slot = slot;
-    state.last.throughputRg = packHalf2(throughput.rg);
-    state.last.throughputB = packHalf2(float2(throughput.b, 0.0));
+    state.last.throughput = packR11G11B10(throughput);
     return true;
 }
 
@@ -254,7 +251,7 @@ void sharcBringToVertex(WorldPush push, SharcVertex vertex, float3 light, float3
     }
     // What the path lost since the vertex. Real chains stay well below the limit, but a channel that is nearly zero
     // turns the ratio into a spike.
-    float3 then = float3(unpackHalf2(vertex.throughputRg), unpackHalf2(vertex.throughputB).x);
+    float3 then = unpackR11G11B10(vertex.throughput);
     sharcAdd(push, vertex.slot, light * clamp(throughput / then, 0.0, 16.0));
 }
 

@@ -57,6 +57,10 @@ class RtConfigFileTest {
     void aSettingSomeoneChoseStays() throws IOException {
         CommentedFileConfig config = load("[lights]\nris-candidates = 12\n");
         assertEquals(12, CausticaConfig.read(config, "lights.ris-candidates", Number.class).intValue());
+        // This file has been through the first change of defaults already.
+        config = load("defaults-version = 1\n[lights]\nris-candidates = 8\nrestir-spatial-neighbours = 4\n");
+        assertEquals(8, CausticaConfig.read(config, "lights.ris-candidates", Number.class).intValue());
+        assertEquals(2, CausticaConfig.read(config, "lights.restir-spatial-neighbours", Number.class).intValue());
         assertTrue(load("").isEmpty(), "a new file is still known to be one");
     }
 
