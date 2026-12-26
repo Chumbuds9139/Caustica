@@ -9,6 +9,16 @@ import math;
 import trace;
 import lampsight;
 
+// A lamp picked for a surface, with only what cannot be read again. While several are looked at, everything held is a register
+// more in each of the shader's threads, and the more registers, the fewer threads run at a time (see KnownLamps).
+public struct LampPick {
+    public float3 pos;  // light sample point (rebased world space)
+    public uint lamp;   // its place in the light list, LAMP_NONE if none was picked
+    public float phat;  // the light it would bring if nothing were in the way
+    public float sight; // how likely it is seen from here (lampSight): it is picked by phat * sight
+    public float W;     // as in Reservoir
+};
+
 public struct Reservoir {
     public float3 pos;  // light sample point (rebased world space)
     public float3 lnrm; // emitter outward normal
@@ -16,15 +26,10 @@ public struct Reservoir {
     public float area;  // emitter rectangle area (the area-light pdf factor)
     public float M;
     public float W;
-    public float wSum;
     public float phat;
     public uint lamp;   // its place in the light list, LAMP_NONE for one from an earlier frame
-    public float sight; // how likely the lamp is seen from here (lampSight): it is picked by phat * sight
     public uint packedLe; // unscaled R11G11B10 source radiance; survives a live intensity change
     public uint age;
-    // Runtime-only source receiver used to validate the connection Jacobian before history transfer.
-    public float3 sourcePos;
-    public float3 sourceNormal;
     public uint restir; // 1 only after the hard ReSTIR safety clamps have been applied
 };
 
@@ -81,14 +86,10 @@ public Reservoir resEmpty() {
     r.area = 0.0;
     r.M = 0.0;
     r.W = 0.0;
-    r.wSum = 0.0;
     r.phat = 0.0;
-    r.sight = 1.0;
     r.lamp = LAMP_NONE;
     r.packedLe = 0u;
     r.age = 0u;
-    r.sourcePos = float3(0.0, 0.0, 0.0);
-    r.sourceNormal = float3(0.0, 0.0, 0.0);
     r.restir = 0u;
     return r;
 }
@@ -195,19 +196,19 @@ public void selectGlobalLight(inout uint proposalSeed, out uint lightIndex) {
 }
 
 // The place of a point's section in the grid's array, or -1 outside the grid or without one.
-int lightGridIndex(float3 p, out int3 cellCoord) {
-    cellCoord = int3(0, 0, 0);
+int lightGridIndex(float3 p, out uint cellCoord) {
+    cellCoord = 0u;
     if (pc.lightGridCellAddr == 0 || pc.lightGridSpanAddr == 0) return -1;
     int3 coord = int3(floor((p - worldPush.lightGridOrigin.xyz) / worldPush.lightGridOrigin.w));
     if (coord.x < 0 || coord.y < 0 || coord.z < 0
             || coord.x >= worldPush.lightGridDims.x
             || coord.y >= worldPush.lightGridDims.y
             || coord.z >= worldPush.lightGridDims.z) return -1;
-    cellCoord = coord;
+    cellCoord = uint(coord.x) | uint(coord.y) << 10u | uint(coord.z) << 20u; // as in Light.section
     return (coord.z * worldPush.lightGridDims.y + coord.y) * worldPush.lightGridDims.x + coord.x;
 }
 
-public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoord) {
+public bool findLightGridCell(float3 p, out LightGridCell cell, out uint cellCoord) {
     cell.spanOffset = 0u;
     cell.spanCount = 0u;
     cell.invWeightSum = 0.0;
@@ -221,7 +222,7 @@ public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoo
 // Whether every lamp within two sections of a place is as it was in the light list before this one. False
 // where the grid cannot tell, which is outside it.
 bool lampsUnchangedNear(float3 p) {
-    int3 unused;
+    uint unused;
     int index = lightGridIndex(p, unused);
     return index >= 0 && (ConstPtr<LightGridCell>(pc.lightGridCellAddr)[index].spanCount
             & LIGHT_GRID_CELL_CHANGED) == 0u;
@@ -260,10 +261,13 @@ public float3 lightRadiance(Light light) {
     return lightRadiancePacked(light.le);
 }
 
-public int3 lightSectionCoord(Light light) {
-    uint packed = light.section;
+public int3 unpackSectionCoord(uint packed) {
     return int3(int(packed & 0x3ffu), int((packed >> 10u) & 0x3ffu),
             int((packed >> 20u) & 0x3ffu));
+}
+
+public int3 lightSectionCoord(Light light) {
+    return unpackSectionCoord(light.section);
 }
 
 // The half axes share three lanes two-at-a-time; see the Light record in world_common.
@@ -290,14 +294,14 @@ public float3 lightGeometricNormal(Light light) {
     return (light.section & 0x40000000u) != 0u ? -normal : normal;
 }
 
-public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCoord,
+public float proposalPdf(Light light, float3 le, LightGridCell cell, uint cellCoord,
                   float localProbability) {
     float power = max(0.0, lightArea(light) * luminance(le));
     float globalPdf = pc.lightAliasAddr != 0
             ? power * worldPush.lightRebase.w : 1.0 / float(worldPush.lightCount);
     float localPdf = 0.0;
     if (localProbability > 0.0 && power > 0.0) {
-        int3 delta = lightSectionCoord(light) - cellCoord;
+        int3 delta = lightSectionCoord(light) - unpackSectionCoord(cellCoord);
         if (all(abs(delta) <= int3(2, 2, 2))) {
             float3 deltaF = float3(delta);
             localPdf = power * cell.invWeightSum / max(1.0, dot(deltaF, deltaF));
@@ -366,7 +370,7 @@ public float lampSpread(float rayLength) {
     return clamp(LAMP_SPREAD_PER_BLOCK * rayLength, LAMP_SPREAD_MIN, LAMP_SPREAD_MAX);
 }
 
-// Lamps nearer than this many times their half diagonal are aimed at by nearLampPoint.
+// Lamps nearer than this many times their half diagonal are aimed at by nearLampSpot.
 static const float NEAR_LAMP_REACH = 1.5;
 // Seen at a smaller solid angle than this, a lamp is edge-on, and the difference of angles below is mostly rounding.
 static const float NEAR_LAMP_MIN_ANGLE = 0.02;
@@ -374,14 +378,12 @@ static const float NEAR_LAMP_MIN_ANGLE = 0.02;
 // A point on a lamp so close by that it fills a good part of the view, chosen evenly over what the surface sees of it
 // and not over the lamp: right beside lava or on the floor next to a glowstone, the few points close to the surface
 // give hundreds of times the light of the others, and were bright specks along the edge whenever one was picked.
-// `density` is how many times likelier this point was than with an even choice over the lamp. False for a lamp that is
-// not near or not a rectangle. After Urena, Fajardo and King, "An Area-Preserving Parametrization for Spherical
+// `spot` comes in as a random place on the lamp, -1 to 1 along its half axes, and leaves as the one to aim at. `density`
+// is how many times likelier it was than with an even choice over the lamp. False for a lamp that is not near or not a
+// rectangle, whose spot stays as it is. After Urena, Fajardo and King, "An Area-Preserving Parametrization for Spherical
 // Rectangles" (2013).
-bool nearLampPoint(float3 centre, float3 halfU, float3 halfV, float3 from, float2 random, out float3 lampPoint,
-                   out float density) {
-    lampPoint = centre;
+bool nearLampSpot(float3 toCentre, float3 halfU, float3 halfV, inout float2 spot, out float density) {
     density = 1.0;
-    float3 toCentre = centre - from;
     float uu = dot(halfU, halfU);
     float vv = dot(halfV, halfV);
     float skew = dot(halfU, halfV);
@@ -392,12 +394,7 @@ bool nearLampPoint(float3 centre, float3 halfU, float3 halfV, float3 from, float
     float lengthV = sqrt(vv);
     float3 x = halfU / lengthU;
     float3 y = halfV / lengthV;
-    float3 z = cross(x, y);
-    float height = dot(toCentre, z);
-    if (height > 0.0) {
-        z = -z;
-        height = -height;
-    }
+    float height = -abs(dot(toCentre, cross(x, y)));
     // The edges as seen from the surface, and the cosines of the angles their planes make with the lamp's.
     float x0 = dot(toCentre, x) - lengthU;
     float x1 = x0 + 2.0 * lengthU;
@@ -414,31 +411,38 @@ bool nearLampPoint(float3 centre, float3 halfU, float3 halfV, float3 from, float
         return false;
     }
     // First the column of the lamp, then the point in it.
-    float angle = random.x * solidAngle + before;
+    float angle = (0.5 * spot.x + 0.5) * solidAngle + before;
     float f = (-cos(angle) * near - far) / sin(angle);
     float cosine = clamp((f > 0.0 ? 1.0 : -1.0) * rsqrt(f * f + near * near), -0.9999999, 0.9999999);
     float px = clamp(-cosine * height * rsqrt(1.0 - cosine * cosine), x0, x1);
     float column2 = px * px + height2;
-    float slope = lerp(y0 * rsqrt(column2 + y0 * y0), y1 * rsqrt(column2 + y1 * y1), random.y);
+    float slope = lerp(y0 * rsqrt(column2 + y0 * y0), y1 * rsqrt(column2 + y1 * y1), 0.5 * spot.y + 0.5);
     float py = clamp(slope * sqrt(column2) * rsqrt(max(1.0 - slope * slope, 1.0e-9)), y0, y1);
-    lampPoint = from + px * x + py * y + height * z;
     float distance2 = column2 + py * py;
-    density = 4.0 * lengthU * lengthV * -height / (solidAngle * distance2 * sqrt(distance2));
-    return density > 0.0;
+    float likelier = 4.0 * lengthU * lengthV * -height / (solidAngle * distance2 * sqrt(distance2));
+    if (!(likelier > 0.0)) {
+        return false;
+    }
+    density = likelier;
+    spot = float2((px - x0) / lengthU, (py - y0) / lengthV) - 1.0;
+    return true;
 }
 
 // Initial RIS over M power-weighted candidates -> one resampled sample, no shadow ray yet. The chosen
 // sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones. For `spread` see
 // lampStandingOff.
-public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
+public LampPick risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
                      float rough, bool twoSided, float sss, float spread, uint requestedCandidateCount,
                      inout uint seed, inout uint proposalSeed) {
-    Reservoir r = resEmpty();
-    r.sourcePos = hitPos;
-    r.sourceNormal = n;
+    LampPick r;
+    r.pos = float3(0.0, 0.0, 0.0);
+    r.lamp = LAMP_NONE;
+    r.phat = 0.0;
+    r.sight = 1.0;
+    float wSum = 0.0;
     uint surface = lampSightFrom(hitPos, n);
     LightGridCell gridCell;
-    int3 gridCellCoord;
+    uint gridCellCoord;
     float3 gridLookup = hitPos;
     if (pc.lightGridCellAddr != 0) {
         // Stochastically blend across hard section boundaries. Every cell proposal retains full global
@@ -448,7 +452,6 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     }
     bool hasGridCell = findLightGridCell(gridLookup, gridCell, gridCellCoord);
     uint candidateCount = min(max(requestedCandidateCount, 1u), worldPush.risCandidates);
-    r.M = float(candidateCount);
     // Deterministically stratify the proposal mixture. At the default M=4 this schedules exactly two known, one local
     // and one global candidate (three local and one global where no lamp is known), with every lane taking the
     // same branch for a given candidate. Counts that are not divisible by four use the nearest practical split with at
@@ -465,57 +468,68 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     float localProbability = float(localCandidateCount) / float(otherCandidateCount);
     for (uint c = 0u; c < candidateCount; c++) {
         uint li;
+        float knownChance;
         if (c < otherCandidateCount) {
             uint globalsBefore = (c * globalCandidateCount) / otherCandidateCount;
             uint globalsAfter = ((c + 1u) * globalCandidateCount) / otherCandidateCount;
             bool useLocal = hasGridCell && globalsAfter == globalsBefore;
             selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+            knownChance = knownCandidateCount > 0u ? known.chance(li) : 0.0;
         } else {
-            li = known.pick(rndf(proposalSeed));
+            li = known.pick(rndf(proposalSeed), knownChance);
         }
         Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
         // Soft shadows: uniform point on the emitter rectangle (pdf 1/area), or on what is seen of one close by. A
         // lamp that stands off is not that close any more.
-        float2 onLamp = float2(rndf(seed), rndf(seed));
-        float3 halfU = lightHalfU(lg);
-        float3 halfV = lightHalfV(lg);
+        float2 onLamp = 2.0 * float2(rndf(seed), rndf(seed)) - 1.0;
         float3 centre = lg.pos + worldPush.lightRebase.xyz;
-        float3 sp;
-        float density;
-        if (spread > 0.0 || !nearLampPoint(centre, halfU, halfV, hitPos, onLamp, sp, density)) {
-            sp = centre + (onLamp.x * 2.0 - 1.0) * halfU + (onLamp.y * 2.0 - 1.0) * halfV;
-            density = 1.0;
+        float density = 1.0;
+        if (spread <= 0.0) {
+            nearLampSpot(centre - hitPos, lightHalfU(lg), lightHalfV(lg), onLamp, density);
         }
+        float3 sp = centre + onLamp.x * lightHalfU(lg) + onLamp.y * lightHalfV(lg);
+        // Settled before the light is worked out, so that less has to be kept meanwhile.
         float3 rawLe = lightRadiance(lg);
-        float3 le = rawLe * max(worldPush.lightScales.x, 0.0);
+        float sourcePdf = lerp(proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability), knownChance,
+                knownProbability);
         float3 lightNormal = lightGeometricNormal(lg);
-        float area = lightArea(lg);
         float phat;
-        evalSampleContrib(lampStandingOff(sp, hitPos, n, spread), lightNormal, le, area, hitPos, n, v, rd,
+        evalSampleContrib(lampStandingOff(sp, hitPos, n, spread), lightNormal,
+                rawLe * (max(worldPush.lightScales.x, 0.0) * lightArea(lg)), 1.0, hitPos, n, v, rd,
                 diffAlb, F0, rough, twoSided, sss, phat);
         if (phat <= 0.0) {
             continue;
         }
-        float sourcePdf = lerp(proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability), known.chance(li),
-                knownProbability);
         // A known lamp was seen from here, so the table need not be asked. Each candidate may be weighed its own way, as
         // long as its light is divided by the same.
         float sight = c < otherCandidateCount ? lampSight(lampSightPair(surface, sp, lightNormal)) : 1.0;
         float w = phat * sight / max(sourcePdf * density, 1.0e-20);
-        r.wSum += w;
-        if (rndf(seed) * r.wSum < w) { // weighted reservoir update
+        wSum += w;
+        if (rndf(seed) * wSum < w) { // weighted reservoir update
             r.pos = sp;
-            r.lnrm = lightNormal;
-            r.le = le;
-            r.area = area;
             r.phat = phat;
             r.sight = sight;
             r.lamp = li;
-            r.packedLe = lg.le;
-            r.age = 0u;
         }
     }
-    r.W = r.phat > 0.0 ? (r.wSum / (r.M * r.phat * r.sight)) : 0.0;
+    r.W = r.phat > 0.0 ? (wSum / (float(candidateCount) * r.phat * r.sight)) : 0.0;
+    return r;
+}
+
+// All there is to a lamp that was picked.
+public Reservoir lampReservoir(LampPick pick) {
+    Reservoir r = resEmpty();
+    if (pick.lamp != LAMP_NONE) {
+        Light light = ConstPtr<Light>(pc.lightBufAddr)[pick.lamp];
+        r.pos = pick.pos;
+        r.lnrm = lightGeometricNormal(light);
+        r.le = lightRadiance(light) * max(worldPush.lightScales.x, 0.0);
+        r.area = lightArea(light);
+        r.packedLe = light.le;
+        r.lamp = pick.lamp;
+        r.phat = pick.phat;
+        r.W = pick.W;
+    }
     return r;
 }
 
@@ -586,44 +600,26 @@ bool restirLampsStillThere(uint generation, float3 surface, float3 lampPoint) {
             && lampsUnchangedNear(surface) && lampsUnchangedNear(lampPoint);
 }
 
-public bool restirLoadCandidate(PackedRestirReservoir record, float3 expectedPreviousSurface,
-                         float3 currentNormal, bool twoSided, float maxPositionDelta,
-                         float minNormalDot, out Reservoir candidate) {
-    candidate = resEmpty();
-    uint storedM = record.meta & 0xffffu;
+// Whether the reservoir a pixel stored a frame ago belongs to the surface at hand, and its lamp is still there.
+bool restirFits(PackedRestirReservoir record, float3 expectedPreviousSurface, float3 currentNormal, bool twoSided,
+                float maxPositionDelta, float minNormalDot) {
     uint age = (record.meta >> 16u) & 0xffu;
-    uint generation = (record.meta >> 24u) & 0x7fu;
     bool storedTwoSided = (record.meta & 0x80000000u) != 0u;
-    if (storedM == 0u || age > restirMaxAge() || storedTwoSided != twoSided
+    if ((record.meta & 0xffffu) == 0u || age > restirMaxAge() || storedTwoSided != twoSided
             || !(record.W > 0.0) || !(record.area > 0.0)) {
         return false; // the !(x>0) form rejects NaN as well as zero/negative values
     }
+    // Also rejects non-finite reconstructed geometry.
+    return length(restirPlace(record.surfaceCameraRelative) - expectedPreviousSurface) <= maxPositionDelta
+            && dot(restirUnpackNormal(record.surfaceNormal), currentNormal) >= minNormalDot
+            && restirLampsStillThere((record.meta >> 24u) & 0x7fu, expectedPreviousSurface,
+                    restirPlace(record.sampleCameraRelative));
+}
 
-    // Records are relative to the camera that produced them. camDelta is current-minus-previous, so
-    // this reconstructs both old positions in the current terrain-rebased coordinate system.
-    float3 previousSurface = record.surfaceCameraRelative
-            + worldPush.camOffset - worldPush.camDelta;
-    float3 previousNormal = restirUnpackNormal(record.surfaceNormal);
-    float positionDelta = length(previousSurface - expectedPreviousSurface);
-    float normalAgreement = dot(previousNormal, currentNormal);
-    if (!(positionDelta <= maxPositionDelta && normalAgreement >= minNormalDot)) {
-        return false; // also rejects non-finite reconstructed geometry
-    }
-
-    candidate.pos = record.sampleCameraRelative + worldPush.camOffset - worldPush.camDelta;
-    if (!restirLampsStillThere(generation, expectedPreviousSurface, candidate.pos)) {
-        return false;
-    }
-    candidate.lnrm = restirUnpackNormal(record.sampleNormal);
-    candidate.packedLe = record.packedLe;
-    candidate.le = lightRadiancePacked(record.packedLe) * max(worldPush.lightScales.x, 0.0);
-    candidate.area = record.area;
-    candidate.M = min(float(storedM), RESTIR_MAX_M);
-    candidate.W = min(record.W, RESTIR_MAX_W);
-    candidate.age = age;
-    candidate.sourcePos = previousSurface;
-    candidate.sourceNormal = previousNormal;
-    return true;
+// Records are relative to the camera that produced them. camDelta is current-minus-previous, so
+// this reconstructs old positions in the current terrain-rebased coordinate system.
+float3 restirPlace(float3 cameraRelative) {
+    return cameraRelative + worldPush.camOffset - worldPush.camDelta;
 }
 
 // Area-measure connection geometry. The ratio G(current)/G(source) is the transfer Jacobian for the
@@ -644,55 +640,19 @@ public bool restirConnectionGeometry(float3 samplePos, float3 sampleNormal,
     return geometry >= 1.0e-8 && geometry <= 1.0e6;
 }
 
-public bool restirValidJacobian(Reservoir source, float3 hitPos, float3 n) {
+bool restirValidJacobian(float3 samplePos, float3 sampleNormal, float3 sourcePos, float3 sourceNormal,
+                         float3 hitPos, float3 n) {
     // Set here although both are out parameters: `||` may leave the second one unwritten, and a value the
     // compiler cannot prove dead is carried around the whole bounce loop.
     float sourceGeometry = 0.0;
     float currentGeometry = 0.0;
-    if (!restirConnectionGeometry(source.pos, source.lnrm,
-            source.sourcePos, source.sourceNormal, sourceGeometry)
-            || !restirConnectionGeometry(source.pos, source.lnrm,
-                    hitPos, n, currentGeometry)) {
+    if (!restirConnectionGeometry(samplePos, sampleNormal, sourcePos, sourceNormal, sourceGeometry)
+            || !restirConnectionGeometry(samplePos, sampleNormal, hitPos, n, currentGeometry)) {
         return false;
     }
     float jacobian = currentGeometry / sourceGeometry;
     // Both comparisons are false for NaN; infinity also falls outside the upper bound.
     return jacobian >= RESTIR_JACOBIAN_MIN && jacobian <= RESTIR_JACOBIAN_MAX;
-}
-
-// Combine one already-finalized source reservoir at the CURRENT receiver. The source's representative
-// stands for source.M candidates, therefore its resampling weight is pHat_current * W * M. All three
-// factors are bounded before entering the stream; invalid Jacobians and near-zero targets are discarded
-// rather than allowed to manufacture a huge reciprocal weight in finalization.
-public void restirMerge(inout Reservoir dst, Reservoir source, float maxM, uint surface,
-                 float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
-                 float rough, bool twoSided, float sss, inout uint seed) {
-    float acceptedM = min(source.M, max(0.0, min(maxM, RESTIR_MAX_M) - dst.M));
-    float sourceW = min(source.W, RESTIR_MAX_W);
-    if (!(acceptedM > 0.0 && sourceW > 0.0) || !restirValidJacobian(source, hitPos, n)) return;
-
-    float target;
-    evalSampleContrib(source.pos, source.lnrm, source.le, source.area,
-            hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss, target);
-    if (!(target > 0.0)) return;
-    // The source's W belongs to the source's place; here it may at most reach the brightness limit.
-    float sight = lampSight(lampSightPair(surface, source.pos, source.lnrm));
-    float w = min(target * sourceW, restirMaxSampleLuminance()) * sight * acceptedM;
-    if (!(w > 0.0)) return;
-
-    dst.M = min(dst.M + acceptedM, RESTIR_MAX_M);
-    dst.wSum += w;
-    if (rndf(seed) * dst.wSum < w) {
-        dst.pos = source.pos;
-        dst.lnrm = source.lnrm;
-        dst.le = source.le;
-        dst.area = source.area;
-        dst.phat = target;
-        dst.sight = sight;
-        dst.lamp = LAMP_NONE;
-        dst.packedLe = source.packedLe;
-        dst.age = min(source.age + 1u, restirMaxAge());
-    }
 }
 
 public bool restirPreviousPixel(float3 hitPos, float3 motionPrev, uint2 dimensions,
@@ -772,76 +732,98 @@ int2 restirSwappedPixel(int2 pixel) {
 }
 
 // `previousPixel` showed this surface a frame ago, if `hasPreviousPixel`.
-public Reservoir restirSpatiotemporal(Reservoir initial, uint2 pixel, uint2 dimensions,
+//
+// Combines the fresh pick with reservoirs that pixels stored a frame ago, each looked at from the CURRENT receiver: its lamp
+// stands for M candidates, so its resampling weight is pHat_current * W * M. All three factors are bounded before they
+// enter, and invalid Jacobians and near-zero targets are left out rather than allowed to manufacture a huge reciprocal weight
+// in the end. Of the one chosen so far only the pixel is kept, and the reservoir there read again when all have been seen.
+public Reservoir restirSpatiotemporal(LampPick fresh, uint freshCandidates, uint2 pixel, uint2 dimensions,
                        bool hasPreviousPixel, int2 previousPixel,
                        float3 hitPos, float3 motionPrev, float3 n, float3 v, float3 rd,
                        float3 diffAlb, float3 F0, float rough, bool twoSided, float sss,
                        inout uint seed) {
-    Reservoir result = initial;
-    // Normalize the fresh RIS set into a fixed budget before any history enters. Scaling M and wSum by
-    // the same ratio preserves its W, then the explicit W/luminance clamps remove pathological tails.
-    float originalM = max(initial.M, 1.0);
-    result.M = min(RESTIR_FRESH_M * originalM, RESTIR_FRESH_M * float(RESTIR_FRESH_CANDIDATES));
-    result.sourcePos = hitPos;
-    result.sourceNormal = n;
-    result.restir = 1u;
-    if (initial.W > 0.0 && initial.phat >= RESTIR_MIN_PHAT) {
-        result.W = min(initial.W, min(RESTIR_MAX_W, restirMaxSampleLuminance() / initial.phat));
-        result.wSum = result.W * result.M * initial.phat * initial.sight;
-    } else {
-        result.W = 0.0;
-        result.wSum = 0.0;
-        result.phat = 0.0;
+    // Normalize the fresh RIS set into a fixed budget before any history enters. The explicit W/luminance clamps remove
+    // pathological tails.
+    float M = RESTIR_FRESH_M * float(clamp(freshCandidates, 1u, RESTIR_FRESH_CANDIDATES));
+    float wSum = 0.0;
+    float phat = 0.0;
+    float sight = 1.0;
+    uint chosen = LAMP_NONE; // the pixel whose reservoir was chosen, or none for the fresh pick
+    if (fresh.W > 0.0 && fresh.phat >= RESTIR_MIN_PHAT) {
+        phat = fresh.phat;
+        sight = fresh.sight;
+        wSum = min(fresh.W, min(RESTIR_MAX_W, restirMaxSampleLuminance() / phat)) * M * phat * sight;
     }
 
+    ConstPtr<PackedRestirReservoir> history = ConstPtr<PackedRestirReservoir>(pc.restirPreviousAddr);
     if (hasPreviousPixel) {
         uint surface = lampSightFrom(hitPos, n);
-        ConstPtr<PackedRestirReservoir> history =
-                ConstPtr<PackedRestirReservoir>(pc.restirPreviousAddr);
         float cameraDistance = length(hitPos - worldPush.camOffset);
-        float3 expectedPreviousSurface = hitPos - motionPrev;
-        Reservoir candidate = resEmpty();
-        float samePlace = max(0.20, cameraDistance * 0.01);
-        int2 swapped = restirSwappedPixel(previousPixel);
-        bool found = all(swapped >= int2(0, 0)) && all(swapped < int2(dimensions))
-                && restirLoadCandidate(history[uint(swapped.y) * dimensions.x + uint(swapped.x)],
-                        expectedPreviousSurface, n, twoSided, samePlace, 0.95, candidate);
-        if (!found) {
-            found = restirLoadCandidate(history[uint(previousPixel.y) * dimensions.x + uint(previousPixel.x)],
-                    expectedPreviousSurface, n, twoSided, samePlace, 0.95, candidate);
-        }
-        if (found) {
-            candidate.M = min(candidate.M, restirTemporalMCap());
-            restirMerge(result, candidate, RESTIR_MAX_M, surface, hitPos, n, v, rd,
-                    diffAlb, F0, rough, twoSided, sss, seed);
-        }
-
-        // Read neighbours only from last frame's immutable buffer. Tighter normal acceptance plus the
-        // connection-Jacobian test prevents floor/wall edges and disocclusions from exchanging energy.
+        // Tighter normal acceptance plus the connection-Jacobian test prevents floor/wall edges and disocclusions from
+        // exchanging energy.
         uint spatialHash = pixel.x * 1973u + pixel.y * 9277u
                 + worldPush.frameIndex * 26699u;
         spatialHash = pcg(spatialHash);
-        for (uint i = 0u; i < restirSpatialSampleCount(); ++i) {
-            int2 neighbour = previousPixel + restirSpatialOffset(i, spatialHash);
-            if (any(neighbour < int2(0, 0)) || any(neighbour >= int2(dimensions))) continue;
-            uint neighbourIndex = uint(neighbour.y) * dimensions.x + uint(neighbour.x);
-            if (restirLoadCandidate(history[neighbourIndex], expectedPreviousSurface, n, twoSided,
-                    max(1.5, cameraDistance * 0.05), 0.90, candidate)) {
-                candidate.M = min(candidate.M, RESTIR_SPATIAL_M_CAP);
-                restirMerge(result, candidate, RESTIR_MAX_M, surface, hitPos, n, v, rd,
-                        diffAlb, F0, rough, twoSided, sss, seed);
+        // First the sample of this very place: that of a pixel beside it, or its own if the other shows something else.
+        // Then neighbours. All from last frame's immutable buffer.
+        bool foundSame = false;
+        for (uint i = 0u; i < 2u + restirSpatialSampleCount(); ++i) {
+            bool same = i < 2u;
+            if (i == 1u && foundSame) continue;
+            int2 other = i == 0u ? restirSwappedPixel(previousPixel)
+                    : same ? previousPixel : previousPixel + restirSpatialOffset(i - 2u, spatialHash);
+            if (any(other < int2(0, 0)) || any(other >= int2(dimensions))) continue;
+            uint otherIndex = uint(other.y) * dimensions.x + uint(other.x);
+            PackedRestirReservoir record = history[otherIndex];
+            if (!restirFits(record, hitPos - motionPrev, n, twoSided,
+                    same ? max(0.20, cameraDistance * 0.01) : max(1.5, cameraDistance * 0.05), same ? 0.95 : 0.90)) {
+                continue;
+            }
+            foundSame = foundSame || same;
+            float acceptedM = min(min(float(record.meta & 0xffffu), same ? restirTemporalMCap() : RESTIR_SPATIAL_M_CAP),
+                    RESTIR_MAX_M - M);
+            float3 lampPos = restirPlace(record.sampleCameraRelative);
+            float3 lampNormal = restirUnpackNormal(record.sampleNormal);
+            if (!(acceptedM > 0.0) || !restirValidJacobian(lampPos, lampNormal, restirPlace(record.surfaceCameraRelative),
+                    restirUnpackNormal(record.surfaceNormal), hitPos, n)) {
+                continue;
+            }
+            float target;
+            evalSampleContrib(lampPos, lampNormal,
+                    lightRadiancePacked(record.packedLe) * (max(worldPush.lightScales.x, 0.0) * record.area), 1.0,
+                    hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss, target);
+            // The source's W belongs to the source's place; here it may at most reach the brightness limit.
+            float seen = lampSight(lampSightPair(surface, lampPos, lampNormal));
+            float w = min(target * min(record.W, RESTIR_MAX_W), restirMaxSampleLuminance()) * seen * acceptedM;
+            if (!(w > 0.0)) continue;
+            M += acceptedM;
+            wSum += w;
+            if (rndf(seed) * wSum < w) {
+                chosen = otherIndex;
+                phat = target;
+                sight = seen;
             }
         }
     }
 
-    result.M = min(result.M, RESTIR_MAX_M);
-    float rawW = result.phat >= RESTIR_MIN_PHAT && result.M > 0.0
-            ? result.wSum / (result.M * result.phat * result.sight) : 0.0;
-    float selectedLuminanceW = result.phat >= RESTIR_MIN_PHAT
-            ? restirMaxSampleLuminance() / result.phat : 0.0;
-    result.W = rawW > 0.0 ? min(rawW, min(RESTIR_MAX_W, selectedLuminanceW)) : 0.0;
-    result.sourcePos = hitPos;
-    result.sourceNormal = n;
+    Reservoir result;
+    if (chosen == LAMP_NONE) {
+        result = lampReservoir(fresh);
+    } else {
+        PackedRestirReservoir record = history[chosen];
+        result.pos = restirPlace(record.sampleCameraRelative);
+        result.lnrm = restirUnpackNormal(record.sampleNormal);
+        result.le = lightRadiancePacked(record.packedLe) * max(worldPush.lightScales.x, 0.0);
+        result.area = record.area;
+        result.lamp = LAMP_NONE;
+        result.packedLe = record.packedLe;
+        result.age = min(((record.meta >> 16u) & 0xffu) + 1u, restirMaxAge());
+    }
+    result.restir = 1u;
+    result.M = M;
+    result.phat = phat;
+    float rawW = phat >= RESTIR_MIN_PHAT ? wSum / (M * phat * sight) : 0.0;
+    result.W = rawW > 0.0 ? min(rawW, min(RESTIR_MAX_W, restirMaxSampleLuminance() / phat)) : 0.0;
     restirStore(result, pixel.y * dimensions.x + pixel.x, hitPos, n, twoSided);
     return result;
 }

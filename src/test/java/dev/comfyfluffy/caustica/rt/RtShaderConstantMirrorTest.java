@@ -170,7 +170,7 @@ final class RtShaderConstantMirrorTest {
         assertTrue(java.contains("RtPushLimits.pack(restirMode(), RtMaterialRegistry.INSTANCE.recordLimit())).write(pushConstants)"),
                 "RtComposite must write restirMode into the world pipeline push constants every frame");
         assertTrue(raygen.contains("bool shadeWithRestir = path.restirPending && restirOwner;")
-                        && raygen.contains("r = restirSpatiotemporal(r")
+                        && raygen.contains("r = restirSpatiotemporal(pick, freshCandidates, ")
                         && raygen.contains("LampShot shot = aimLamp(r,")
                         && raygen.contains("traceLamp(shot, hitPos, n)"),
                 "the selected ReSTIR reservoir must flow into the radiance added to final color");

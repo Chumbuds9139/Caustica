@@ -80,9 +80,10 @@ class RtLampSightTest {
     @Test
     void aLampThatMattersStaysOnTheList() throws IOException {
         String table = Files.readString(Path.of("shaders/world/lampsight.slang")).replaceAll("\\s+", " ");
-        assertTrue(table.contains("list[i] = element + KNOWN_LAMP_ONCE;"));
-        assertTrue(table.contains("list[i] = rows[i >> 2u][i & 3u] - KNOWN_LAMP_ONCE;"));
-        assertTrue(table.contains("if (free < KNOWN_LAMPS) { list[free] = wanted | KNOWN_LAMP_ONCE;"));
+        assertTrue(table.contains("return (lamp ^ (lamp >> 2u) ^ (lamp >> 5u)) & 3u;"));
+        assertTrue(table.contains("list[first + i] = element + KNOWN_LAMP_ONCE;"));
+        assertTrue(table.contains("list[first + i] = elementAt(row, i) - KNOWN_LAMP_ONCE;"));
+        assertTrue(table.contains("else if (any(free)) { list[first + firstOf(free)] = wanted | KNOWN_LAMP_ONCE;"));
         double[] odds = {0.35, 0.6, 0.7};
         int[] lamps = new int[16], times = new int[16];
         Random random = new Random(3);
@@ -91,8 +92,8 @@ class RtLampSightTest {
         for (int ray = 0; ray < rays; ray++) {
             double r = random.nextDouble();
             int lamp = r < odds[0] ? 1 : r < odds[1] ? 2 : r < odds[2] ? 3 : 4 + (int) ((r - 0.7) / 0.005);
-            int free = -1, at = -1;
-            for (int i = 0; i < 16; i++) {
+            int free = -1, at = -1, row = row(lamp);
+            for (int i = 4 * row; i < 4 * row + 4; i++) {
                 if (times[i] == 0) free = i;
                 else if (lamps[i] == lamp) at = i;
             }
@@ -104,7 +105,7 @@ class RtLampSightTest {
                 lamps[free] = lamp;
                 times[free] = 1;
             } else {
-                times[random.nextInt(16)]--;
+                times[4 * row + random.nextInt(4)]--;
             }
             if (ray >= warm) {
                 double all = 0.0, first = 0.0;
@@ -120,11 +121,26 @@ class RtLampSightTest {
         assertTrue(mean > 0.35, "on average " + mean);
     }
 
+    private static int row(int lamp) {
+        return (lamp ^ lamp >> 2 ^ lamp >> 5) & 3;
+    }
+
+    @Test
+    void lampsSideBySideSpreadOverTheRows() {
+        for (int apart : new int[] {1, 2, 3, 4, 5, 6, 8, 12, 16}) {
+            int[] lamps = new int[4];
+            for (int i = 0; i < 1024; i++) lamps[row(i * apart)]++;
+            for (int count : lamps) assertEquals(256, count, 64, "numbers " + apart + " apart");
+        }
+    }
+
     @Test
     void everyWayALampCouldHaveComeUpCounts() throws IOException {
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang")).replaceAll("\\s+", " ");
         assertTrue(lighting.contains("lerp(proposalPdf(lg, rawLe, gridCell, gridCellCoord, localProbability), "
-                + "known.chance(li), knownProbability)"));
+                + "knownChance, knownProbability)"));
+        assertTrue(lighting.contains("knownChance = knownCandidateCount > 0u ? known.chance(li) : 0.0;"));
+        assertTrue(lighting.contains("li = known.pick(rndf(proposalSeed), knownChance);"));
         assertTrue(lighting.contains("float localProbability = float(localCandidateCount) / float(otherCandidateCount);"));
         for (int candidates = 1; candidates <= 32; candidates++) {
             assertTrue(candidates - candidates / 2 >= 1, "none is left for the lamps nobody knows");
@@ -135,8 +151,9 @@ class RtLampSightTest {
     void whateverALampIsPickedByIsDividedOutAgain() throws IOException {
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang")).replaceAll("\\s+", " ");
         assertTrue(lighting.contains("float w = phat * sight / max(sourcePdf * density, 1.0e-20);"));
-        assertTrue(lighting.contains("r.wSum / (r.M * r.phat * r.sight)"));
-        assertTrue(lighting.contains("result.W * result.M * initial.phat * initial.sight"));
-        assertTrue(lighting.contains("result.wSum / (result.M * result.phat * result.sight)"));
+        assertTrue(lighting.contains("wSum / (float(candidateCount) * r.phat * r.sight)"));
+        assertTrue(lighting.contains("restirMaxSampleLuminance() / phat)) * M * phat * sight;"));
+        assertTrue(lighting.contains("restirMaxSampleLuminance()) * seen * acceptedM;"));
+        assertTrue(lighting.contains("wSum / (M * phat * sight)"));
     }
 }

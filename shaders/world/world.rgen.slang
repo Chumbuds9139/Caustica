@@ -63,13 +63,9 @@ bool fullMedia(PathFlags path) {
 // Russian roulette on deeper bounces: a path goes on by the chance of the light it can still bring, and those that do
 // count for the others. Where the eye sees clearly along it, in a mirror or through a window, it is spared until little
 // is left of that light, because there every path that ends early is a black dot in the picture.
-float rouletteChance(bool seenClearly, float3 throughput) {
-    float most = max(throughput.r, max(throughput.g, throughput.b));
-    return clamp(seenClearly ? 4.0 * most : most, 0.02, 1.0);
-}
-
 bool survivesRoulette(bool seenClearly, inout float3 throughput, inout uint seed) {
-    float chance = rouletteChance(seenClearly, throughput);
+    float most = max(throughput.r, max(throughput.g, throughput.b));
+    float chance = clamp(seenClearly ? 4.0 * most : most, 0.02, 1.0);
     if (rndf(seed) > chance) {
         return false;
     }
@@ -136,19 +132,6 @@ bool seenLastFrameAt(uint part, bool beyondInterface, float3 hitPos, out int2 pi
     return all(pixel >= int2(0, 0)) && all(pixel < int2(dimensions));
 }
 
-// Glass and water split a pixel in two: what shows through them and what they mirror. Pass B takes the brighter part
-// first, by their shares of the pixel, and works out the other in full only where it can be seen beside it. Head-on, a
-// pane mirrors a twentieth of what stands before it: light that adds less than this share of what the pixel has already
-// comes from the light cache, whose cubes are too coarse to be looked at but not to be looked at like that.
-//
-// If it adds more, it is worked out in full by lot, with its share of the pixel as the chance. The light in the cache
-// stands in for it either way, and a path that is drawn only brings what differs from that, counted for those that were
-// not drawn. On average that is the exact light, without more noise to be seen. Behind further panes the chance is no
-// better than that of any path as faint (see survivesRoulette), however bright the room is that they mirror. In a hall of
-// glass, though, all of this was no faster than working everything out (see FEATURE_PROBE_FAINT_MIRROR), so it is only
-// done in a row of the performance test.
-static const float FAINT_SHARE = 0.08;
-
 // A lamp that shines on a surface only scattered light has reached is, to the eye, a small part of what bounces into a
 // spot that sun and lamps light themselves. Where it would add less than this share to what the pixel has already, its
 // shadow ray is drawn by lot: the fainter the light, the fewer rays, and each one fired counts for those that were not.
@@ -194,7 +177,6 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
     // tighter lobes and entities, whose emitter reflections come from the traced ray alone.
     path.emittersSampled = !seg.showCelestial;
     path.scatteredRough = !seg.showCelestial;
-    path.freeLayers = seg.freeLayers;
     path.straight = seg.bounce > 0 && !seg.mirrored;
     float3 ro = seg.ro;
     float3 throughput = seg.throughput;
@@ -718,32 +700,16 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
             // RIS direct lighting from block emitters (lava, glowstone, torches, ...) — same reservoir
             // sampler as terrain/entities, but two-sided: a billboard has no back face, so light
             // striking either side of the quad should still land (matches the sun/moon NEE above).
+            // Nothing from the last frame: there is hardly ever the same particle in the same place.
             if (lampSamplingOn()) {
-                bool shadeWithRestir = path.restirPending && restirOwner;
-                bool skipSiblingRis = path.restirPending && !restirOwner;
                 path.restirPending = false;
-                if (!skipSiblingRis) {
-                    uint freshCandidates = shadeWithRestir
-                            ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
-                            : worldPush.risCandidates;
-                    Reservoir r = risInitial(hitPos, n, v, rd, albedo,
-                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, freshCandidates,
-                            seed, proposalSeed);
-                    if (shadeWithRestir) {
-                        int2 previousPixel;
-                        bool hasPreviousPixel = seenLastFrameAt(sampleIndex / samplesPerPixel(),
-                                path.firstBounce > 0, hitPos, previousPixel);
-                        r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy,
-                                hasPreviousPixel, previousPixel, hitPos, payload.motionPrev,
-                                n, v, rd, albedo, float3(0.0, 0.0, 0.0),
-                                1.0, true, 0.0, seed);
-                    }
-                    LampShot shot = aimLamp(r, hitPos, n, v, rd, albedo,
-                            float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, false);
-                    // twoSided shading has no specular term — the whole estimate is diffuse.
-                    light.add(throughput * traceLamp(shot, hitPos, n)
-                            * (shadeWithRestir ? float(samplesPerPixel()) : 1.0), path.lobe);
-                }
+                Reservoir r = lampReservoir(risInitial(hitPos, n, v, rd, albedo, float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0,
+                        worldPush.risCandidates, seed, proposalSeed));
+                r.restir = path.scatteredRough ? 0u : 1u; // where it is looked at, none may be a bright dot beside a flame
+                LampShot shot = aimLamp(r, hitPos, n, v, rd, albedo,
+                        float3(0.0, 0.0, 0.0), 1.0, true, 0.0, 0.0, false);
+                // twoSided shading has no specular term — the whole estimate is diffuse.
+                light.add(throughput * traceLamp(shot, hitPos, n), path.lobe);
             }
 
             if (bounce >= bounceCap()) {
@@ -829,19 +795,11 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
         // well. In a room or a tunnel nearly every ray is that short, and behind a second one the difference is gone.
         // A path that updates the cache shades its first bounce in any case: what no camera ray reaches would else live
         // on what it once was.
-        //
-        // The fainter part of a split pixel could ask at every surface (see FAINT_SHARE), but the entry lacks what only the
-        // eye sees, the fill light of night vision, and has a small glow such as a mob's eyes only as an average.
         bool blurred = path.scatteredRough
                 && bounce >= max(int(worldPush.sharcParams2.x), path.updatesSharc ? 2 : 1)
                 && (path.scatteredTwice || payload.hitT > worldPush.sharcParams.x * SHARC_NEAR);
         bool shines = payloadEmission() > 0.0 || (payload.flags & PAYLOAD_ADDED_LIGHT) != 0u;
-        bool inEntry = !(path.showCelestial && worldPush.nightVision.w > 0.0)
-                && (!shines || (lampSamplingOn() && payloadEmitterInList()));
-        bool fainterPart = sampleIndex >= samplesPerPixel() && !path.updatesSharc && inEntry
-                && worldFeature(worldPush, FEATURE_PROBE_FAINT_MIRROR);
-        if (sharcEnabled() && sharcReady(worldPush)
-                && (blurred || fainterPart)
+        if (blurred && sharcEnabled() && sharcReady(worldPush)
                 && !exactSpecular
                 && worldPush.sharcParams.y > 0.0
                 && !path.restirPending) {
@@ -854,24 +812,13 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                 if (!path.emittersSampled && lampSamplingOn() && payloadEmitterInList()) {
                     sharcCached += payloadEmittedLight();
                 }
-                float3 cachedLight = throughput * sharcCached * worldPush.sharcParams.y;
-                float share = blurred ? 0.0 : luminance(cachedLight) * float(samplesPerPixel())
-                        / max(luminance(light.diffuse + light.specular), 1.0e-20);
-                float chance = share < FAINT_SHARE ? 0.0
-                        : min(share, path.firstBounce > 1 ? rouletteChance(true, throughput) : 1.0);
-                // No more of the cached light than can be taken back from what the pixel has already.
-                float standIn = chance > 0.0 ? min(1.0, 1.0 / max(share * (1.0 / chance - 1.0), 1.0e-6)) : 1.0;
-                if (rndf(seed) >= chance) {
-                    sharcDebugHit(sharcVisits);
-                    light.add(cachedLight * standIn, path.lobe);
-                    // The surfaces before learn it too. This is how light spreads over any number of bounces.
-                    if (path.updatesSharc) {
-                        sharcBringBack(worldPush, sharcState, sharcCached, throughput);
-                    }
-                    break;
+                sharcDebugHit(sharcVisits);
+                light.add(throughput * sharcCached * worldPush.sharcParams.y, path.lobe);
+                // The surfaces before learn it too. This is how light spreads over any number of bounces.
+                if (path.updatesSharc) {
+                    sharcBringBack(worldPush, sharcState, sharcCached, throughput);
                 }
-                light.add(cachedLight * standIn * (1.0 - 1.0 / chance), path.lobe);
-                throughput /= chance;
+                break;
             }
         }
 
@@ -991,15 +938,18 @@ void tracePath(uint sampleIndex, inout PixelLight light) {
                         ? min(worldPush.risCandidates, RESTIR_FRESH_CANDIDATES)
                         : worldPush.risCandidates;
                 float spread = path.scatteredRough ? lampSpread(payload.hitT) : 0.0;
-                Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
+                LampPick pick = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter,
                         activeSss, spread, freshCandidates, seed, proposalSeed);
+                Reservoir r;
                 if (shadeWithRestir) {
                     int2 previousPixel;
                     bool hasPreviousPixel = seenLastFrameAt(sampleIndex / samplesPerPixel(),
                             path.firstBounce > 0, hitPos, previousPixel);
-                    r = restirSpatiotemporal(r, pix, DispatchRaysDimensions().xy,
+                    r = restirSpatiotemporal(pick, freshCandidates, pix, DispatchRaysDimensions().xy,
                             hasPreviousPixel, previousPixel, hitPos, payload.motionPrev,
                             n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss, seed);
+                } else {
+                    r = lampReservoir(pick);
                 }
                 float estimatorScale = shadeWithRestir ? float(samplesPerPixel()) : 1.0;
                 LampShot shot = aimLamp(r, hitPos, n, v, rd, diffAlb, F0, rough, twoSidedEmitter, activeSss,

@@ -163,6 +163,9 @@ void tracePrimary(PathSegment seg) {
             storePathSegment(pathRecord(mirrorPart), mirrored, split && mirrorPart == 0u);
             gv_mirrorPart = mirrorPart + 1u;
         }
+        if (goesThrough) {
+            storePathSegment(pathRecord(throughPart), through, split && throughPart == 0u);
+        }
 
         if (bounce == 0) {
             gv_normal = n;
@@ -183,7 +186,7 @@ void tracePrimary(PathSegment seg) {
                 // the medium stack carries it as extinction and the walk applies it physically.
                 float3 guideFilter = max(exp(-min(medium.current.extinction * payload.hitT,
                         float3(32.0, 32.0, 32.0))), float3(GUIDE_TRANSMITTANCE_MIN));
-                resolveTransmissionGuide(through, pathRecord(throughPart), split && throughPart == 0u, guideFilter);
+                resolveTransmissionGuide(through, guideFilter);
             }
         }
     }

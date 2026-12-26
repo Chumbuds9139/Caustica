@@ -24,7 +24,6 @@ public struct PathSegment {
     public float rayConeSpread;
     public uint seed;
     public int bounce;          // interfaces already consumed, so RR start and the bounce cap stay global
-    public uint freeLayers;     // and those consumed that do not count as bounces (PathFlags.freeLayers)
     public bool showCelestial;
     // Fresnel probability of the camera-to-first-interface prefix. Pass A's throughput already contains
     // water transmittance, which can underflow on long grazing rays; keeping the branch weight in its own
@@ -32,20 +31,6 @@ public struct PathSegment {
     public float prefixScatterWeight;
     public uint found;          // FOUND_*: what pass A already found along this segment
     public bool mirrored;       // the eye sees what comes in a mirror of glass or water, and not straight through it
-
-    // One more face of glass is passed on the way. It counts as it does in pass B (see tracePath). False where pass B
-    // ends the path.
-    [mutating] public bool passFace(int bounceCap) {
-        if (bounce >= min(2, bounceCap) && freeLayers < MAX_FREE_LAYERS) {
-            freeLayers++;
-            return true;
-        }
-        if (bounce >= bounceCap) {
-            return false;
-        }
-        bounce++;
-        return true;
-    }
 };
 
 // Pass A traces the camera ray first, and the ways through the glass and off it for its guides. What it found there is
@@ -67,7 +52,6 @@ public PathSegment makePathSegment(float3 ro, float3 rd, float3 throughput, Medi
     s.rayConeSpread = rayConeSpread;
     s.seed = seed;
     s.bounce = bounce;
-    s.freeLayers = 0u;
     s.showCelestial = showCelestial;
     s.prefixScatterWeight = 0.0;
     s.found = FOUND_NOTHING;
@@ -120,8 +104,7 @@ PackedPathSegment packPathSegment(PathSegment seg, bool split) {
             | (seg.found << 9u)
             // Bits 11..26 carry the 16-bit UNORM prefix-scatter Fresnel weight.
             | ((uint(round(saturate(seg.prefixScatterWeight) * 65535.0)) & 0xffffu) << 11u)
-            | (seg.mirrored ? 1u << 27u : 0u)
-            | (seg.freeLayers << 28u);
+            | (seg.mirrored ? 1u << 27u : 0u);
     return p;
 }
 
@@ -133,7 +116,6 @@ PathSegment unpackPathSegment(PackedPathSegment p) {
     seg.prefixScatterWeight = float((p.pathFlags >> 11u) & 0xffffu) / 65535.0;
     seg.found = (p.pathFlags >> 9u) & 3u;
     seg.mirrored = (p.pathFlags & (1u << 27u)) != 0u;
-    seg.freeLayers = p.pathFlags >> 28u;
     return seg;
 }
 

@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
-/** nearLampPoint in lighting.slang: the light of a lamp stays what it was, only without the specks beside it. */
+/** nearLampSpot in lighting.slang: the light of a lamp stays what it was, only without the specks beside it. */
 class RtNearLampTest {
     /** Point on a lamp in the plane {@code z = height} as seen from the origin, and how much likelier it was. */
     private record Aimed(double x, double y, double density) {
@@ -71,6 +71,6 @@ class RtNearLampTest {
         String lighting = Files.readString(Path.of("shaders/world/lighting.slang"));
         assertTrue(lighting.contains("float w = phat * sight / max(sourcePdf * density, 1.0e-20);"));
         assertTrue(lighting.contains(
-                "if (spread > 0.0 || !nearLampPoint(centre, halfU, halfV, hitPos, onLamp, sp, density)) {"));
+                "nearLampSpot(centre - hitPos, lightHalfU(lg), lightHalfV(lg), onLamp, density);"));
     }
 }

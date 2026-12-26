@@ -79,8 +79,8 @@ struct SharcPlace {
 
 SharcPlace sharcPlace(WorldPush push, float3 pos, float3 n) {
     float3 facing = abs(n);
-    uint axis = facing.y >= max(facing.x, facing.z) ? 1u : (facing.x >= facing.z ? 0u : 2u);
-    uint side = 2u * axis + (n[axis] < 0.0 ? 1u : 0u);
+    uint side = facing.y >= max(facing.x, facing.z) ? (n.y < 0.0 ? 3u : 2u)
+            : facing.x >= facing.z ? (n.x < 0.0 ? 1u : 0u) : (n.z < 0.0 ? 5u : 4u);
     // Whole blocks from the terrain's origin first: far out in the world a float cannot tell one block from the next.
     // Surfaces lie on the border between two blocks, so the one in front of them counts. The large multiple keeps
     // the sum positive, for the division.

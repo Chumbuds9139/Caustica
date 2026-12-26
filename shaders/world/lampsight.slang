@@ -67,8 +67,8 @@ uint lampSightCube(float3 p, uint size) {
 // The hash of a surface: its cube, and the way it faces.
 public uint lampSightFrom(float3 hitPos, float3 n) {
     float3 facing = abs(n);
-    uint axis = facing.y >= max(facing.x, facing.z) ? 1u : (facing.x >= facing.z ? 0u : 2u);
-    uint side = 2u * axis + (n[axis] < 0.0 ? 1u : 0u);
+    uint side = facing.y >= max(facing.x, facing.z) ? (n.y < 0.0 ? 3u : 2u)
+            : facing.x >= facing.z ? (n.x < 0.0 ? 1u : 0u) : (n.z < 0.0 ? 5u : 4u);
     return lampSightMix(lampSightCube(hitPos + 0.25 * n, LAMP_SIGHT_SURFACE_CUBE) + side * 0x9E3779B9u);
 }
 
@@ -100,90 +100,124 @@ uint knownLampOwner(uint surface) {
     return surface & ~(KNOWN_LAMP_TIMES | KNOWN_LAMP_NUMBER);
 }
 
+// The only one of the four rows of a list in which a lamp can stand. A block's faces have numbers in a row, so they are spread
+// over the rows.
+uint knownLampRowOf(uint lamp) {
+    return (lamp ^ (lamp >> 2u) ^ (lamp >> 5u)) & 3u;
+}
+
 uint4 knownLampRow(uint surface, uint row) {
     return ConstPtr<uint4>(knownLampsAt(surface))[row];
 }
 
-// The lamps a surface knows, as they stood when it asked: the odds below only hold for one and the same list.
-public struct KnownLamps {
-    public uint4 lamps[KNOWN_LAMPS / 4u]; // number and times as in the table, 0 for what is not this surface's
-    public uint count;                    // all the times
+// How often lamps were seen in each row, eight bits for each: 4 x 63 fit.
+uint knownLampRowTimes(uint4 row) {
+    uint4 times = row >> 20u;
+    return times.x + times.y + times.z + times.w;
+}
 
-    // One of them, by a random number from 0 to 1. There must be one.
-    public uint pick(float random) {
-        uint before = min(uint(random * float(count)), count - 1u);
-        for (uint i = 0u; i < KNOWN_LAMPS; i++) {
-            uint lamp = lamps[i >> 2u][i & 3u];
-            uint times = lamp >> 20u;
-            if (before < times) {
-                return lamp & KNOWN_LAMP_NUMBER;
-            }
-            before -= times;
+// The surface's lamps in one row of its list: number and times, 0 for what is not this surface's.
+uint4 knownLampsIn(uint surface, uint row) {
+    // The surface's own elements lose the bits that say so, others have some left or are emptied here.
+    uint owner = knownLampOwner(surface);
+    uint4 lamps = knownLampRow(surface, row) ^ uint4(owner, owner, owner, owner);
+    // A list from before may hold numbers the light list no longer has.
+    return lamps * (uint4(lamps <= uint4(KNOWN_LAMP_TIMES | KNOWN_LAMP_NUMBER))
+            * uint4((lamps & KNOWN_LAMP_NUMBER) < uint4(worldPush.lightCount)));
+}
+
+// The lamps a surface knows. Only how much there is in each row is kept, and a row is read when it is asked for. The whole
+// list in registers, sixteen more for each of the shader's many threads, left room for fewer threads at a time, and that
+// made the whole pass slower, whether the list was used or not.
+public struct KnownLamps {
+    uint surface;
+    uint rowTimes; // eight bits for each row
+
+    uint timesOf(uint row) { return (rowTimes >> (8u * row)) & 0xFFu; }
+
+    public property uint count { get { return timesOf(0u) + timesOf(1u) + timesOf(2u) + timesOf(3u); } }
+
+    // One of them, by a random number from 0 to 1. There must be one. `chance` is how likely it was to be this lamp.
+    public uint pick(float random, out float chance) {
+        float before = random * float(count);
+        uint row = 0u;
+        while (row < 3u && before >= float(timesOf(row))) {
+            before -= float(timesOf(row));
+            row++;
         }
-        return 0u;
+        // Other pixels may have counted more since. What was left of the random number says where in the row to look.
+        uint4 lamps = knownLampsIn(surface, row);
+        uint4 times = lamps >> 20u;
+        uint all = times.x + times.y + times.z + times.w;
+        uint at = min(uint(saturate(before / float(max(timesOf(row), 1u))) * float(all)), max(all, 1u) - 1u);
+        uint lamp = at < times.x ? lamps.x : at < times.x + times.y ? lamps.y
+                : at < times.x + times.y + times.z ? lamps.z : lamps.w;
+        chance = all == 0u ? 0.0 : float(lamp >> 20u) / float(all) * float(timesOf(row)) / float(count);
+        return lamp & KNOWN_LAMP_NUMBER;
     }
 
     // How likely pick() is to give this lamp.
     public float chance(uint lamp) {
-        uint4 found = uint4(0u, 0u, 0u, 0u);
-        for (uint i = 0u; i < KNOWN_LAMPS / 4u; i++) {
-            found += (lamps[i] >> 20u) * uint4((lamps[i] & KNOWN_LAMP_NUMBER) == uint4(lamp, lamp, lamp, lamp));
+        uint row = knownLampRowOf(lamp);
+        if (timesOf(row) == 0u) {
+            return 0.0;
         }
-        return count == 0u ? 0.0 : float(found.x + found.y + found.z + found.w) / float(count);
+        uint4 lamps = knownLampsIn(surface, row);
+        uint4 found = (lamps >> 20u) * uint4((lamps & KNOWN_LAMP_NUMBER) == uint4(lamp, lamp, lamp, lamp));
+        uint all = knownLampRowTimes(lamps);
+        return all == 0u ? 0.0 : float(found.x + found.y + found.z + found.w) / float(all)
+                * float(timesOf(row)) / float(count);
     }
 };
 
 public KnownLamps knownLamps(uint surface) {
     KnownLamps known;
-    bool on = lampSightOn();
-    uint owner = knownLampOwner(surface);
-    uint4 found = uint4(0u, 0u, 0u, 0u);
-    for (uint i = 0u; i < KNOWN_LAMPS / 4u; i++) {
-        // The surface's own elements lose the bits that say so, others have some left or are emptied here.
-        uint4 row = on ? knownLampRow(surface, i) ^ uint4(owner, owner, owner, owner) : uint4(0u, 0u, 0u, 0u);
-        // A list from before may hold numbers the light list no longer has.
-        uint4 mine = uint4(row <= uint4(KNOWN_LAMP_TIMES | KNOWN_LAMP_NUMBER))
-                * uint4((row & KNOWN_LAMP_NUMBER) < uint4(worldPush.lightCount));
-        known.lamps[i] = row * mine;
-        found += known.lamps[i] >> 20u;
+    known.surface = surface;
+    known.rowTimes = 0u;
+    if (lampSightOn()) {
+        for (uint row = 0u; row < KNOWN_LAMPS / 4u; row++) {
+            known.rowTimes |= knownLampRowTimes(knownLampsIn(surface, row)) << (8u * row);
+        }
     }
-    known.count = found.x + found.y + found.z + found.w;
     return known;
 }
 
-// Count a lamp whose light has got to the surface. One that is new takes a free element. If there is none, another lamp
-// loses one of its times, so what is seen often stays and what is seldom seen makes room. Once a lamp has been counted as
-// often as fits, all the numbers are halved.
+uint firstOf(bool4 which) {
+    return which.x ? 0u : which.y ? 1u : which.z ? 2u : 3u;
+}
+
+uint elementAt(uint4 row, uint i) {
+    return i < 2u ? (i == 0u ? row.x : row.y) : (i == 2u ? row.z : row.w);
+}
+
+// Count a lamp whose light has got to the surface. One that is new takes a free element of its row. If there is none,
+// another lamp there loses one of its times, so what is seen often stays and what is seldom seen makes room. Once a lamp
+// has been counted as often as fits, all the numbers of the list are halved.
 void knowLamp(uint surface, uint lamp, uint random) {
     DevicePtr<uint> list = DevicePtr<uint>(knownLampsAt(surface));
-    uint4 rows[KNOWN_LAMPS / 4u];
-    for (uint r = 0u; r < KNOWN_LAMPS / 4u; r++) {
-        rows[r] = knownLampRow(surface, r);
-    }
+    uint first = 4u * knownLampRowOf(lamp);
+    uint4 row = knownLampRow(surface, first >> 2u);
     uint wanted = knownLampOwner(surface) | lamp;
-    uint free = KNOWN_LAMPS;
-    for (uint i = 0u; i < KNOWN_LAMPS; i++) {
-        uint element = rows[i >> 2u][i & 3u];
-        if ((element & KNOWN_LAMP_TIMES) == 0u) {
-            free = i;
-        } else if ((element & ~KNOWN_LAMP_TIMES) == wanted) {
-            if ((element & KNOWN_LAMP_TIMES) != KNOWN_LAMP_TIMES) {
-                list[i] = element + KNOWN_LAMP_ONCE;
-                return;
-            }
-            for (uint r = 0u; r < KNOWN_LAMPS / 4u; r++) {
-                DevicePtr<uint4>(knownLampsAt(surface))[r] = (rows[r] & ~KNOWN_LAMP_TIMES)
-                        | ((rows[r] & KNOWN_LAMP_TIMES) >> 1u & KNOWN_LAMP_TIMES);
-            }
+    bool4 free = (row & KNOWN_LAMP_TIMES) == uint4(0u);
+    bool4 known = (row & ~uint4(KNOWN_LAMP_TIMES)) == uint4(wanted) && !free;
+    if (any(known)) {
+        uint i = firstOf(known);
+        uint element = elementAt(row, i);
+        if ((element & KNOWN_LAMP_TIMES) != KNOWN_LAMP_TIMES) {
+            list[first + i] = element + KNOWN_LAMP_ONCE;
             return;
         }
+        for (uint r = 0u; r < KNOWN_LAMPS / 4u; r++) {
+            uint4 full = knownLampRow(surface, r);
+            DevicePtr<uint4>(knownLampsAt(surface))[r] = (full & ~KNOWN_LAMP_TIMES)
+                    | ((full & KNOWN_LAMP_TIMES) >> 1u & KNOWN_LAMP_TIMES);
+        }
+    } else if (any(free)) {
+        list[first + firstOf(free)] = wanted | KNOWN_LAMP_ONCE;
+    } else {
+        uint i = random & 3u; // no element is free, so it has been seen once at least
+        list[first + i] = elementAt(row, i) - KNOWN_LAMP_ONCE;
     }
-    if (free < KNOWN_LAMPS) {
-        list[free] = wanted | KNOWN_LAMP_ONCE;
-        return;
-    }
-    uint i = random % KNOWN_LAMPS; // no element is free, so it has been seen once at least
-    list[i] = rows[i >> 2u][i & 3u] - KNOWN_LAMP_ONCE;
 }
 
 // A shadow ray from a surface let this share of a lamp's light through. `lamp` is its place in the light list or
