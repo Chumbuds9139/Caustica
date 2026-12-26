@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.rt.terrain;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -126,6 +127,62 @@ final class RtLightHierarchyTest {
     }
 
     @Test
+    void lampsKeepTheirPlaceInTheListWhileOtherSectionsComeAndGo() {
+        RtLightHierarchy.SectionInput first = new RtLightHierarchy.SectionInput(0, 0, 0, 0, lamps(3));
+        RtLightHierarchy.SectionInput leaves = new RtLightHierarchy.SectionInput(1, 1, 0, 0, lamps(4));
+        RtLightHierarchy.SectionInput last = new RtLightHierarchy.SectionInput(2, 2, 0, 0, lamps(2));
+        RtLightHierarchy.Data before = build(List.of(first, leaves, last), Map.of());
+        assertEquals(9, before.lightCount());
+
+        RtLightHierarchy.SectionInput fits = new RtLightHierarchy.SectionInput(1, -3, 0, 0, lamps(3));
+        RtLightHierarchy.SectionInput tooLarge = new RtLightHierarchy.SectionInput(4, -4, 0, 0, lamps(5));
+        RtLightHierarchy.Data after = build(List.of(fits, first, last, tooLarge), before.places());
+        assertEquals(before.sectionFirstLights()[0], after.sectionFirstLights()[0]);
+        assertEquals(before.sectionFirstLights()[2], after.sectionFirstLights()[2]);
+        assertEquals(3, after.sectionFirstLights()[1], "into the gap");
+        assertEquals(9, after.sectionFirstLights()[4], "at the end");
+        assertEquals(14, after.lightCount(), "with one place left free");
+
+        // Nothing is ever picked in the free place, each lamp by its power, and each knows its own section.
+        assertEquals(0.0, aliasProbability(after.globalAliases(), 0, 14, 6), 1.0e-6);
+        int stride = RtLightHierarchy.GPU_FLOATS_PER_LIGHT;
+        for (int lamp = 0; lamp < 14; lamp++) {
+            if (lamp != 6) {
+                assertEquals(1.0 / 13.0, aliasProbability(after.globalAliases(), 0, 14, lamp), 1.0e-6);
+            }
+        }
+        int west = (-4 * 16 - after.grid().originX()) / 16;
+        assertPackedCoord(after.packedLights()[9 * stride + stride - 1], west, -after.grid().originY() / 16,
+                -after.grid().originZ() / 16);
+        assertPackedCoord(after.packedLights()[2 * stride + stride - 1], west + 4, -after.grid().originY() / 16,
+                -after.grid().originZ() / 16);
+    }
+
+    @Test
+    void aListFullOfGapsIsLinedUpAnew() {
+        RtLightHierarchy.SectionInput large = new RtLightHierarchy.SectionInput(0, 0, 0, 0, lamps(1000));
+        RtLightHierarchy.SectionInput small = new RtLightHierarchy.SectionInput(1, 1, 0, 0, lamps(10));
+        RtLightHierarchy.Data before = build(List.of(large, small), Map.of());
+        assertEquals(1000, before.sectionFirstLights()[1]);
+        RtLightHierarchy.Data after = build(List.of(small), before.places());
+        assertEquals(10, after.lightCount());
+        assertEquals(0, after.sectionFirstLights()[1]);
+    }
+
+    private static RtLightHierarchy.Data build(List<RtLightHierarchy.SectionInput> sections,
+                                               Map<RtLightHierarchy.Place, RtLightHierarchy.Range> before) {
+        return RtLightHierarchy.build(sections, List.of(), before, 0, 0, 0, () -> false);
+    }
+
+    private static float[] lamps(int count) {
+        float[] lamps = new float[0];
+        for (int i = 0; i < count; i++) {
+            lamps = concat(lamps, light(1f, 1f));
+        }
+        return lamps;
+    }
+
+    @Test
     void theHistoryWordNamesTheListItReplaces() {
         RtLightGridManager.PublishedState empty = state(5L, 0, null);
         RtLightGridManager.PublishedState first = state(127L, 3, empty);
@@ -139,7 +196,7 @@ final class RtLightHierarchyTest {
     private static RtLightGridManager.PublishedState state(long generation, int lights,
                                                            RtLightGridManager.PublishedState replaces) {
         return new RtLightGridManager.PublishedState(null, null, lights, 0f,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), replaces);
+                0, 0, 0, 0, 0, 0, 0, 0, 0, generation, List.of(), Map.of(), replaces);
     }
 
     @Test

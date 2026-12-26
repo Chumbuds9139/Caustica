@@ -6,12 +6,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
 /**
- * Worker-side immutable light hierarchy builder. Lights are Morton ordered by section; section-local
+ * Worker-side immutable light hierarchy builder. Lights are Morton ordered by section, as far as {@link #ranges} lets
+ * them move; section-local
  * aliases share those ranges. Proposal PDFs are reconstructed from the selected light's power, so the
  * GPU records contain only selection data.
  */
@@ -39,8 +42,68 @@ final class RtLightHierarchy {
         return Float.intBitsToFloat(bits);
     }
 
-    /** @param previous what the light list this one replaces was built from */
     static Data build(List<SectionInput> sections, List<SectionInput> previous,
+                      int rebaseX, int rebaseY, int rebaseZ, BooleanSupplier cancelled) {
+        return build(sections, previous, Map.of(), rebaseX, rebaseY, rebaseZ, cancelled);
+    }
+
+    /** Where a section's lamps are in the light list. */
+    record Range(int first, int count) {
+    }
+
+    /**
+     * Where each section's lamps go. Those of a section that was there before stay where they are, because surfaces
+     * remember the lamps that reach them by their place in the list (lampsight.slang), and on the move a new list comes
+     * with nearly every chunk. The others fill the gaps that sections left behind, or go to the end. Once more than a
+     * fifth of the list is gaps, all are lined up anew.
+     */
+    static Range[] ranges(List<SectionInput> ordered, Map<Place, Range> before) {
+        Range[] ranges = new Range[ordered.size()];
+        HashSet<Range> kept = new HashSet<>();
+        int lamps = 0;
+        for (int i = 0; i < ranges.length; i++) {
+            int count = lightCount(ordered.get(i).lights);
+            lamps = Math.addExact(lamps, count);
+            Range old = before.get(place(ordered.get(i)));
+            if (count > 0 && old != null && old.count == count && kept.add(old)) {
+                ranges[i] = old;
+            }
+        }
+        List<Range> taken = new ArrayList<>(kept);
+        taken.sort(Comparator.comparingInt(Range::first));
+        List<int[]> gaps = new ArrayList<>(); // first, end
+        int end = 0;
+        for (Range range : taken) {
+            if (range.first > end) {
+                gaps.add(new int[] {end, range.first});
+            }
+            end = range.first + range.count;
+        }
+        for (int i = 0; i < ranges.length; i++) {
+            if (ranges[i] != null) continue;
+            int count = lightCount(ordered.get(i).lights);
+            int first = -1;
+            for (int g = 0; count > 0 && first < 0 && g < gaps.size(); g++) {
+                int[] gap = gaps.get(g);
+                if (gap[1] - gap[0] >= count) {
+                    first = gap[0];
+                    gap[0] += count;
+                }
+            }
+            if (first < 0) {
+                first = end;
+                end = Math.addExact(end, count);
+            }
+            ranges[i] = new Range(first, count);
+        }
+        return end - lamps > lamps / 4 + 256 ? ranges(ordered, Map.of()) : ranges;
+    }
+
+    /**
+     * @param previous what the light list this one replaces was built from
+     * @param before   and where its lamps were
+     */
+    static Data build(List<SectionInput> sections, List<SectionInput> previous, Map<Place, Range> before,
                       int rebaseX, int rebaseY, int rebaseZ, BooleanSupplier cancelled) {
         List<SectionInput> orderedSections = orderedSections(sections, cancelled);
         int sectionCapacity = 0;
@@ -51,35 +114,34 @@ final class RtLightHierarchy {
             SectionInput section = orderedSections.get(i);
             int count = lightCount(section.lights);
             sectionCapacity = Math.max(sectionCapacity, section.sectionSlot + 1);
-            totalLights = Math.addExact(totalLights, count);
             maxSectionLights = Math.max(maxSectionLights, count);
+        }
+        Range[] ranges = ranges(orderedSections, before);
+        HashMap<Place, Range> places = HashMap.newHashMap(ranges.length);
+        for (int i = 0; i < ranges.length; i++) {
+            totalLights = Math.max(totalLights, ranges[i].first + ranges[i].count); // with the gaps
+            places.put(place(orderedSections.get(i)), ranges[i]);
         }
 
         int[] sectionFirstLights = new int[sectionCapacity];
         int[] sectionLightCounts = new int[sectionCapacity];
         float[] packedLights = new float[Math.multiplyExact(totalLights, GPU_FLOATS_PER_LIGHT)];
-        int[] lightSectionCoords = new int[Math.multiplyExact(totalLights, 3)];
         double[] powers = new double[totalLights];
         ArrayList<RtLightGrid.SectionLights> gridSections = new ArrayList<>(orderedSections.size());
 
-        int lightIndex = 0;
         double globalPower = 0.0;
         for (int sectionIndex = 0; sectionIndex < orderedSections.size(); sectionIndex++) {
             if ((sectionIndex & 63) == 0) checkCancelled(cancelled);
             SectionInput section = orderedSections.get(sectionIndex);
             int count = lightCount(section.lights);
-            int first = lightIndex;
+            int first = ranges[sectionIndex].first;
+            int lightIndex = first;
             double sectionPower = 0.0;
             float ox = section.sectionX * 16f - rebaseX;
             float oy = section.sectionY * 16f - rebaseY;
             float oz = section.sectionZ * 16f - rebaseZ;
-            for (int source = 0; source < section.lights.length;
-                 source += SOURCE_FLOATS_PER_LIGHT, lightIndex++) {
+            for (int source = 0; lightIndex < first + count; source += SOURCE_FLOATS_PER_LIGHT, lightIndex++) {
                 int destination = lightIndex * GPU_FLOATS_PER_LIGHT;
-                int sectionDestination = lightIndex * 3;
-                lightSectionCoords[sectionDestination] = section.sectionX;
-                lightSectionCoords[sectionDestination + 1] = section.sectionY;
-                lightSectionCoords[sectionDestination + 2] = section.sectionZ;
                 float leR = section.lights[source + 16];
                 float leG = section.lights[source + 17];
                 float leB = section.lights[source + 18];
@@ -150,23 +212,25 @@ final class RtLightHierarchy {
             int gridSectionX = (grid.originX() + rebaseX) / 16;
             int gridSectionY = (grid.originY() + rebaseY) / 16;
             int gridSectionZ = (grid.originZ() + rebaseZ) / 16;
-            for (int i = 0; i < totalLights; i++) {
-                int source = i * 3;
-                int x = lightSectionCoords[source] - gridSectionX;
-                int y = lightSectionCoords[source + 1] - gridSectionY;
-                int z = lightSectionCoords[source + 2] - gridSectionZ;
-                if ((x | y | z) < 0 || x >= MAX_PACKED_GRID_DIM || y >= MAX_PACKED_GRID_DIM
-                        || z >= MAX_PACKED_GRID_DIM) {
+            for (int s = 0; s < ranges.length; s++) {
+                int x = orderedSections.get(s).sectionX - gridSectionX;
+                int y = orderedSections.get(s).sectionY - gridSectionY;
+                int z = orderedSections.get(s).sectionZ - gridSectionZ;
+                Range range = ranges[s];
+                if (range.count > 0 && ((x | y | z) < 0 || x >= MAX_PACKED_GRID_DIM || y >= MAX_PACKED_GRID_DIM
+                        || z >= MAX_PACKED_GRID_DIM)) {
                     throw new IllegalStateException("Light section is outside packed light grid");
                 }
-                int destination = i * GPU_FLOATS_PER_LIGHT + 7;
-                int flags = Float.floatToRawIntBits(packedLights[destination]) & NORMAL_FLIP_BIT;
-                packedLights[destination] = Float.intBitsToFloat(flags | x | (y << 10) | (z << 20));
+                for (int i = range.first; i < range.first + range.count; i++) {
+                    int destination = i * GPU_FLOATS_PER_LIGHT + 7;
+                    int flags = Float.floatToRawIntBits(packedLights[destination]) & NORMAL_FLIP_BIT;
+                    packedLights[destination] = Float.intBitsToFloat(flags | x | (y << 10) | (z << 20));
+                }
             }
         }
         return new Data(packedLights, globalAliases,
                 sectionFirstLights, sectionLightCounts,
-                new AliasData(localAliasIndices, localAliasAccept), grid, totalLights,
+                new AliasData(localAliasIndices, localAliasAccept), grid, totalLights, places,
                 globalPower > 0.0 ? (float) (1.0 / globalPower) : 0.0f,
                 rebaseX, rebaseY, rebaseZ);
     }
@@ -195,7 +259,7 @@ final class RtLightHierarchy {
         coordinates.add(section.sectionZ);
     }
 
-    private record Place(int x, int y, int z) {
+    record Place(int x, int y, int z) {
     }
 
     private static Place place(SectionInput section) {
@@ -365,7 +429,7 @@ final class RtLightHierarchy {
 
     record Data(float[] packedLights, AliasData globalAliases,
                 int[] sectionFirstLights, int[] sectionLightCounts,
-                AliasData localAliases, RtLightGrid.Data grid, int lightCount,
+                AliasData localAliases, RtLightGrid.Data grid, int lightCount, Map<Place, Range> places,
                 float invGlobalPowerSum,
                 int rebaseX, int rebaseY, int rebaseZ) {
         long lightBytes() {
