@@ -182,6 +182,7 @@ public final class RtPerfSweep {
         boolean skyCache = CausticaConfig.Rt.Composite.SKY_CACHE.value();
         boolean sharc = CausticaConfig.Rt.Sharc.ENABLED.value();
         boolean restir = CausticaConfig.Rt.Lights.RESTIR_SAMPLING.value();
+        int neighbours = CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.value();
         boolean halfResClouds = CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.value();
         boolean simpleReflections = CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value();
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
@@ -213,6 +214,7 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.SKY_CACHE.set(skyCache);
             CausticaConfig.Rt.Sharc.ENABLED.set(sharc);
             CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(restir);
+            CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.set(neighbours);
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             CausticaConfig.Rt.Sharc.START_BOUNCE.set(sharcStart);
@@ -265,6 +267,10 @@ public final class RtPerfSweep {
         }
         if (restir) {
             tests.add(new Variant("ReSTIR off", () -> CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(false)));
+            if (neighbours != 4) {
+                tests.add(new Variant("ReSTIR neighbours " + neighbours + " -> 4, as in 0.5.0",
+                        () -> CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.set(4)));
+            }
         }
         if (spp == 1) {
             tests.add(new Variant("samples per pixel 1 -> 2", () -> CausticaConfig.Rt.Composite.SPP.set(2)));

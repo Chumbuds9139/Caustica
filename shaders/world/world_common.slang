@@ -1018,6 +1018,16 @@ public struct Section {
     public uint reserved;
 };
 
+// Where a geometry's triangles begin in the lists of its section or entity. The one number is read by itself: a copy of the
+// record whose array is indexed by the geometry goes through the thread's memory, for each triangle a shadow ray asks.
+public uint sectionTriBase(uint64_t table, uint index, uint geometry) {
+    return ConstPtr<Section>(table)[index].triBase[geometry & 3u];
+}
+
+public uint entityTriBase(uint64_t table, uint index, uint geometry) {
+    return ConstPtr<EntityGeom>(table)[index].triBase[geometry & 1u];
+}
+
 // Entity geometry record: packed buffer addresses, motion, and per-geometry triangle bases. Entity BLAS
 // geometry order is opaque/any-hit; PrimitiveIndex restarts at zero for each geometry.
 public struct EntityGeom {
@@ -1062,6 +1072,16 @@ public static const uint BUCKET_WATER = 3u;
 // bit-pattern in the low 16 bits).
 public uint packHalf2(float2 v) {
     return (f32tof16(v.y) << 16) | (f32tof16(v.x) & 0xFFFFu);
+}
+
+// Three numbers above zero in one word, each with an exponent of its own: right to within one per cent, two for blue.
+public uint packR11G11B10(float3 v) {
+    uint3 halves = f32tof16(clamp(v, 0.0, 60000.0));
+    return ((halves.x + 8u) >> 4u) | ((halves.y + 8u) >> 4u) << 11u | ((halves.z + 16u) >> 5u) << 22u;
+}
+
+public float3 unpackR11G11B10(uint p) {
+    return f16tof32(uint3((p & 0x7FFu) << 4u, ((p >> 11u) & 0x7FFu) << 4u, (p >> 22u) << 5u));
 }
 
 public float2 unpackHalf2(uint p) {

@@ -28,6 +28,6 @@ class RtOwnBodyTest {
             assertFalse(source.contains("TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_SECONDARY"), file);
         }
         assertTrue(Files.readString(Path.of("shaders/world/trace.slang")).contains(
-                "RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;"));
+                "RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> gv_shadowQuery;"));
     }
 }

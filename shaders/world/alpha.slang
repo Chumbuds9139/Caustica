@@ -153,7 +153,7 @@ public RayAnswer atDistantTerrain(WorldPushConstants pc, RayCandidate hit) {
         return rayGoesOn();
     }
     Section sec = ConstPtr<Section>(pc.dhTableAddr)[hit.instance & IDX_MASK];
-    uint tri = hit.primitive + sec.triBase[hit.geometry & 3u];
+    uint tri = hit.primitive + sectionTriBase(pc.dhTableAddr, hit.instance & IDX_MASK, hit.geometry);
     if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_LOD_PRIM, tri, sec.primCount, hit.tag)) {
         return rayGoesOn();
     }
@@ -183,7 +183,7 @@ public RayAnswer atEntity(WorldPushConstants pc, RayCandidate hit) {
         return rayGoesOn();
     }
     EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[hit.instance & IDX_MASK];
-    uint pid = hit.primitive + g.triBase[hit.geometry & 1u];
+    uint pid = hit.primitive + entityTriBase(pc.entityTableAddr, hit.instance & IDX_MASK, hit.geometry);
     if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_ENTITY_PRIM, pid, g.triCount, hit.tag)) {
         return rayGoesOn();
     }
@@ -285,7 +285,7 @@ public RayAnswer atTerrain(WorldPushConstants pc, RayCandidate hit) {
     }
     Section sec = ConstPtr<Section>(pc.tableAddr)[hit.instance];
     uint bucket = hit.geometry & 3u;
-    uint tri = hit.primitive + sec.triBase[bucket];
+    uint tri = hit.primitive + sectionTriBase(pc.tableAddr, hit.instance, bucket);
     if (!hitIndexInRange(pc.worldPushAddr, HIT_FAULT_TERRAIN_PRIM, tri, sec.primCount, hit.tag)) {
         return rayGoesOn();
     }

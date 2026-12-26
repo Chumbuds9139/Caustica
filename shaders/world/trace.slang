@@ -357,22 +357,25 @@ public VisibilityResult frequentVisibilityCulled(float3 origin, float3 dir, floa
 }
 
 #if defined(CAUSTICA_INLINE_SHADOWS)
+// One for all shadow rays, as there is never more than one under way. A query is large, and one in the function would be there
+// once for each place that calls it.
+static RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> gv_shadowQuery;
+
 // The shadow ray of visibilityCulled() followed in this shader itself: what this invocation holds need not be written to
 // memory for the ray and read back after it, and no shader is called for what it meets. alpha.slang answers for
 // each triangle, as it does for the any-hit shaders.
 VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
     VisibilityResult result;
     result.transmittance = float3(1.0, 1.0, 1.0);
     result.waterHitT = -1.0;
-    query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
-    while (query.Proceed()) {
+    gv_shadowQuery.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
+    while (gv_shadowQuery.Proceed()) {
         RayCandidate hit;
-        hit.instance = query.CandidateInstanceID();
-        hit.geometry = query.CandidateGeometryIndex();
-        hit.primitive = query.CandidatePrimitiveIndex();
-        hit.barycentrics = query.CandidateTriangleBarycentrics();
-        hit.t = query.CandidateTriangleRayT();
+        hit.instance = gv_shadowQuery.CandidateInstanceID();
+        hit.geometry = gv_shadowQuery.CandidateGeometryIndex();
+        hit.primitive = gv_shadowQuery.CandidatePrimitiveIndex();
+        hit.barycentrics = gv_shadowQuery.CandidateTriangleBarycentrics();
+        hit.t = gv_shadowQuery.CandidateTriangleRayT();
         hit.origin = ray.Origin;
         hit.dir = ray.Direction;
         hit.shadow = true;
@@ -386,10 +389,10 @@ VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
             }
         }
         if (answer.stops) {
-            query.CommitNonOpaqueTriangleHit();
+            gv_shadowQuery.CommitNonOpaqueTriangleHit();
         }
     }
-    if (query.CommittedStatus() != COMMITTED_NOTHING) {
+    if (gv_shadowQuery.CommittedStatus() != COMMITTED_NOTHING) {
         result.transmittance = float3(0.0, 0.0, 0.0);
     }
     return result;

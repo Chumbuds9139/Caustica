@@ -720,12 +720,13 @@ public bool shadeTerrain(WorldPushConstants pc, RayCandidate hit, float3 tp0, fl
                          distant ? hitLimits.y : hitLimits.x, hit.tag)) {
         return true; // payload untouched: raygen reads the miss sentinel
     }
-    Section sec = ConstPtr<Section>(distant ? pc.dhTableAddr : pc.tableAddr)[index];
+    uint64_t table = distant ? pc.dhTableAddr : pc.tableAddr;
+    Section sec = ConstPtr<Section>(table)[index];
     // Any-hit/SBT opt: the section BLAS has one fixed geometry per material bucket (solid / cutout /
     // translucent / water). The primitive index restarts at 0 per geometry, so re-add this geometry's
     // triangle base to land in the section's packed prim/uv arrays (concatenated in BUCKET order).
     // Water prims keep tint.w == 1, converted to the packed material enum below.
-    uint pid = hit.primitive + sec.triBase[hit.geometry & 3u];
+    uint pid = hit.primitive + sectionTriBase(table, index, hit.geometry);
     if (!hitIndexInRange(pc.worldPushAddr, distant ? HIT_FAULT_LOD_PRIM : HIT_FAULT_TERRAIN_PRIM, pid,
                          sec.primCount, hit.tag)) {
         return true;
