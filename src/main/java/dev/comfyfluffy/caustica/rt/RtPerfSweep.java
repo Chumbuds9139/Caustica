@@ -182,7 +182,6 @@ public final class RtPerfSweep {
         boolean skyCache = CausticaConfig.Rt.Composite.SKY_CACHE.value();
         boolean sharc = CausticaConfig.Rt.Sharc.ENABLED.value();
         boolean restir = CausticaConfig.Rt.Lights.RESTIR_SAMPLING.value();
-        int neighbours = CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.value();
         boolean halfResClouds = CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.value();
         boolean simpleReflections = CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value();
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
@@ -214,7 +213,6 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.SKY_CACHE.set(skyCache);
             CausticaConfig.Rt.Sharc.ENABLED.set(sharc);
             CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(restir);
-            CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.set(neighbours);
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             CausticaConfig.Rt.Sharc.START_BOUNCE.set(sharcStart);
@@ -250,6 +248,8 @@ public final class RtPerfSweep {
         // Following the ways through several panes only once takes 4.3 ms longer there, and neither mirror images too faint
         // to matter from the light cache nor shadow rays that look for solid blocks first save anything. Glass costs the
         // shadow rays 3 to 5 ms, whatever is done about it. A light cache that remembers four times as long is no steadier.
+        // Without the light cache it takes 1 to 2 ms longer there, two more neighbours for ReSTIR take 0.5 and a second sample
+        // per pixel as long as the first. None of them makes the light wander more or less.
         // The same light with more grain, among lamps behind walls.
         tests.add(new Variant("lamps picked without asking which can be seen, as before",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_HIDDEN_LAMPS));
@@ -257,23 +257,19 @@ public final class RtPerfSweep {
         if (ris > 4) {
             tests.add(new Variant("RIS candidates " + ris + " -> 4", () -> CausticaConfig.Rt.Lights.RIS_CANDIDATES.set(4)));
         }
-        // Rooms full of signs, frames and heads.
-        tests.add(new Variant("probe: terrain only (no mobs, items, signs)",
-                () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_ENTITY | 1 << RtAccel.KIND_PARTICLES));
-        // For the last column: which of the ways to save rays makes the light wander? Two rays per pixel show how much of it
-        // is mere grain.
-        if (sharc) {
-            tests.add(new Variant("light cache off", () -> CausticaConfig.Rt.Sharc.ENABLED.set(false)));
+        // What the light of lamps costs, bounced light, and the haze that lamps light up.
+        if (ris > 0) {
+            tests.add(new Variant("probe: no lamps picked, no rays toward them",
+                    () -> CausticaConfig.Rt.Lights.RIS_CANDIDATES.set(0)));
+        }
+        if (bounces > 2) {
+            tests.add(new Variant("bounces " + bounces + " -> 2", () -> CausticaConfig.Rt.Composite.MAX_BOUNCES.set(2)));
+        }
+        if (fog) {
+            tests.add(new Variant("fog off", () -> CausticaConfig.Rt.Composite.FOG_ENABLED.set(false)));
         }
         if (restir) {
             tests.add(new Variant("ReSTIR off", () -> CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(false)));
-            if (neighbours != 4) {
-                tests.add(new Variant("ReSTIR neighbours " + neighbours + " -> 4, as in 0.5.0",
-                        () -> CausticaConfig.Rt.Lights.RESTIR_SPATIAL_NEIGHBOURS.set(4)));
-            }
-        }
-        if (spp == 1) {
-            tests.add(new Variant("samples per pixel 1 -> 2", () -> CausticaConfig.Rt.Composite.SPP.set(2)));
         }
         if (spp > 1) {
             tests.add(new Variant("samples per pixel " + spp + " -> 1", () -> CausticaConfig.Rt.Composite.SPP.set(1)));

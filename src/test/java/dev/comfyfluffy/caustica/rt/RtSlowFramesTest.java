@@ -50,7 +50,7 @@ final class RtSlowFramesTest {
         play(64, 25, 1);
         play(200, 40, 1);
         String report = frames.report(now / MS, ZoneOffset.UTC);
-        assertEquals(2, report.lines().count(), report);
+        assertEquals(1, report.lines().filter(line -> line.contains(" slow frames")).count(), report);
         assertTrue(report.contains("32 slow frames") && report.contains("waiting for the graphics card +"), report);
         assertTrue(report.contains("a frame took 40.0 ms before the test"), report);
     }
@@ -161,6 +161,32 @@ final class RtSlowFramesTest {
         String report = frames.report(now / MS, ZoneOffset.UTC);
         assertTrue(report.contains("; the graphics card longer in traceIndirect +68; walked"), report);
         assertTrue(report.contains("prepared on the graphics card meanwhile: terrain 96 jobs in 310 ms"), report);
+    }
+
+    /** Whether a place is dear for good or only at first shows in what comes after. */
+    @Test
+    void theLongestStretchIsShownHalfASecondAtATime() {
+        for (int i = 0; i < 100; i++) {
+            cardFrame(20, 10.0, 2.0);
+        }
+        for (int i = 0; i < 20; i++) {
+            x += 0.25;
+            frames.looks(i, 0.0f);
+            cardFrame(50, 35.0, 5.0);
+        }
+        for (int i = 0; i < 100; i++) {
+            frames.looks(19.0f, 0.0f);
+            cardFrame(25, 14.0, 3.0);
+        }
+        List<String> lines = frames.report(now / MS, ZoneOffset.UTC).lines().toList();
+        int first = lines.indexOf(lines.stream().filter(line -> line.contains("half a second at a time")).findFirst().orElseThrow());
+        assertEquals("    seconds               -1.5  -1.0  -0.5   0.0   0.5   1.0", lines.get(first + 1).substring(0, 60));
+        assertEquals("    frame ms              20.0  20.0  20.0  50.0  50.0  25.0", lines.get(first + 2).substring(0, 60));
+        assertEquals("    tracePrimary           2.0   2.0   2.0   5.0   5.0   3.0", lines.get(first + 3).substring(0, 60));
+        assertEquals("    traceIndirect         10.0  10.0  10.0  35.0  35.0  14.0", lines.get(first + 4).substring(0, 60));
+        assertEquals("    blocks walked          0.0   0.0   0.0   2.5   2.5   0.0", lines.get(first + 7).substring(0, 60));
+        assertEquals("    degrees turned         0.0   0.0   0.0   9.0  10.0   0.0", lines.get(first + 8).substring(0, 60));
+        assertEquals(first + 9, lines.size());
     }
 
     /** What the card always needs is no cause, whatever else held the frame up. */

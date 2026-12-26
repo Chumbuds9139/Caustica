@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.stream.Collectors;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Mth;
 
 /**
  * Remembers when the game stuttered and what the render thread did meanwhile, for the F8 report. By the time anybody looks for
@@ -71,6 +72,8 @@ public final class RtSlowFrames {
     static final int KEPT_MINUTES = 15;
     private static final int MOST_KEPT = 150;
     static final int LISTED = 10;
+    /** So many slow frames are more than a hitch. */
+    private static final int WORTH_A_COURSE = 15;
     private static final int WATCH_LINES = 45;
     /** The graphics card's times of a frame arrive some frames after it ({@link RtGpuTimer}); so many are kept in mind. */
     private static final int REMEMBERED = 16;
@@ -85,6 +88,7 @@ public final class RtSlowFrames {
 
     private static final class Moment {
         long startMillis;
+        long startNanos;
         long lastNanos;
         int frames;
         long longest;
@@ -98,6 +102,11 @@ public final class RtSlowFrames {
         final Map<String, Double> cardMore = new TreeMap<>();
         /** What the blocks of graphics memory taken meanwhile were for. */
         final Map<String, Integer> memoryFor = new TreeMap<>();
+
+        /** The graphics card held it up, not the game. */
+        boolean byTheCard() {
+            return more[Part.GRAPHICS_CARD.ordinal()] + more[Part.REFLEX.ordinal()] + more[Part.SCREEN.ordinal()] >= lost / 4;
+        }
     }
 
     /**
@@ -219,6 +228,9 @@ public final class RtSlowFrames {
     private final RtLateFrameWatch watch = new RtLateFrameWatch();
     private double x;
     private double z;
+    private float yaw;
+    private float pitch;
+    private double turned;
     private Object level;
     private long joined;
     private final ArrayDeque<Moment> moments = new ArrayDeque<>();
@@ -228,6 +240,8 @@ public final class RtSlowFrames {
     private int frame;
     private final boolean[] countedThen = new boolean[REMEMBERED];
     private final Moment[] momentThen = new Moment[REMEMBERED];
+    private final RtSlowCourse course = new RtSlowCourse();
+    private final RtSlowCourse.Step[] stepThen = new RtSlowCourse.Step[REMEMBERED];
     /** The graphics card's times of one frame, as they arrive, and of the ordinary frames before it. */
     private final Map<String, Double> cardSpent = new HashMap<>();
     private final Map<String, Double> cardUsually = new HashMap<>();
@@ -246,8 +260,18 @@ public final class RtSlowFrames {
         }
         boolean playing = mc.level != null && mc.player != null && now - joined > JOINING_NANOS && mc.gui.screen() == null
                 && !mc.isPaused() && mc.isWindowActive() && RtComposite.enabled() && !RtPerfSweep.INSTANCE.running();
+        if (playing) {
+            looks(mc.player.getYRot(), mc.player.getXRot());
+        }
         frame(now, System.currentTimeMillis(), playing, playing ? mc.player.getX() : 0.0, playing ? mc.player.getZ() : 0.0,
                 playing ? Machine.now() : Machine.NOTHING);
+    }
+
+    /** Where the player looks at the end of the frame under way, in degrees. */
+    void looks(float yaw, float pitch) {
+        turned = Math.hypot(Mth.wrapDegrees(yaw - this.yaw), pitch - this.pitch);
+        this.yaw = yaw;
+        this.pitch = pitch;
     }
 
     /** Whatever ran since this was called last, besides work with clocks of its own, was {@code part}. */
@@ -316,6 +340,10 @@ public final class RtSlowFrames {
 
     /** All its times of frame {@code number} have arrived. */
     void cardDone(int number) {
+        RtSlowCourse.Step step = frame - number > 0 && frame - number < REMEMBERED ? stepThen[number % REMEMBERED] : null;
+        if (step != null) {
+            step.card(stage -> cardSpent.getOrDefault(stage, 0.0));
+        }
         Moment moment = null;
         boolean ordinary = frame - number > HOLDS_UP && frame - number < REMEMBERED;
         for (int i = number; ordinary && i <= number + HOLDS_UP; i++) {
@@ -343,15 +371,20 @@ public final class RtSlowFrames {
     void frame(long now, long wallMillis, boolean playing, double atX, double atZ, Machine total) {
         long nanos = now - frameStart;
         Moment slow = null;
+        RtSlowCourse.Step step = null;
         // A frame counts when the player was in the game at both ends of it.
         if (!playing) {
             forget(); // a menu can change the settings
+            course.pause();
         } else if (counted) {
+            step = course.frame(now, nanos, Math.hypot(atX - x, atZ - z), turned,
+                    total.prepared().millis() - machine.prepared().millis());
             spent[Part.OTHER.ordinal()] += Math.max(0L, nanos - known());
             slow = judge(now, wallMillis, nanos, Math.hypot(atX - x, atZ - z), total);
         }
         countedThen[frame % REMEMBERED] = playing && counted;
         momentThen[frame % REMEMBERED] = slow;
+        stepThen[frame % REMEMBERED] = step;
         frame = (frame + 1) & Integer.MAX_VALUE;
         RtLateFrameWatch.Place seen = watch.next(playing && count >= ENOUGH ? now + tolerated(usual()) : 0L);
         if (slow != null && seen != null) {
@@ -390,6 +423,7 @@ public final class RtSlowFrames {
         if (moment == null || now - moment.lastNanos > SAME_MOMENT_NANOS) {
             moment = new Moment();
             moment.startMillis = wallMillis - nanos / 1_000_000L;
+            moment.startNanos = now - nanos;
             moments.addLast(moment);
             if (moments.size() > MOST_KEPT) {
                 moments.removeFirst();
@@ -480,6 +514,14 @@ public final class RtSlowFrames {
             }
             sb.append('\n');
         }
+        recent.stream().filter(moment -> moment.frames >= WORTH_A_COURSE && moment.byTheCard())
+                .max(Comparator.comparingLong(moment -> moment.lost)).ifPresent(moment -> {
+                    String around = course.around(moment.startNanos);
+                    if (!around.isEmpty()) {
+                        sb.append("  how the longest one that the graphics card is to blame for went, half a second at a time, ")
+                                .append(clock.format(Instant.ofEpochMilli(moment.startMillis))).append(":\n").append(around);
+                    }
+                });
         return sb.toString();
     }
 
@@ -513,9 +555,7 @@ public final class RtSlowFrames {
 
     /** What the graphics card took longer for, the most expensive first, if that is what the frames were late for. */
     private static String onTheCard(Moment moment) {
-        long waited = moment.more[Part.GRAPHICS_CARD.ordinal()] + moment.more[Part.REFLEX.ordinal()]
-                + moment.more[Part.SCREEN.ordinal()];
-        if (waited < moment.lost / 4) {
+        if (!moment.byTheCard()) {
             return ""; // it had to wait for the game
         }
         double trifle = Math.max(1.0, moment.lost / 1.0e6 / 20.0);
