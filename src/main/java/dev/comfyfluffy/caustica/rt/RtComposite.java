@@ -331,11 +331,7 @@ public final class RtComposite {
     private static final int FEATURE_HALF_RES_CAMERA_CLOUDS = 16777216;
     private static final int FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456;
     // F8 probes (world_common.slang): RtPerfSweep sets them through perfProbes, never a setting.
-    static final int FEATURE_PROBE_SHADOWS_IN_TWO = 134217728;
     static final int FEATURE_PROBE_HIDDEN_LAMPS = 536870912;
-    static final int FEATURE_PROBE_PANES_ONCE = 1073741824;
-    static final int FEATURE_PROBE_FAINT_MIRROR = 33554432;
-    static final int FEATURE_PROBE_SOLID_SHADOWS = 0x80000000;
     /** FEATURE_PROBE_* bits the F8 performance test has switched on for the row it is measuring. */
     static volatile int perfProbes;
     // The sky cache's buffer: world_common.slang's SKY_CACHE_W x SKY_CACHE_H float4 texels.

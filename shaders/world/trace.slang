@@ -365,18 +365,7 @@ VisibilityResult visibilityInline(RayDesc ray, uint cullMask) {
     VisibilityResult result;
     result.transmittance = float3(1.0, 1.0, 1.0);
     result.waterHitT = -1.0;
-    bool inTwo = worldFeature(worldPush, FEATURE_PROBE_SHADOWS_IN_TWO);
-    if (inTwo) {
-        query.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, cullMask, ray);
-        query.Proceed();
-        if (query.CommittedStatus() != COMMITTED_NOTHING) {
-            result.transmittance = float3(0.0, 0.0, 0.0);
-            return result;
-        }
-    }
-    query.TraceRayInline(topLevelAS, inTwo ? RAY_FLAG_CULL_OPAQUE
-            : worldFeature(worldPush, FEATURE_PROBE_SOLID_SHADOWS) ? RAY_FLAG_CULL_NON_OPAQUE : RAY_FLAG_NONE,
-            cullMask, ray);
+    query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, ray);
     while (query.Proceed()) {
         RayCandidate hit;
         hit.instance = query.CandidateInstanceID();

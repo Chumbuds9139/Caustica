@@ -186,7 +186,6 @@ public final class RtPerfSweep {
         boolean simpleReflections = CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.value();
         boolean ser = CausticaConfig.Rt.Reorder.ENABLED.value();
         int sharcStart = CausticaConfig.Rt.Sharc.START_BOUNCE.value();
-        float sharcBlend = CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.value();
         String cloudText = clouds ? (volumetric ? "volumetric" : "classic") : "off";
         // Rain closes the cloud deck and makes the ground reflect it, so two reports only compare in the same weather;
         // the sun's height decides how far its shadow rays run, so the time (0 = 6 in the morning) is there too.
@@ -217,7 +216,6 @@ public final class RtPerfSweep {
             CausticaConfig.Rt.Composite.HALF_RES_CAMERA_CLOUDS.set(halfResClouds);
             CausticaConfig.Rt.Composite.SIMPLE_REFLECTION_CLOUDS.set(simpleReflections);
             CausticaConfig.Rt.Sharc.START_BOUNCE.set(sharcStart);
-            CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.set(sharcBlend);
             RtComposite.perfProbes = 0;
             RtAccel.probeLeftOut = 0;
         };
@@ -247,11 +245,9 @@ public final class RtPerfSweep {
         // Of the 5 ms that panes of glass cost the shadow rays there, asking each for its colour is one and stopping at
         // each the rest. Mobs, items and signs take 1.2 ms there; distant terrain, filling the sky maps and building terrain
         // beside the frames all make no difference that shows.
-        // Two ways to have less work behind glass, which together took 4 to 6 ms longer there. Which of them does?
-        tests.add(new Variant("probe: ways through glass followed once",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_PANES_ONCE));
-        tests.add(new Variant("probe: faint mirror images from the light cache",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_FAINT_MIRROR));
+        // Following the ways through several panes only once takes 4.3 ms longer there, and neither mirror images too faint
+        // to matter from the light cache nor shadow rays that look for solid blocks first save anything. Glass costs the
+        // shadow rays 3 to 5 ms, whatever is done about it. A light cache that remembers four times as long is no steadier.
         // The same light with more grain, among lamps behind walls.
         tests.add(new Variant("lamps picked without asking which can be seen, as before",
                 () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_HIDDEN_LAMPS));
@@ -259,11 +255,6 @@ public final class RtPerfSweep {
         if (ris > 4) {
             tests.add(new Variant("RIS candidates " + ris + " -> 4", () -> CausticaConfig.Rt.Lights.RIS_CANDIDATES.set(4)));
         }
-        // Between panes of glass and in a forest a shadow ray asks many triangles whether they stop it.
-        tests.add(new Variant("probe: shadow rays meet solid blocks only (no glass, leaves, plants)",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SOLID_SHADOWS));
-        tests.add(new Variant("shadow rays look for solid blocks first",
-                () -> RtComposite.perfProbes = RtComposite.FEATURE_PROBE_SHADOWS_IN_TWO));
         // Rooms full of signs, frames and heads.
         tests.add(new Variant("probe: terrain only (no mobs, items, signs)",
                 () -> RtAccel.probeLeftOut = 1 << RtAccel.KIND_ENTITY | 1 << RtAccel.KIND_PARTICLES));
@@ -271,8 +262,6 @@ public final class RtPerfSweep {
         // is mere grain.
         if (sharc) {
             tests.add(new Variant("light cache off", () -> CausticaConfig.Rt.Sharc.ENABLED.set(false)));
-            tests.add(new Variant("light cache remembers four times as long",
-                    () -> CausticaConfig.Rt.Sharc.TEMPORAL_BLEND.set(sharcBlend / 4.0f)));
         }
         if (restir) {
             tests.add(new Variant("ReSTIR off", () -> CausticaConfig.Rt.Lights.RESTIR_SAMPLING.set(false)));

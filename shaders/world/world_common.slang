@@ -301,15 +301,15 @@ public struct WorldPush {
 public bool insideBoat(uint64_t worldPushAddr, float3 rebased) {
     ConstPtr<WorldPush> push = ConstPtr<WorldPush>(worldPushAddr);
     uint count = push[0].boatCount;
-    for (uint i = 0u; i < count; i++) {
+    // One way out: a return from inside the loop is compiled to a flag that is saved around every trace of a path.
+    bool inside = false;
+    for (uint i = 0u; i < count && !inside; i++) {
         BoatHull hull = push[0].boats[i];
         float4 p = float4(rebased, 1.0);
         float3 at = float3(dot(hull.x, p), dot(hull.y, p), dot(hull.z, p));
-        if (all(at >= 0.0) && all(at <= 1.0)) {
-            return true;
-        }
+        inside = all(at >= 0.0) && all(at <= 1.0);
     }
-    return false;
+    return inside;
 }
 
 // Which lookup refused its index (x of the record at WorldPush.hitFaultAddr). Mirrored by RtComposite's log.
@@ -439,19 +439,7 @@ public static const uint FEATURE_SIMPLE_REFLECTION_CLOUDS = 268435456u;
 // F8 performance-test probes (RtPerfSweep sets each for one row, they are never settings).
 //   HIDDEN_LAMPS:  lamps are picked without asking which can be seen from the place (see lampsight.slang), so the test
 //                  shows what asking costs. The picture has more grain.
-//   PANES_ONCE:    pass B begins where the ways through glass and off it end, which pass A follows for the guides (see
-//                  lookBeyond in guides.slang), instead of following them once more from the first face on.
-//   FAINT_MIRROR:  the light cache stands in for what glass and water mirror faintly (see FAINT_SHARE in world.rgen).
-//                  Both are less work, and yet the two together took 4 to 6 ms longer in a hall of glass on an RTX 4050.
-//   SOLID_SHADOWS: shadow rays pass glass, water, leaves and plants without a question, so the test shows what asking
-//                  each of them costs.
-//   SHADOWS_IN_TWO: a shadow ray looks for solid blocks first and only asks glass, leaves and plants if there are none.
-//                  Same picture.
-public static const uint FEATURE_PROBE_SHADOWS_IN_TWO = 134217728u;
 public static const uint FEATURE_PROBE_HIDDEN_LAMPS = 536870912u;
-public static const uint FEATURE_PROBE_PANES_ONCE = 1073741824u;
-public static const uint FEATURE_PROBE_FAINT_MIRROR = 33554432u;
-public static const uint FEATURE_PROBE_SOLID_SHADOWS = 2147483648u;
 
 // How far a full thunderstorm pulls the sky and the fog toward their own luminance, in 0..1. One shared
 // number on purpose: world.rmiss desaturates the sky with it and fog.slang desaturates the scattered
